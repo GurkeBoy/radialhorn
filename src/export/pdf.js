@@ -10,6 +10,8 @@ import { FONT_CSS_EMBEDDED } from "../fonts.js";
 import { shellPlanOutline, shellProfileOutline, flangeSectionOutline } from "../horn-mesh.js";
 import { linspace, svgPath, clipFromZ, fmtLength } from "../utils.js";
 import { vaneOutline } from "../vanes.js";
+import { curvesOf } from "../oval.js";
+import { ovalShellOutline } from "../oval-mesh.js";
 import { downloadFile } from "./download.js";
 
 const SCALES = [1, 2, 5, 10, 20, 50];
@@ -94,6 +96,7 @@ function dimensioning(massstab) {
  * @param opts    { draufsicht, mundbogen, fokus, seitenprofil, bemassung }
  */
 export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
+  if (design.s.oval) return buildOvalDatasheet(design, opts, date, lang);
   const tr = (key, params) => translate(lang, key, params);
   const { s, rt, L, hMouth, curve, hypexT, fillet, profile, morph, showRaumecke, showWandstaerke, wandstaerke } = design;
   const wall = design.wall ?? 0, flange = wall > 0 ? design.flange ?? null : null;
@@ -195,6 +198,86 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   ];
   const kvRows = kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
 
+  const body = `${opts.draufsicht || opts.mundbogen || opts.fokus ? `<div class="section-label">${tr(round ? "pdf.sectionView" : "pdf.topView")}</div>
+        <div class="drawing">${dsSVG}</div>` : ""}
+        ${opts.seitenprofil && !round ? `<div class="section-label">${tr("pdf.sideView")}</div>
+        <div class="drawing">${spSVG}</div>` : ""}`;
+  return sheetHtml({ tr, lang, date, massstab, kvRows, body });
+}
+
+
+/**
+ * Datenblatt der ovalen Form: zwei maßstäbliche Längsschnitte (horizontales und vertikales Profil, je mit Schale und Flansch im Schnitt) und
+ * die Kennwerte; Maße: Hals, Mundbreite bzw. -höhe, Länge L, mit Wand deren Dicke.
+ */
+function buildOvalDatasheet(design, opts, date, lang) {
+  const tr = (key, params) => translate(lang, key, params);
+  const { s, rt, L } = design;
+  const wall = design.wall ?? 0, flange = wall > 0 ? design.flange ?? null : null;
+  const { h: ch, v: cv } = curvesOf(s);
+  const zShell = flange ? flange.thickness : 0;
+  const outline = wall > 0 ? ovalShellOutline(s, wall, zShell) : null;
+  const flangeHalf = flange ? flange.diameter / 2 : 0;
+  const rMax = axis => Math.max(axis === "h" ? s.xMouth : s.yMouth, rt, flangeHalf, ...(outline?.[axis] ?? []).map(p => p[0]));
+  const massstab = SCALES.find(sc => Math.max(L, 2 * rMax("h"), 2 * rMax("v")) / sc <= SHEET_MM) || 100;
+  const mm2px = 96 / 25.4 / massstab;
+  const { dimH, dimV } = dimensioning(massstab);
+  const path = (pts, color, width = 0.5) => `<path d="${svgPath(pts, 2)}" fill="none" stroke="${color}" stroke-width="${width}"/>`;
+  const cuts = (polys, map) => polys.flatMap(poly => [1, -1].map(sign =>
+    `<path d="${svgPath(poly.map(([a, z]) => map(sign * a, z)), 2)} Z" fill="${C.cut}" stroke="${C.line}" stroke-width="0.3"/>`)).join("");
+  const svg = (w, h, inner) => `<svg width="${w * mm2px}px" height="${h * mm2px}px" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${inner}</svg>`;
+  const dimPad = massstab * 14;
+
+  // Längsschnitt einer Achse: z waagerecht (Throat links), Halbmaß senkrecht, gespiegelt
+  const section = (curve, axis, mouthHalf) => {
+    const half = rMax(axis), W = L + massstab * 8 + dimPad, H = 2 * half + massstab * 8 + dimPad * 1.6;
+    const ox = massstab * 8, oy = massstab * 4 + half;
+    const inner = linspace(0, L, 300).map(z => [curve.r(z), z]);
+    const map = (a, z) => [ox + z, oy - a];
+    const drawn = [1, -1].map(sign => path(inner.map(([a, z]) => [ox + z, oy - sign * a]), C.line)).join("");
+    const mouthLine = path([[ox + L, oy - mouthHalf], [ox + L, oy + mouthHalf]], C.arc, 0.3);
+    return svg(W, H, `
+      <line x1="${ox - massstab * 3}" y1="${oy}" x2="${ox + L + massstab * 3}" y2="${oy}" stroke="${C.axis}" stroke-width="0.2" stroke-dasharray="3 2"/>
+      ${outline ? cuts(cutSections(inner, outline[axis], flange), map) : ""}
+      ${drawn}${mouthLine}
+      ${opts.bemassung ? [
+        dimV(oy - rt, oy + rt, ox - massstab * 5, "Ø" + (rt * 2).toFixed(1), false),
+        dimV(oy - mouthHalf, oy + mouthHalf, ox + L + massstab * 5, (2 * mouthHalf).toFixed(0), true),
+        wall > 0 ? dimV(oy - outline[axis].at(-1)[0], oy - mouthHalf, ox + L + massstab * 11, Math.abs(outline[axis].at(-1)[0] - mouthHalf).toFixed(1), true) : "",
+        dimH(ox, ox + L, oy + half + massstab * 6, L.toFixed(0), true),
+      ].join("") : ""}`);
+  };
+
+  const family = spec => tr("oval.family." + spec.family)
+    + (spec.family === "tractrixStraight" ? ` (${(2 * spec.angle * 180 / Math.PI).toFixed(0)}°, Lₜ ${spec.Lt.toFixed(0)} mm)` : spec.family === "hypex" ? ` (T=${spec.T})` : "");
+  const deg = a => (2 * a * 180 / Math.PI).toFixed(1) + " °";
+  const outerW = outline ? 2 * Math.max(...outline.h.map(p => p[0])) : null, outerH = outline ? 2 * Math.max(...outline.v.map(p => p[0])) : null;
+  const rimName = s.rim ? tr("oval.rim." + (s.rim.mode === "angle" ? "angle" : s.rim.mode)) + (s.rim.mode === "angle" ? " " + (s.rim.angle * 180 / Math.PI).toFixed(0) + " °" : "") : tr("oval.rim.plane");
+  const kv = [
+    [tr("pdf.length"),         fmtLength(L) + " mm " + tr("geometry.lengthFromThroat")],
+    [tr("pdf.throat"),         (rt * 2).toFixed(1) + " mm"],
+    [tr("pdf.mouthWidth"),     (2 * s.xMouth).toFixed(0) + " mm"],
+    [tr("pdf.mouthHeight"),    (2 * s.yMouth).toFixed(0) + " mm"],
+    [tr("pdf.mouthArea"),      (mouthArea(s, 0) / 1e6).toFixed(4) + " m²"],
+    [tr("oval.horizontal"),    family(s.h)],
+    [tr("key.ovalAngleH"),     deg(s.throatAngleH) + " / " + deg(s.mouthAngleH)],
+    [tr("oval.vertical"),      family(s.v)],
+    [tr("key.ovalAngleV"),     deg(s.throatAngleV) + " / " + deg(s.mouthAngleV)],
+    [tr("pdf.wall"),           wall > 0 ? wall + " mm" : "–"],
+    ...(wall > 0 ? [[tr("oval.rim.title"), rimName]] : []),
+    ...(outerW ? [[tr("key.outerWidth"), outerW.toFixed(1) + " mm"], [tr("key.outerHeight"), outerH.toFixed(1) + " mm"]] : []),
+    ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
+  ];
+  const kvRows = kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  const body = `${opts.draufsicht ? `<div class="section-label">${tr("oval.horizontal")}</div>
+        <div class="drawing">${section(ch, "h", s.xMouth)}</div>` : ""}
+        ${opts.seitenprofil ? `<div class="section-label">${tr("oval.vertical")}</div>
+        <div class="drawing">${section(cv, "v", s.yMouth)}</div>` : ""}`;
+  return sheetHtml({ tr, lang, date, massstab, kvRows, body });
+}
+
+/** Seitengerüst des Datenblatts: Kopf mit Maßstab und Datum, links die Kennwerte (kvRows), rechts die Zeichnungen (body). */
+function sheetHtml({ tr, lang, date, massstab, kvRows, body }) {
   return `<!DOCTYPE html>
 <html lang="${lang}"><head><meta charset="utf-8"><title>${tr("pdf.docTitle")}</title>
 <style>
@@ -240,10 +323,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
         <table>${kvRows}</table>
       </div>
       <div>
-        ${opts.draufsicht || opts.mundbogen || opts.fokus ? `<div class="section-label">${tr(round ? "pdf.sectionView" : "pdf.topView")}</div>
-        <div class="drawing">${dsSVG}</div>` : ""}
-        ${opts.seitenprofil && !round ? `<div class="section-label">${tr("pdf.sideView")}</div>
-        <div class="drawing">${spSVG}</div>` : ""}
+        ${body}
       </div>
     </div>
     <div class="footer">
@@ -270,7 +350,7 @@ export async function exportPDF(design, opts, lang = "de") {
     return { status: "opened", name: "" };
   }
   if (await printInFrame(html)) return { status: "opened", name: "" };
-  const result = await downloadFile(html, `radialhorn_${design.s.round ? "rund_" : ""}${design.s.openingAngle}deg_L${design.L}_${translate(lang, "pdf.fileName")}.html`, "text/html");
+  const result = await downloadFile(html, `radialhorn_${design.s.oval ? "oval_" : design.s.round ? "rund_" : ""}${design.s.oval ? "" : design.s.openingAngle + "deg_"}L${design.L}_${translate(lang, "pdf.fileName")}.html`, "text/html");
   return { ...result, html: true };
 }
 

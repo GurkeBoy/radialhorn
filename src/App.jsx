@@ -542,14 +542,13 @@ export default function App() {
             <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} />
           </Card>
           <Card title={t("card.export")} id="export">
-            {!oval && <Note>{t("export.dxfHint")}</Note>}
-            {!oval && <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />}
-            {oval && <Note>{t("oval.exportHint")}</Note>}
+            <Note>{t(oval ? "oval.dxfHint" : "export.dxfHint")}</Note>
+            <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
             {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={setStepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
-              {!oval && <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>}
-              {!oval && <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>}
+              <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
+              <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
               <Button onClick={() => reportSave(() => exportSTL(design), "3d")}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
               <Button onClick={() => reportSave(() => exportSTEP(design, { fuse: stepFuse }), "3d")}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
             </div>

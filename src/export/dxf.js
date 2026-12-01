@@ -6,6 +6,8 @@
 // damit CAD-Systeme glatte Körper daraus erzeugen.
 import { hasTraktrix, hasClothoid, traktrixPoints, clothoidPoints, makeProfile } from "../horn-math.js";
 import { buildShell } from "../bodies.js";
+import { curvesOf } from "../oval.js";
+import { ovalShellOutline } from "../oval-mesh.js";
 import { vaneOutline } from "../vanes.js";
 import { linspace } from "../utils.js";
 import { fitBSpline } from "./bspline.js";
@@ -73,11 +75,51 @@ ${num(r)}
 ${ext}`;
 }
 
+/**
+ * Ellipse (vollständig) um center mit der großen Halbachse als Vektor major (relativ zum Mittelpunkt), Achsenverhältnis ratio (klein/groß);
+ * normal: Normale der Ellipsenebene. Für die Mundfläche X = L: normal (1, 0, 0), Halbachsen in Y (Breite) bzw. Z (Höhe).
+ */
+export function dxfEllipse(center, major, ratio, layer, normal = [0, 0, 1]) {
+  return `0\nELLIPSE\n8\n${layer}\n100\nAcDbEllipse\n10\n${num(center[0])}\n20\n${num(center[1])}\n30\n${num(center[2])}\n` +
+    `11\n${num(major[0])}\n21\n${num(major[1])}\n31\n${num(major[2])}\n210\n${normal[0]}\n220\n${normal[1]}\n230\n${normal[2]}\n40\n${ratio.toFixed(8)}\n41\n0\n42\n${(2 * Math.PI).toFixed(8)}\n`;
+}
+
 export function dxfPoint(x, y, z, layer) {
   return `0\nPOINT\n8\n${layer}\n10\n${num(x)}\n20\n${num(y)}\n30\n${num(z)}\n`;
 }
 
 export const dxfDocument = entities => `0\nSECTION\n2\nENTITIES\n${entities.join("")}0\nENDSEC\n0\nEOF\n`;
+
+
+/**
+ * Flansch: Rückseite (X = 0) mit Throat-Öffnung (Quadrat, mit rundem Throat Kreis) und Bohrungen, Vorderseite (X = Dicke) als Außenkreis,
+ * Stützrippen (Profil in der Rippenebene und Grundriss) – in der Ebene quer zur Achse (Y = Breite, Z = Höhe). Gemeinsam für alle Bauformen.
+ */
+function flangeEntities({ s, rt, flange, morph = null, wall = 0, profile = null, fillet = null, edgeR = 0 }) {
+  const out = [];
+  const X = [1, 0, 0], r = flange.diameter / 2;
+  out.push(dxfCircle(0, 0, r, "Flansch", X, 0), dxfCircle(0, 0, r, "Flansch", X, flange.thickness));
+  if (morph?.r > 0 || s.round || s.oval) out.push(dxfCircle(0, 0, rt, "Flansch", X, 0));   // runder Throat: Kreis des Treiberausgangs
+  else {
+    const sq = [[rt, rt], [-rt, rt], [-rt, -rt], [rt, -rt]];
+    sq.forEach(([y, z], i) => out.push(dxfLine([0, y, z], [0, ...sq[(i + 1) % 4]], "Flansch")));
+  }
+  for (const [y, z] of flange.centers) out.push(dxfCircle(y, z, flange.holes.diameter / 2, "Flansch", X, 0));
+  // Bohrungen im Konflikt mit der Schale: gleiches Bohrbild, eigener Layer
+  for (const [y, z] of flange.conflicts ?? []) out.push(dxfCircle(y, z, flange.holes.diameter / 2, "Flansch_Konflikt", X, 0));
+  // Stützrippen: Profil in der Rippenebene (Mittelschnitt) und Grundriss auf der Plattenfläche
+  const ribs = flange.ribs && wall > 0 && (profile || s.round || s.oval)
+    ? buildShell(s, rt, profile, fillet, wall, flange, edgeR, morph).ribs : null;
+  for (const { phi, poly } of ribs?.shapes ?? []) {
+    const u = [Math.cos(phi), Math.sin(phi)], v = [-Math.sin(phi), Math.cos(phi)], hw = ribs.thickness / 2;
+    const at = ([rho, z], side = 0) => [z, rho * u[0] + side * v[0], rho * u[1] + side * v[1]];
+    poly.forEach((p, i) => out.push(dxfLine(at(p), at(poly[(i + 1) % poly.length]), "Flansch_Rippen")));
+    const rhoIn = poly[poly.length - 1][0], rhoOut = poly[0][0], zTop = flange.thickness;
+    const foot = [[rhoIn, hw], [rhoOut, hw], [rhoOut, -hw], [rhoIn, -hw]].map(([rho, side]) => at([rho, zTop], side));
+    foot.forEach((p, i) => out.push(dxfLine(p, foot[(i + 1) % 4], "Flansch_Rippen")));
+  }
+  return out;
+}
 
 /**
  * Erzeugt den DXF-Text.
@@ -85,7 +127,7 @@ export const dxfDocument = entities => `0\nSECTION\n2\nENTITIES\n${entities.join
  *                nur für die Stützrippen am Flansch; vanes: aufgelöste Lamellen)
  * @param opts    Layer-Auswahl { draufsicht, mundbogen, fokus, seitenprofil, uebergang, flansch }
  */
-export function buildDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null }, opts) {
+function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null }, opts) {
   const out = [];
   const mirrored = fn => [1, -1].forEach(fn);
 
@@ -160,39 +202,71 @@ export function buildDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, 
     // jeweils beide Seiten: Draufsicht spiegelt y, Seitenprofil spiegelt z
     for (const [x, y, z] of points) mirrored(sign => out.push(dxfPoint(x, sign * y, sign * z, "Uebergang")));
   }
-  // Flansch: Rückseite (X = 0) mit Throat-Öffnung (Quadrat, mit rundem Throat Kreis) und Bohrungen, Vorderseite
-  // (X = Dicke) als Außenkreis – in der Ebene quer zur Achse (Y = Breite, Z = Höhe)
-  if (opts.flansch && flange) {
-    const X = [1, 0, 0], r = flange.diameter / 2;
-    out.push(dxfCircle(0, 0, r, "Flansch", X, 0), dxfCircle(0, 0, r, "Flansch", X, flange.thickness));
-    if (morph?.r > 0 || s.round) out.push(dxfCircle(0, 0, rt, "Flansch", X, 0));   // runder Throat: Kreis des Treiberausgangs
-    else {
-      const sq = [[rt, rt], [-rt, rt], [-rt, -rt], [rt, -rt]];
-      sq.forEach(([y, z], i) => out.push(dxfLine([0, y, z], [0, ...sq[(i + 1) % 4]], "Flansch")));
+  if (opts.flansch && flange) out.push(...flangeEntities({ s, rt, flange, morph, wall, profile, fillet, edgeR }));
+  return dxfDocument(out);
+}
+
+
+/**
+ * DXF der ovalen Form: beide Profile (Halbachse a(z) in der XY-Ebene, b(z) in der XZ-Ebene, je beide Seiten), Mundfläche als Ellipse in der
+ * Ebene X = L, Throat-Kreis, Schalen-Umrisse samt Stirnflächen, Flansch (wie die anderen Bauformen) und Konstruktionspunkte. Layer:
+ * Profil_Horizontal, Profil_Vertikal, Mund, Hals, Schale_Horizontal, Schale_Vertikal, Schale_Stirn, Flansch, Flansch_Konflikt, Flansch_Rippen, Punkte.
+ */
+function buildOvalDXF({ s, rt, flange = null, wall = 0, edgeR = 0, morph = null, profile = null, fillet = null }, opts = ALL_LAYERS) {
+  const out = [], mirrored = fn => [1, -1].forEach(fn);
+  const { h: ch, v: cv } = curvesOf(s), L = s.L;
+  // Profilkurve als Spline (Gerade für Konus; bei Traktrix + gerade Wand Spline bis zum Ende der Traktrix, dann Gerade)
+  const curveEntities = (curve, family, layer, place) => {
+    const at = z => place(z, curve.r(z));
+    const spline = (z0, z1, n) => dxfSpline(linspace(z0, z1, n).map(at), layer);
+    if (family === "conic") return [dxfLine(at(0), at(L), layer)];
+    if (family === "tractrixStraight") {
+      const lt = Math.min(curve.params.Lt, L);
+      return [...(lt > 1e-6 ? [spline(0, lt, TRAKTRIX_FIT_POINTS)] : []), ...(lt < L - 1e-6 ? [dxfLine(at(lt), at(L), layer)] : [])];
     }
-    for (const [y, z] of flange.centers) out.push(dxfCircle(y, z, flange.holes.diameter / 2, "Flansch", X, 0));
-    // Bohrungen im Konflikt mit der Schale: gleiches Bohrbild, eigener Layer
-    for (const [y, z] of flange.conflicts ?? []) out.push(dxfCircle(y, z, flange.holes.diameter / 2, "Flansch_Konflikt", X, 0));
-    // Stützrippen: Profil in der Rippenebene (Mittelschnitt) und Grundriss auf der Plattenfläche
-    const ribs = flange.ribs && wall > 0 && (profile || s.round)
-      ? buildShell(s, rt, profile, fillet, wall, flange, edgeR, morph).ribs : null;
-    for (const { phi, poly } of ribs?.shapes ?? []) {
-      const u = [Math.cos(phi), Math.sin(phi)], v = [-Math.sin(phi), Math.cos(phi)], hw = ribs.thickness / 2;
-      const at = ([rho, z], side = 0) => [z, rho * u[0] + side * v[0], rho * u[1] + side * v[1]];
-      poly.forEach((p, i) => out.push(dxfLine(at(p), at(poly[(i + 1) % poly.length]), "Flansch_Rippen")));
-      const rhoIn = poly[poly.length - 1][0], rhoOut = poly[0][0], zTop = flange.thickness;
-      const foot = [[rhoIn, hw], [rhoOut, hw], [rhoOut, -hw], [rhoIn, -hw]].map(([rho, side]) => at([rho, zTop], side));
-      foot.forEach((p, i) => out.push(dxfLine(p, foot[(i + 1) % 4], "Flansch_Rippen")));
-    }
+    return [spline(0, L, FLARE_FIT_POINTS)];
+  };
+  if (opts.draufsicht) mirrored(sign => out.push(...curveEntities(ch, s.h.family, "Profil_Horizontal", (z, r) => [z, sign * r, 0])));
+  if (opts.seitenprofil) mirrored(sign => out.push(...curveEntities(cv, s.v.family, "Profil_Vertikal", (z, r) => [z, 0, sign * r])));
+  if (opts.mundbogen) {
+    const wide = s.xMouth >= s.yMouth;
+    out.push(dxfEllipse([L, 0, 0], wide ? [0, s.xMouth, 0] : [0, 0, s.yMouth], wide ? s.yMouth / s.xMouth : s.xMouth / s.yMouth, "Mund", [1, 0, 0]));
+    out.push(dxfCircle(0, 0, rt, "Hals", [1, 0, 0], 0));
+  }
+  // Schale: Außenumrisse der beiden Hauptschnitte ab der Flanschebene bis zur Stirnfläche, dazu die Linien der Stirnflächen am Throat und am Mund
+  if (wall > 0 && opts.seitenprofil) {
+    const zStart = flange ? flange.thickness : 0, outline = ovalShellOutline(s, wall, zStart);
+    for (const [pts, curve, layer, place] of [
+      [outline.h, ch, "Schale_Horizontal", (z, r) => [z, r, 0]], [outline.v, cv, "Schale_Vertikal", (z, r) => [z, 0, r]],
+    ]) mirrored(sign => {
+      const q = (z, r) => place(z, sign * r);
+      out.push(dxfSpline(pts.map(([r, z]) => q(z, r)), layer));
+      const [r0, z0] = pts[0], [r1, z1] = pts[pts.length - 1];
+      out.push(dxfLine(q(z0, r0), q(z0, curve.r(z0)), "Schale_Stirn"), dxfLine(q(z1, r1), q(L, curve.r(L)), "Schale_Stirn"));
+    });
+  }
+  if (opts.flansch && flange) out.push(...flangeEntities({ s, rt, flange, morph, wall, profile, fillet, edgeR }));
+  if (opts.uebergang) {
+    const pt = (x, y, z) => out.push(dxfPoint(x, y, z, "Punkte"));
+    mirrored(sign => {
+      pt(0, sign * rt, 0); pt(0, 0, sign * rt);                                  // Hals
+      pt(L, sign * s.xMouth, 0); pt(L, 0, sign * s.yMouth);                      // Mund
+      if (s.h.family === "tractrixStraight" && ch.params.Lt > 0 && ch.params.Lt < L) pt(ch.params.Lt, sign * ch.r(ch.params.Lt), 0);   // Ende der Traktrix
+      if (s.v.family === "tractrixStraight" && cv.params.Lt > 0 && cv.params.Lt < L) pt(cv.params.Lt, 0, sign * cv.r(cv.params.Lt));
+    });
   }
   return dxfDocument(out);
 }
+
+/** DXF der Konstruktionskurven; die ovale Form hat eigene Layer (buildOvalDXF), alle anderen Bauformen die Draufsicht-/Seitenprofil-Layer. */
+export const buildDXF = (design, opts) => design.s.oval ? buildOvalDXF(design, opts) : buildRadialDXF(design, opts);
 
 /** Alle Kurven und Punkte (Layer); der Export schreibt immer alles, die Layer bleiben zum Ein-/Ausblenden im CAD. */
 export const ALL_LAYERS = { draufsicht: true, mundbogen: true, fokus: true, seitenprofil: true, uebergang: true, flansch: true };
 
 export function exportDXF(design) {
   const { s, rt } = design;
-  const fname = `radialhorn_${s.round ? "rund_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm.dxf`;
+  const fname = s.oval ? `radialhorn_oval_L${Math.round(s.L)}_T${(rt * 2).toFixed(0)}mm.dxf`
+    : `radialhorn_${s.round ? "rund_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm.dxf`;
   return downloadFile(() => buildDXF(design, ALL_LAYERS), fname, "application/dxf");
 }

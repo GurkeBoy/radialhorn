@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, computeFillet } from "../horn-math.js";
 import { buildDatasheet } from "./pdf.js";
 import { resolveVanes } from "../vanes.js";
+import { ovalSolution, ovalAxisSpec } from "../oval.js";
+import { layoutFlange } from "../bodies.js";
 
 const RT = 25.4, H_MOUTH = 200;
 const s = solveHorn(500, 60, RT, 120, 100);
@@ -111,5 +113,50 @@ describe("buildDatasheet: Lamellen", () => {
   it("auch ohne Wandstärke ein Eintrag; ohne Lamellen keiner", () => {
     expect(row(buildDatasheet(design({ wall: 0, vanes }), ALL, DATE), "Lamellen")).toContain("3 ×");
     expect(row(buildDatasheet(withWall({}), ALL, DATE), "Lamellen")).toBeUndefined();
+  });
+});
+
+describe("buildDatasheet: ovale Form", () => {
+  const axis = (family, mouth, o = {}) => ovalAxisSpec({ family, mouth, angle: 100, Lt: 60, T: 0.5, ...o });
+  const so = ovalSolution({ rt: RT, L: 300, h: axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), v: axis("hypex", 150) }).s;
+  const FLANGE = { diameter: null, fallback: 0, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: { thickness: 4, length: 30 } };
+  const ovalDesign = (extra = {}) => ({ s: so, rt: RT, L: 300, ...extra });
+
+  it("zwei Längsschnitte (horizontal, vertikal) und Kennwerte: Länge, Hals, Mundmaße, Fläche, Profile, Winkel", () => {
+    const h = buildDatasheet(ovalDesign(), ALL, DATE);
+    expect(h.match(/<svg /g)).toHaveLength(2);
+    expect(h).toContain("Horizontales Profil");
+    expect(h).toContain("Vertikales Profil");
+    expect(row(h, "Throat Ø")).toBe("50.8 mm");
+    expect(row(h, "Mundbreite")).toBe((2 * so.xMouth).toFixed(0) + " mm");
+    expect(row(h, "Mund-Höhe")).toBe((2 * so.yMouth).toFixed(0) + " mm");
+    expect(row(h, "Horizontales Profil")).toBe("Trakt.+Gerade (100°, Lₜ 60 mm)");
+    expect(row(h, "Vertikales Profil")).toBe("Hypex (T=0.5)");
+    expect(row(h, "Gesamtlänge L")).toContain("300 mm");
+    expect(h).toContain("RADIALHORN");
+    expect(h).toContain(">300<");                                 // Länge L bemaßt
+    expect(cuts(h)).toBe(0);                                       // ohne Wandstärke keine Schnittflächen
+  });
+
+  it("Wandstärke: Schnitt durch die Schale in beiden Zeichnungen, mit Flansch zusätzlich dessen Schnitt; Außenmaße und Mundabschluss", () => {
+    const withWall = buildDatasheet(ovalDesign({ wall: 8 }), ALL, DATE);
+    expect(cuts(withWall)).toBe(4);                                // 2 Zeichnungen × 2 Seiten
+    expect(row(withWall, "Wandstärke")).toBe("8 mm");
+    expect(row(withWall, "Mundabschluss der Wand")).toBe("Mundebene");
+    expect(row(withWall, "Außenbreite Mund")).toMatch(/^\d+\.\d mm$/);
+    const flange = layoutFlange(so, RT, null, null, 8, FLANGE, 0, null);
+    const full = buildDatasheet(ovalDesign({ wall: 8, flange }), ALL, DATE);
+    expect(cuts(full)).toBe(8);
+    expect(row(full, "Stützrippen")).toBe("4 × 4 mm, Länge 30 mm");
+  });
+
+  it("Englisch: Beschriftungen übersetzt; abgewählte Zeichnungen und Bemaßungen fehlen", () => {
+    const en = buildDatasheet(ovalDesign(), ALL, DATE, "en");
+    expect(en).toContain("Horizontal profile");
+    expect(en).toContain("Vertical profile");
+    expect(en).not.toMatch(/Mundbreite|Horizontales/);
+    const bare = buildDatasheet(ovalDesign(), { draufsicht: true }, DATE);
+    expect(bare.match(/<svg /g)).toHaveLength(1);
+    expect(buildDatasheet(ovalDesign(), { ...ALL, bemassung: false }, DATE)).not.toContain(">300<");
   });
 });

@@ -3,6 +3,9 @@ import { solveHorn, computeFillet, makeProfile, createHornMath } from "../horn-m
 import { flangeLayout } from "../horn-mesh.js";
 import { buildDXF } from "./dxf.js";
 import { resolveVanes, VANE_SAMPLES } from "../vanes.js";
+import { ovalSolution, ovalAxisSpec } from "../oval.js";
+import { layoutFlange } from "../bodies.js";
+import { ALL_LAYERS } from "./dxf.js";
 
 const RT = 25.4, H_MOUTH = 200;
 const s = solveHorn(500, 60, RT, 120, 100);
@@ -173,5 +176,72 @@ describe("buildDXF: Lamellen", () => {
     expect(lines(design({ wall: 0, vanes })).length).toBeGreaterThan(0);
     expect(lines(design({ wall: 6 }))).toHaveLength(0);
     expect(lines(design({ wall: 6, vanes }), { ...ALL, draufsicht: false })).toHaveLength(0);
+  });
+});
+
+describe("buildDXF: ovale Form", () => {
+  const axis = (family, mouth, o = {}) => ovalAxisSpec({ family, mouth, angle: 100, Lt: 60, T: 0.5, ...o });
+  const solution = (h, v, L = 300) => ovalSolution({ rt: RT, L, h, v }).s;
+  const so = solution(axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), axis("hypex", 150));
+  const FLANGE = { diameter: null, fallback: 0, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: { thickness: 4, length: 30 } };
+  const ovalDesign = (s2, extra = {}) => ({ s: s2, rt: RT, L: s2.L, ...extra });
+
+  it("Profile beider Achsen auf eigenen Layern: Spline (Traktrix) + Gerade, Hypex als Spline; Enden stimmen mit Hals und Mund überein", () => {
+    const es = parse(buildDXF(ovalDesign(so), ALL_LAYERS));
+    expect(count(es, "SPLINE", "Profil_Horizontal")).toBe(2);
+    expect(count(es, "LINE", "Profil_Horizontal")).toBe(2);            // gerade Wand hinter der Traktrix, beide Seiten
+    expect(count(es, "SPLINE", "Profil_Vertikal")).toBe(2);
+    expect(count(es, "LINE", "Profil_Vertikal")).toBe(0);
+    const first = es.find(e => e.type === "SPLINE" && layerOf(e) === "Profil_Horizontal");
+    expect(get(first, "11")[0]).toBeCloseTo(0, 4);                       // erster Fit-Punkt: Hals
+    expect(Math.abs(get(first, "21")[0])).toBeCloseTo(RT, 3);
+    const vert = es.filter(e => e.type === "SPLINE" && layerOf(e) === "Profil_Vertikal");
+    const last = vert[0].codes.filter(([c]) => c === "11").at(-1), lastZ = vert[0].codes.filter(([c]) => c === "31").at(-1);
+    expect(parseFloat(last[1])).toBeCloseTo(so.L, 3);                     // letzter Fit-Punkt: Mund
+    expect(Math.abs(parseFloat(lastZ[1]))).toBeCloseTo(so.yMouth, 3);
+  });
+
+  it("Mundfläche als Ellipse in der Ebene X = L (große Halbachse in Y bzw. Z, Verhältnis klein/groß), Hals als Kreis", () => {
+    const wide = parse(buildDXF(ovalDesign(so), ALL_LAYERS)).find(e => e.type === "ELLIPSE");
+    expect(layerOf(wide)).toBe("Mund");
+    expect(get(wide, "10")[0]).toBeCloseTo(so.L, 4);
+    expect([get(wide, "21")[0], get(wide, "31")[0]]).toEqual([so.xMouth, 0].map(v => expect.closeTo(v, 3)));
+    expect(get(wide, "40")[0]).toBeCloseTo(so.yMouth / so.xMouth, 6);
+    expect([get(wide, "210")[0], get(wide, "220")[0], get(wide, "230")[0]]).toEqual([1, 0, 0]);
+    const tall = solution(axis("exponential", 100), axis("exponential", 220));
+    const e2 = parse(buildDXF(ovalDesign(tall), ALL_LAYERS)).find(e => e.type === "ELLIPSE");
+    expect(get(e2, "31")[0]).toBeCloseTo(tall.yMouth, 3);                  // große Halbachse in Z
+    expect(get(e2, "21")[0]).toBeCloseTo(0, 6);
+    expect(get(e2, "40")[0]).toBeCloseTo(tall.xMouth / tall.yMouth, 6);
+    const hals = parse(buildDXF(ovalDesign(so), ALL_LAYERS)).find(e => e.type === "CIRCLE" && layerOf(e) === "Hals");
+    expect(get(hals, "40")[0]).toBeCloseTo(RT, 4);
+  });
+
+  it("Konus: Geraden statt Spline; ohne Wandstärke keine Schalen-Layer, ohne Flansch kein Flansch", () => {
+    const cone = solution(axis("conic", 200), axis("conic", 100));
+    const es = parse(buildDXF(ovalDesign(cone), ALL_LAYERS));
+    expect(count(es, "LINE", "Profil_Horizontal")).toBe(2);
+    expect(count(es, "SPLINE", "Profil_Horizontal")).toBe(0);
+    expect(es.some(e => layerOf(e)?.startsWith("Schale") || layerOf(e)?.startsWith("Flansch"))).toBe(false);
+  });
+
+  it("mit Wandstärke und Flansch samt Rippen: Schalen-Umrisse beider Hauptschnitte, Stirnflächen, Flansch, Bohrungen, Rippen", () => {
+    for (const rim of [undefined, { mode: "wall", angle: 0 }, { mode: "angle", angle: 0.5 }]) {
+      const s2 = rim ? ovalSolution({ rt: RT, L: 300, h: so.h, v: so.v, rim }).s : so;
+      const flange = layoutFlange(s2, RT, null, null, 8, FLANGE, 0, null);
+      const es = parse(buildDXF(ovalDesign(s2, { wall: 8, flange }), ALL_LAYERS));
+      expect(count(es, "SPLINE", "Schale_Horizontal")).toBe(2);
+      expect(count(es, "SPLINE", "Schale_Vertikal")).toBe(2);
+      expect(count(es, "LINE", "Schale_Stirn")).toBe(8);                    // 2 Hauptschnitte × 2 Seiten × (Throat, Mund)
+      expect(count(es, "CIRCLE", "Flansch")).toBeGreaterThanOrEqual(2 + 1 + flange.centers.length);
+      expect(count(es, "LINE", "Flansch_Rippen")).toBeGreaterThan(0);
+      for (const e of es) for (const [, v] of e.codes) expect(v).not.toMatch(/NaN|undefined|Infinity/);
+    }
+  });
+
+  it("Punkte an Hals, Mund und Ende der Traktrix", () => {
+    const es = parse(buildDXF(ovalDesign(so), ALL_LAYERS)).filter(e => e.type === "POINT");
+    expect(es.length).toBe(2 * 4 + 2);                                       // beide Seiten: Hals H/V, Mund H/V, dazu Ende der horizontalen Traktrix
+    expect(es.every(e => layerOf(e) === "Punkte")).toBe(true);
   });
 });
