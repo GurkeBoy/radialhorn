@@ -44,6 +44,8 @@ export default {
   "oval.rim.hint.plane": "Die Wand endet in der Mundebene (senkrecht zur Hornachse).",
   "oval.rim.hint.wall": "Die Stirnfläche steht im rechten Winkel zur Wand; die Wand endet genau eine Wandstärke von der Innenkante.",
   "oval.rim.hint.angle": "Die Stirnfläche liegt unter dem Winkel zur Mundebene; 0° ist die Mundebene, positive Werte kippen die Außenkante nach hinten.",
+  "oval.rim.angleLabelMouth": "Winkel zur Mundfläche",
+  "oval.rim.hint.angleMouth": "Die Stirnfläche liegt unter dem Winkel zur Mundfläche (senkrecht zur Wand); 0° ist senkrecht zur Wand, positive Werte fasen die Außenkante zum Throat hin.",
   "oval.later": "Lamellen, Klothoide/Kreisbogen am Eingang, DXF und PDF gibt es für die ovale Form noch nicht.",
   "oval.horizontal": "Horizontales Profil",
   "oval.vertical": "Vertikales Profil",

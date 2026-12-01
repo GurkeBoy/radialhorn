@@ -10,7 +10,7 @@ import { hornStep } from "./export/step.js";
 
 const RT = 25.4;
 const deg = a => a * Math.PI / 180;
-const MODES = [["wall", 0], ["plane", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]];
+const MODES = [["wall", 0], ["plane", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]];   // Radialhorn, rundes Horn: Winkel zur Mundfläche (0° = senkrecht zur Wand)
 const rimOf = (mode, angle) => ({ mode, angle: deg(angle) });
 
 describe("Mundabschluss: Außenkante (rim.js)", () => {
@@ -18,32 +18,36 @@ describe("Mundabschluss: Außenkante (rim.js)", () => {
   // Abstand eines Punkts von der Wandgeraden durch M (Richtung (sin α, cos α)), positiv nach außen
   const distFromWall = (P, alpha) => (P[0] - M[0]) * Math.cos(alpha) - (P[1] - M[1]) * Math.sin(alpha);
 
-  it("senkrecht zur Wand: M + t·(cos α, −sin α); Mundebene: gleiche z wie die Mundkante; Winkel: auf der Außenparallelen unter δ", () => {
+  it("senkrecht zur Wand (auch „plane“): M + t·(cos α, −sin α); Winkel β zur Mundfläche: δ = α + β, Kante auf der Außenparallelen, um t·tan β zurück", () => {
     for (const a of [20, 40, 70, 80]) {
       const alpha = deg(a);
       const w = rimEnd(M, alpha, t, rimDelta(null, alpha));
       expect(w[0]).toBeCloseTo(M[0] + t * Math.cos(alpha), 9);
       expect(w[1]).toBeCloseTo(M[1] - t * Math.sin(alpha), 9);
-      const plane = rimEnd(M, alpha, t, rimDelta({ mode: "plane" }, alpha));
-      expect(plane[1]).toBeCloseTo(M[1], 9);
-      expect(plane[0]).toBeCloseTo(M[0] + t / Math.cos(alpha), 9);
-      for (const d of [0, 10, 30, 60, 80]) {
-        const E = rimEnd(M, alpha, t, deg(d));
+      expect(rimDelta({ mode: "plane" }, alpha)).toBe(alpha);
+      expect(rimDelta({ mode: "angle", angle: 0 }, alpha)).toBe(alpha);       // 0° = senkrecht zur Wand
+      for (const b of [0, 10, 30, 60, 80]) {
+        const delta = rimDelta({ mode: "angle", angle: deg(b) }, alpha);
+        expect(delta).toBeCloseTo(alpha + deg(b), 12);
+        const E = rimEnd(M, alpha, t, delta);
         expect(distFromWall(E, alpha)).toBeCloseTo(t, 9);                               // auf der Außenparallelen
-        expect(Math.atan2(M[1] - E[1], E[0] - M[0])).toBeCloseTo(deg(d), 9);             // Richtung der Stirnfläche
+        expect(Math.atan2(M[1] - E[1], E[0] - M[0])).toBeCloseTo(delta, 9);              // Richtung der Stirnfläche
+        // zurück entlang der Wand um t·tan β gegenüber dem Ende senkrecht zur Wand
+        const back = (E[0] - w[0]) * Math.sin(alpha) + (E[1] - w[1]) * Math.cos(alpha);
+        expect(back).toBeCloseTo(-t * Math.tan(deg(b)), 9);
       }
     }
   });
 
   it("Winkel wird auf 0° … 80° begrenzt; ohne rim gilt senkrecht zur Wand; hinter dem Beginn der Außenparallelen: dieser Punkt", () => {
-    expect(rimDelta({ mode: "angle", angle: deg(-30) }, 1)).toBe(0);
-    expect(rimDelta({ mode: "angle", angle: deg(120) }, 1)).toBeCloseTo(deg(80), 12);
+    expect(rimDelta({ mode: "angle", angle: deg(-30) }, 1)).toBe(1);
+    expect(rimDelta({ mode: "angle", angle: deg(120) }, 1)).toBeCloseTo(1 + deg(80), 12);
     expect(rimDelta(null, 0.7)).toBe(0.7);
     expect(RIM_MODES).toEqual(["plane", "wall", "angle"]);
     const alpha = deg(50), wallEnd = [M[0] + t * Math.cos(alpha), M[1] - t * Math.sin(alpha)];
     const S = [wallEnd[0] - 3 * Math.sin(alpha), wallEnd[1] - 3 * Math.cos(alpha)];   // Außenparallele beginnt 3 mm vor E_wall
-    expect(rimEnd(M, alpha, t, deg(80), S)).toEqual(S);
-    expect(rimEnd(M, alpha, t, deg(30), S)[0]).toBeGreaterThan(wallEnd[0]);          // vor E_wall: kein Eingriff
+    expect(rimEnd(M, alpha, t, alpha + deg(60), S)).toEqual(S);                       // 20 mm zurück gefordert, nur 3 mm vorhanden
+    expect(rimEnd(M, alpha, t, alpha + deg(5), S)[0]).toBeLessThan(wallEnd[0]);        // wenig zurück: kein Eingriff
   });
 });
 
@@ -62,7 +66,7 @@ describe("Mundabschluss: rundes Horn", () => {
       const E = out.at(-1), expected = rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), out.at(-2));
       expect(E[0]).toBeCloseTo(expected[0], 9);
       expect(E[1]).toBeCloseTo(expected[1], 9);
-      if (mode === "plane") expect(E[1]).toBeCloseTo(s.zMouth, 9);
+      if (mode !== "angle" || angle === 0) expect([E[0], E[1]]).toEqual([s.xMouth + t * Math.cos(s.alpha2), s.zMouth - t * Math.sin(s.alpha2)].map(v => expect.closeTo(v, 9)));
     });
   }
 
@@ -124,7 +128,9 @@ describe("Mundabschluss im Geometrie-Kern", () => {
       expect(a.s.rim.mode).toBe("angle");
     }
     const wall = compute({ ...BASE, hornShape: "round" }).values.shellOuter.at(-1), plane = compute({ ...BASE, hornShape: "round", rimMode: "plane" }).values.shellOuter.at(-1);
-    expect(plane[0]).toBeGreaterThan(wall[0]);   // Mundebene: die Außenkante liegt weiter außen
-    expect(plane[1]).toBeGreaterThan(wall[1]);   // … und weiter vorn
+    expect(plane[0]).toBeCloseTo(wall[0], 9);   // „plane“ gilt wie senkrecht zur Wand (die Mundfläche steht senkrecht zur Wand)
+    expect(plane[1]).toBeCloseTo(wall[1], 9);
+    const tilted = compute({ ...BASE, hornShape: "round", rimMode: "angle", rimAngle: 30 }).values.shellOuter.at(-1);
+    expect(tilted[1]).toBeLessThan(wall[1]);   // Winkel: die Außenkante liegt weiter zurück
   });
 });

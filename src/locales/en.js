@@ -44,6 +44,8 @@ export default {
   "oval.rim.hint.plane": "The wall ends in the mouth plane (perpendicular to the horn axis).",
   "oval.rim.hint.wall": "The end face is at a right angle to the wall; the wall ends exactly one wall thickness from the inner edge.",
   "oval.rim.hint.angle": "The end face is inclined to the mouth plane; 0° is the mouth plane, positive values tilt the outer edge backwards.",
+  "oval.rim.angleLabelMouth": "Angle to mouth surface",
+  "oval.rim.hint.angleMouth": "The end face is inclined to the mouth surface (perpendicular to the wall); 0° is perpendicular to the wall, positive values bevel the outer edge towards the throat.",
   "oval.later": "Vanes, clothoid/arc at the entrance, DXF and PDF are not available for the oval shape yet.",
   "oval.horizontal": "Horizontal profile",
   "oval.vertical": "Vertical profile",

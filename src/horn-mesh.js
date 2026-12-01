@@ -1165,6 +1165,17 @@ function planarFace(contour, holes, nz) {
   return tris;
 }
 
+/**
+ * Senkrechte Stirnfläche einer Seitenwand (Ebene aus der Plandichtung D = (cos δ, −sin δ) und der Höhe): earcut in den Ebenenkoordinaten (u entlang D, h)
+ * statt in (x, h) – bei steiler Stirnfläche (δ nahe 90°) wäre die Projektion auf (x, h) entartet. Die Dreiecke tragen die Originalpunkte,
+ * die Normale (±sin δ, 0, cos δ) zeigt nach außen (gegen die Wandrichtung ≥ 0).
+ */
+function planarInPlane(loop, delta, sign) {
+  const origin = loop[0], dx = sign * Math.cos(delta), dz = -Math.sin(delta);   // Plandichtung der Stirnfläche (rechts +, links gespiegelt)
+  const local = loop.map((p, i) => [(p[0] - origin[0]) * dx + (p[2] - origin[2]) * dz, p[1], i]);
+  return planarFace(local, [], sign).map(tri => tri.map(q => loop[q[2]]));   // gegen den Uhrzeigersinn in (u, h) = nach außen (rechts); links gespiegelt
+}
+
 /** Liegt p (in x, h) im Inneren der Strecke a–b? */
 function onSegment(p, a, b) {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -1326,9 +1337,9 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
   const dir = sign => () => [sign * Math.sin(rimAngle), 0, Math.cos(rimAngle)];
   // Stirnfläche einer Seitenwand: senkrecht zur Wand ist der Umriss konvex genug für einen Fächer vom Schwerpunkt; in der Mundebene oder unter
   // einem Winkel (bei gerundeten Kanten) nicht mehr – dann earcut in der ebenen Fläche (planarFace, schon orientiert)
-  const customRim = s.rim && s.rim.mode !== "wall";
+  const customRim = s.rim && s.rim.mode === "angle";
   const endFace = (name, sign, loop) => customRim
-    ? { name, section: "rim", oriented: true, triangles: planarFace(loop.filter((p, i) => Math.hypot(p[0] - loop[(i + 1) % loop.length][0], p[1] - loop[(i + 1) % loop.length][1], p[2] - loop[(i + 1) % loop.length][2]) > 1e-9), [], 1) }   // gleiche Nachbarpunkte (eingeschrumpfte Eckstreifen) entfallen
+    ? { name, section: "rim", oriented: true, triangles: planarInPlane(loop.filter((p, i) => Math.hypot(p[0] - loop[(i + 1) % loop.length][0], p[1] - loop[(i + 1) % loop.length][1], p[2] - loop[(i + 1) % loop.length][2]) > 1e-9), rimAngle, sign) }   // gleiche Nachbarpunkte (eingeschrumpfte Eckstreifen) entfallen
     : { name, section: "rim", outward: dir(sign), triangles: fan(loop) };
   // Mundverrundung: Deckel und Boden laufen samt Rundungen als Streifen bis zur Wand (innen und außen gleich viele
   // Punkte, eingeschrumpfte Eckstreifen entfallen); die Stirnflächen der Seitenwände sind dann Vierecke

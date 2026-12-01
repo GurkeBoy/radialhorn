@@ -1,19 +1,24 @@
 /**
  * Mundabschluss der Wand (Radialhorn, rundes Horn): wie die Stirnfläche der Schale am Mund steht.
- *   "wall"  – im rechten Winkel zur Wand (Standard; die Außenkante liegt genau t von der Innenkante),
- *   "plane" – in der Mundebene (senkrecht zur Hornachse, δ = 0°),
- *   "angle" – unter dem Winkel δ zur Mundebene (0° … 80°, positiv kippt die Außenkante nach hinten).
- * In der Schnittebene (Draufsicht bzw. Meridian) geht die Stirnfläche von der Mundkante M in der Richtung D = (cos δ, −sin δ) [x, z] bis zur
- * Außenparallelen der Wand. Rein funktional; die ovale Form rechnet ihren Mundabschluss in oval-mesh.js (dort ist die Wand eine Fläche).
+ * Bezug ist die **Mundfläche** (beim Radialhorn der Mundbogen um den Fokus, beim runden Horn die Kappe): sie steht senkrecht zur Wand, die
+ * Stirnfläche geht also von der Mundkante in Richtung der Mundfläche nach außen (senkrecht zur Wand, Standard). Der Winkel β kippt die
+ * Außenkante von dort aus nach hinten (zum Throat): 0° = senkrecht zur Wand, positive Werte fasen die Außenkante. "plane" gilt hier wie
+ * "wall" (Mundfläche und Wand stehen senkrecht aufeinander). Die ovale Form hat einen ebenen Mund: dort ist die Mundebene z = L der Bezug,
+ * ihr Mundabschluss wird in oval-mesh.js gerechnet.
+ * In der Schnittebene (Draufsicht bzw. Meridian) geht die Stirnfläche von der Mundkante M in der Richtung D = (cos δ, −sin δ) [x, z] mit
+ * δ = α + β (α: Wandwinkel gegen die Achse) bis zur Außenparallelen der Wand. Rein funktional.
  */
 
 export const RIM_MODES = ["plane", "wall", "angle"];
 export const RIM_ANGLE_MAX = 80 * Math.PI / 180;
 
-/** Winkel δ der Stirnfläche zur Mundebene [rad] bei Wandwinkel alpha gegen die Achse; rim = { mode, angle [rad] } oder null (= "wall"). */
-export const rimDelta = (rim, alpha) => !rim || rim.mode === "wall" ? alpha
-  : rim.mode === "plane" ? 0
-    : Math.min(RIM_ANGLE_MAX, Math.max(0, rim.angle ?? 0));
+/**
+ * Richtung δ der Stirnfläche gegen die Ebene z = const [rad] bei Wandwinkel alpha gegen die Achse; rim = { mode, angle [rad] } oder null
+ * (= senkrecht zur Wand: δ = α). Der Winkel β ∈ [0°, 80°] kippt die Außenkante von der Mundfläche aus nach hinten: δ = α + β.
+ */
+export const rimDelta = (rim, alpha) => rim && rim.mode === "angle"
+  ? alpha + Math.min(RIM_ANGLE_MAX, Math.max(0, rim.angle ?? 0))
+  : alpha;
 
 /**
  * Außenkante der Stirnfläche [x, z]: Schnitt des Strahls von M unter δ mit der Außenparallelen der Wand (Abstand t, Richtung (sin α, cos α)

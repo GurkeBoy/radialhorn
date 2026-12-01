@@ -420,9 +420,9 @@ export default function App() {
             {radial && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={setEdgeOn} />}
             {radial && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={setEdgeR} />}
             <Group title={t("oval.rim.title")}>
-              <SegmentedButtons options={OVAL_RIM_MODES} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={rimSel.mode} onChange={rimSel.setMode} />
-              {rimSel.mode === "angle" && <Slider label={t("oval.rim.angleLabel")} value={rimSel.angle} min={0} max={80} step={1} unit="°" onChange={rimSel.setAngle} />}
-              <Note>{t("oval.rim.hint." + rimSel.mode)}</Note>
+              <SegmentedButtons options={oval ? OVAL_RIM_MODES : ["wall", "angle"]} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={!oval && rimSel.mode === "plane" ? "wall" : rimSel.mode} onChange={rimSel.setMode} />
+              {rimSel.mode === "angle" && <Slider label={t(oval ? "oval.rim.angleLabel" : "oval.rim.angleLabelMouth")} value={rimSel.angle} min={0} max={80} step={1} unit="°" onChange={rimSel.setAngle} />}
+              <Note>{t("oval.rim.hint." + (oval ? rimSel.mode : rimSel.mode === "angle" ? "angleMouth" : "wall"))}</Note>
             </Group>
             <Toggle label={t("construction.flange")} checked={flangeOn} onChange={setFlangeOn} />
           </>}
