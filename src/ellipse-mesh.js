@@ -94,7 +94,7 @@ const phiOf = (k, columns) => { const th = 2 * Math.PI * k / columns; return th 
  * @returns {{ pts: number[][][], rows: number[][][], steps: number, columns: number, rowInfo: { S, h, cum }[] }}
  */
 export function ellipsePoints(s, rt, profile, fillet, res = DEFAULT_RES) {
-  const { round: steps } = resOf(res), columns = 4 * steps;
+  const steps = 2 * resOf(res).round, columns = 4 * steps;   // doppelt so viele Spalten wie die Rundungen der anderen Formen: der Mund ist die Silhouette der Ellipse und soll rund wirken
   const rows = airRows(s, rt, profile, fillet, res);
   const rowInfo = rows.map(row => {
     const cum = [0];
