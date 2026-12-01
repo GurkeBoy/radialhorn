@@ -8,6 +8,7 @@ import { linspace } from "../utils.js";
 import { useSize } from "../hooks.js";
 import { ArrowMarker, ViewTitle } from "./ui.jsx";
 import { Dim } from "./Dim.jsx";
+import { FlanschSchnitt } from "./FlanschSchnitt.jsx";
 
 const SAMPLES = 240;
 const toDeg = a => a * 180 / Math.PI;
@@ -16,8 +17,10 @@ const toDeg = a => a * 180 / Math.PI;
  * @param s      Lösung der ovalen Form (oval.js)
  * @param axis   "h" (horizontal) oder "v" (vertikal)
  * @param color  Farbe der Wand und der Maße
+ * @param flange aufgelöster Throat-Flansch (ovalFlangeLayout) oder null: sein Schnitt liegt in beiden Hauptschnitten (Kreisplatte)
+ * @param shell  Außenumriss der Schale in diesem Hauptschnitt [[r, z], …] (ovalShellOutline) oder null
  */
-export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color }) {
+export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color, shell = null, flange = null }) {
   const tr = useT();
   const ref = useRef(null);
   const { w: VW, h: VH } = useSize(ref);
@@ -26,7 +29,7 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color }) 
 
   const curve = curvesOf(s)[axis], L = s.L, rt = s.rt, rm = curve.rm;
   const mL = 62, mR = 78, mT = 46, mB = 50;
-  const rMax = Math.max(rm, rt) * 1.04;
+  const rMax = Math.max(rm, rt, flange ? flange.diameter / 2 : 0, ...(shell ?? []).map(p => p[0])) * 1.04;
   const scale = Math.min((VW - mL - mR) / L, (VH - mT - mB) / (2 * rMax));
   const x0 = mL + (VW - mL - mR - L * scale) / 2, cy = mT + (VH - mT - mB) / 2;
   const toX = z => x0 + z * scale, toY = r => cy - r * scale;
@@ -35,6 +38,12 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color }) 
   const path = pts => "M" + pts.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" L");
   const body = `${path(upper)} L${[...lower].reverse().map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" L")} Z`;
   const yBottom = toY(-rMax);
+  // Schale: Band zwischen Innenkurve und Außenumriss (beide Seiten), mit Flansch beginnt der Außenumriss erst an dessen Vorderseite
+  const wallPath = sign => {
+    const outer = shell.map(([r, z]) => [toX(z), toY(sign * r)]);
+    const innerBack = shell.map(([, z]) => [toX(z), toY(sign * curve.r(z))]).reverse();
+    return path(outer) + " L" + innerBack.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" L") + " Z";
+  };
 
   return (
     <div ref={ref} style={{ position: "relative", width: "100%", height: "100%" }}>
@@ -43,6 +52,11 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color }) 
         <defs><ArrowMarker id="arrO" /></defs>
         <line x1={toX(0) - 14} y1={cy} x2={toX(L) + 14} y2={cy} stroke={COLOR.axis} strokeWidth="0.6" strokeDasharray="5 4" />
         <path d={body} fill={COLOR.fillHorn} />
+        {flange && <FlanschSchnitt flange={flange} inner={zs.map(z => [curve.r(z), z])} map={(r, z) => [toX(z), toY(r)]} />}
+        {shell && [1, -1].map(sign => <g key={sign}>
+          <path d={wallPath(sign)} fill={COLOR.wand} fillOpacity="0.28" />
+          <path d={path(shell.map(([r, z]) => [toX(z), toY(sign * r)]))} fill="none" stroke={COLOR.wand} strokeWidth="1.4" />
+        </g>)}
         <path d={path(upper)} fill="none" stroke={color} strokeWidth="1.4" />
         <path d={path(lower)} fill="none" stroke={color} strokeWidth="1.4" />
         <line x1={toX(0)} y1={toY(rt)} x2={toX(0)} y2={toY(-rt)} stroke={COLOR.trak} strokeWidth="1.2" />

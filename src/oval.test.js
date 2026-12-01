@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { ovalSolution, ovalAxisSpec, curvesOf, ovalWavefront, crossSectionOval, ovalMouthArea, ovalMouthEllipse } from "./oval.js";
-import { buildOvalHornGeometry, ovalStations } from "./oval-mesh.js";
+import { buildOvalHornGeometry, buildOvalShellGeometry, ovalShellOutline, ovalStations } from "./oval-mesh.js";
 import { createHornMath, crossSectionRound, crossSection } from "./horn-math.js";
 import { triangulate, DEFAULT_RES, DRAFT_RES, EXPORT_RES } from "./horn-mesh.js";
 import { edgeCheck, signedVolume } from "./test-helpers.js";
+import { layoutFlange, buildShell } from "./bodies.js";
 
 const RT = 25.4;
 const axis = (family, mouth, over = {}) => ovalAxisSpec({ family, mouth, angle: 100, Lt: 60, T: 0.5, ...over });
@@ -105,5 +106,111 @@ describe("ovale Form: Luftkörper", () => {
     expect(zs[0]).toBe(0);
     expect(zs[100]).toBeCloseTo(300, 12);
     expect(zs[1] - zs[0]).toBeLessThan(zs[100] - zs[99]);
+  });
+});
+
+// Nächster Punkt eines Dreiecks (Ericson, Real-Time Collision Detection 5.1.5)
+const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+const along = (a, d, f) => [a[0] + f * d[0], a[1] + f * d[1], a[2] + f * d[2]];
+function closest(p, a, b, c) {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return b;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return along(a, ab, d1 / (d1 - d3));
+  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return c;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return along(a, ac, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return along(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+  const den = 1 / (va + vb + vc);
+  return along(along(a, ab, vb * den), ac, vc * den);
+}
+
+describe("ovale Form: Schale", () => {
+  const SHAPES = {
+    "Traktrix + Exponential": solve(axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), axis("exponential", 120)),
+    "Hyperbel + Hypex": solve(axis("hyperbola", 240), axis("hypex", 100), 350),
+    "Konus + Konus": solve(axis("conic", 300), axis("conic", 120), 400),
+    "rund": solve(axis("exponential", 160), axis("exponential", 160), 300),
+  };
+  for (const [name, { s }] of Object.entries(SHAPES)) for (const t of [3, 12, 20]) {
+    it(`${name}, t = ${t}: geschlossen und gleichsinnig, Ringe in den Ebenen z = 0 und z = L, Wand senkrecht zur Innenfläche t dick`, () => {
+      const geo = buildOvalShellGeometry(s, RT, t);
+      const tris = geo.surfaces.flatMap(triangulate);
+      expect(edgeCheck(tris)).toEqual({ open: 0, flipped: 0 });
+      expect(signedVolume(tris)).toBeGreaterThan(0);
+      for (const name2 of ["rimThroat", "rimMouth"]) {
+        const z = name2 === "rimThroat" ? 0 : s.L;
+        for (const tri of geo.surfaces.find(f => f.name === name2).triangles) for (const p of tri) expect(p[2]).toBeCloseTo(z, 9);
+      }
+      // Abstand der Außenpunkte zur Innenfläche (außer an den abgeschnittenen Rändern): t, höchstens um die Sehnen der Innenfläche größer
+      const inner = geo.surfaces.filter(f => f.name.startsWith("inner.")).flatMap(triangulate);
+      const outerPts = geo.surfaces.filter(f => f.name.startsWith("outer.")).flatMap(f => f.grid.slice(2, -2).filter((_, k) => k % 7 === 0).flat().filter((_, k) => k % 5 === 0));
+      expect(outerPts.length).toBeGreaterThan(50);
+      for (const p of outerPts) {
+        let d = Infinity;
+        for (const tri of inner) { const q = closest(p, ...tri); d = Math.min(d, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])); }
+        expect(d).toBeGreaterThan(t * 0.97);
+        expect(d).toBeLessThan(t * 1.03);
+      }
+    });
+  }
+
+  it("dünne Wand: Schalenvolumen ≈ Wandfläche · t; dickere Wand = mehr Material, Luftvolumen bleibt", () => {
+    const { s } = SHAPES["Traktrix + Exponential"];
+    const air = signedVolume(buildOvalHornGeometry(s, RT).surfaces.flatMap(triangulate));
+    const area = buildOvalHornGeometry(s, RT).surfaces.filter(f => f.name.startsWith("ovalWall")).flatMap(triangulate)
+      .reduce((sum, [a, b, c]) => { const u = sub(b, a), v = sub(c, a); return sum + 0.5 * Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); }, 0);
+    const volume = t => signedVolume(buildOvalShellGeometry(s, RT, t).surfaces.flatMap(triangulate));
+    expect(volume(0.5) / (area * 0.5)).toBeGreaterThan(0.97);
+    expect(volume(0.5) / (area * 0.5)).toBeLessThan(1.03);
+    expect(volume(10)).toBeGreaterThan(volume(5));
+    expect(air).toBeGreaterThan(0);
+  });
+
+  it("Auflösungen Entwurf und Export: ebenfalls geschlossen", () => {
+    const { s } = SHAPES["Hyperbel + Hypex"];
+    for (const res of [DRAFT_RES, EXPORT_RES]) expect(edgeCheck(buildOvalShellGeometry(s, RT, 8, null, res).surfaces.flatMap(triangulate))).toEqual({ open: 0, flipped: 0 });
+  });
+});
+
+describe("ovale Form: Schale mit Flansch", () => {
+  const FLANGE = { diameter: null, fallback: 0, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 } };
+  const SHAPES = {
+    "Traktrix + Exponential": solve(axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), axis("exponential", 120)).s,
+    "Hyperbel + Hypex": solve(axis("hyperbola", 240), axis("hypex", 100), 350).s,
+    "rund": solve(axis("exponential", 160), axis("exponential", 160), 300).s,
+  };
+  for (const [name, s] of Object.entries(SHAPES)) {
+    for (const [label, flange] of [["Flansch", FLANGE], ["Flansch + Rippen", { ...FLANGE, ribs: { thickness: 4, length: 30 } }], ["Flansch + Rippen + Randverrundung", { ...FLANGE, ribs: { thickness: 4, length: 30 }, round: 3 }]]) {
+      it(`${name}, ${label}: geschlossen und gleichsinnig; Außenfläche beginnt an der Flansch-Vorderseite`, () => {
+        const layout = layoutFlange(s, RT, null, null, 8, flange, 0, null);
+        expect(layout.diameter).toBeGreaterThan(layout.minDiameter - 1e-9);
+        const geo = buildShell(s, RT, null, null, 8, layout, 0, null);
+        expect(edgeCheck(geo.surfaces.flatMap(triangulate))).toEqual({ open: 0, flipped: 0 });
+        const first = geo.surfaces.find(f => f.name === "outer.ovalWallQ0").grid[0];
+        for (const p of first) expect(p[2]).toBeCloseTo(10, 9);
+        if (flange.ribs) { expect(geo.ribs.count).toBe(4); expect(geo.ribs.overlap).toBeGreaterThan(0); }
+      });
+    }
+  }
+
+  it("Schalen-Umriss der Ansichten: Hauptschnitte der Außenfläche, Abstand zur Innenkurve t", () => {
+    const s = SHAPES["Traktrix + Exponential"], t = 8, { h, v } = ovalShellOutline(s, t, 0);
+    const { h: ch, v: cv } = curvesOf(s);
+    for (const [outline, curve] of [[h, ch], [v, cv]]) {
+      expect(outline[0][1]).toBeCloseTo(0, 9);
+      expect(outline.at(-1)[1]).toBeCloseTo(s.L, 9);
+      for (const [r, z] of outline.filter((_, k) => k % 15 === 7)) {
+        let d = Infinity;
+        for (let i = 0; i <= 4000; i++) { const zi = s.L * i / 4000; d = Math.min(d, Math.hypot(r - curve.r(zi), z - zi)); }
+        expect(d).toBeGreaterThan(t * 0.98);
+        expect(d).toBeLessThan(t * 1.02);
+      }
+    }
   });
 });
