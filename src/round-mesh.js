@@ -16,6 +16,7 @@ import {
   innerWall, contourRight, zipper, ring, resOf, TRAK_MIN_STEP, DEFAULT_RES, resolveFlange, flangeSurfaces, flangeRounds,
 } from "./horn-mesh.js";
 import { flangeRibs } from "./flange-ribs.js";
+import { rimEnd, rimDelta } from "./rim.js";
 
 /** Winkel der Spalten um die Achse: steps Schritte je Viertel (q = 0 … 3), von 0 bis 2π. */
 const quadrantAngles = (q, steps) => Array.from({ length: steps + 1 }, (_, j) => Math.PI / 2 * (q * steps + j) / steps);
@@ -107,7 +108,8 @@ export function buildRoundHornGeometry(s, rt, res = DEFAULT_RES) {
 function roundOuterBody(s, rt, t, res, zStart) {
   const { round: steps, axial } = resOf(res);
   const { pts, kloStart } = contourRight(s, rt, t, axial, zStart);
-  const E = [s.xMouth + t * Math.cos(s.alpha2), s.zMouth - t * Math.sin(s.alpha2)];
+  // Außenkante der Stirnfläche: senkrecht zur Wand (Standard), in der Mundebene oder unter einem Winkel (rim.js); die Außenparallele beginnt am letzten Punkt der Kontur
+  const E = rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1]);
   const points = [...pts, E];
   // Abschnitte: Klothoide ab kloStart, die Gerade beginnt am letzten Punkt der Kontur; ohne Klothoide ist alles
   // Traktrix bis zur Geraden (oder nur die Gerade, wenn es keine Traktrix gibt oder sie schon vorbei ist)
@@ -141,8 +143,8 @@ export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_R
   const inner = wallSurfaces(points, lineStart, kloStart, steps, "inner.", flip(radialOut));
   const outerWall = outer.surfaces;
 
-  // Stirnring am Mund: senkrecht zur Wand von der Innenkante M zur Außenkante E (Kegelfläche), Normale längs der Wand
-  const M = points[points.length - 1], sa = Math.sin(s.alpha2), ca = Math.cos(s.alpha2);
+  // Stirnring am Mund von der Innenkante M zur Außenkante E (Kegelfläche; Standard senkrecht zur Wand, Normale längs der Wand)
+  const M = points[points.length - 1], dl = rimDelta(s.rim, s.alpha2), sa = Math.sin(dl), ca = Math.cos(dl);
   const rimOut = ([x, h]) => { const r = Math.hypot(x, h) || 1; return [sa * x / r, sa * h / r, ca]; };
   const rimMouth = revolved([M, outer.mouthEdge], steps, "rimMouth", "rim", rimOut);
 

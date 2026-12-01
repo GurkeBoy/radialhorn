@@ -11,11 +11,12 @@
  * Winkel (A → π·a·b).
  */
 import { makeCurve } from "./profiles.js";
+import { RIM_MODES } from "./rim.js";
 
 const D2R = Math.PI / 180;
 
 /** Mundabschluss der Schale: Stirnfläche in der Mundebene, senkrecht zur Wand oder unter einem Winkel zur Mundebene. */
-export const OVAL_RIM_MODES = ["plane", "wall", "angle"];
+export const OVAL_RIM_MODES = RIM_MODES;
 
 /** Spezifikation einer Achse für makeCurve aus den Entwurfswerten: volle Mundmaße und ganze Winkel (wie in der Oberfläche) → Halbmaße. */
 export const ovalAxisSpec = ({ family, mouth, angle, Lt, T }) => ({ family, rm: mouth / 2, angle: angle / 2 * D2R, Lt, T });

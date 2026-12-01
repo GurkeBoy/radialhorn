@@ -23,6 +23,7 @@
  * Koordinaten der Gitterpunkte: [X, Y, Z] = [x (Breite), h (Höhe), z (Achse)] in mm.
  * Nachbarflächen teilen sich an den Nähten exakt dieselben Randpunkte (wasserdicht).
  */
+import { rimEnd, rimDelta } from "./rim.js";
 import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
@@ -389,8 +390,9 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
   let cornerR = null;
   if (corner) {
     const M = sector[sector.length - 1][angular];
-    const E = [M[0] + t * Math.cos(s.alpha2), M[1] - t * Math.sin(s.alpha2)];
     const S = arc[nCols];
+    // Ende der Seitenwand: senkrecht zur Wand (Standard), in der Mundebene oder unter einem Winkel (rim.js); die Außenparallele beginnt an der Naht S
+    const E = rimEnd(M, s.alpha2, t, rimDelta(s.rim, s.alpha2), S);
     const us = radii.map(r => (r - rSeam) / (s.arcR - rSeam));
     const vs = linspace(0, 1, corner);
     cornerR = coons(
@@ -1247,7 +1249,7 @@ export function flangeSurfaces(flange, airLoop, outerLoop, res) {
  */
 export function shellPlanOutline(s, rt, t, zStart = 0, axial = 300) {
   const { pts } = contourRight(s, rt, t, axial, zStart);
-  return [...pts, [s.xMouth + t * Math.cos(s.alpha2), s.zMouth - t * Math.sin(s.alpha2)]];
+  return [...pts, rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1])];
 }
 
 /**
@@ -1316,11 +1318,18 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];
   const am = air.mouth, om = outer.mouth;
   // Stirnfläche einer Seitenwand: innen Wandende, oben/unten Deckel/Boden, außen Wandende
-  const endFace = (innerTop, innerBottom, outerCenterTop, outerCenterBottom, cornerTop, cornerBottom) => fan([
+  const endLoop = (innerTop, innerBottom, outerCenterTop, outerCenterBottom, cornerTop, cornerBottom) => [
     innerBottom, innerTop, outerCenterTop, ...cornerTop.slice(1), ...[...cornerBottom].reverse().slice(0, -1), outerCenterBottom,
-  ]);
+  ];
   const n = am.top.length - 1;
-  const dir = sign => () => [sign * Math.sin(s.alpha2), 0, Math.cos(s.alpha2)];
+  const rimAngle = rimDelta(s.rim, s.alpha2);
+  const dir = sign => () => [sign * Math.sin(rimAngle), 0, Math.cos(rimAngle)];
+  // Stirnfläche einer Seitenwand: senkrecht zur Wand ist der Umriss konvex genug für einen Fächer vom Schwerpunkt; in der Mundebene oder unter
+  // einem Winkel (bei gerundeten Kanten) nicht mehr – dann earcut in der ebenen Fläche (planarFace, schon orientiert)
+  const customRim = s.rim && s.rim.mode !== "wall";
+  const endFace = (name, sign, loop) => customRim
+    ? { name, section: "rim", oriented: true, triangles: planarFace(loop.filter((p, i) => Math.hypot(p[0] - loop[(i + 1) % loop.length][0], p[1] - loop[(i + 1) % loop.length][1], p[2] - loop[(i + 1) % loop.length][2]) > 1e-9), [], 1) }   // gleiche Nachbarpunkte (eingeschrumpfte Eckstreifen) entfallen
+    : { name, section: "rim", outward: dir(sign), triangles: fan(loop) };
   // Mundverrundung: Deckel und Boden laufen samt Rundungen als Streifen bis zur Wand (innen und außen gleich viele
   // Punkte, eingeschrumpfte Eckstreifen entfallen); die Stirnflächen der Seitenwände sind dann Vierecke
   const rim = morph?.mouth ? (() => {
@@ -1344,15 +1353,13 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
       ...(rim ? [
         { name: "rimMouthTop",    section: "rim", grid: [rim.inner.top, rim.outer.top],       outward: radialOut },
         { name: "rimMouthBottom", section: "rim", grid: [rim.inner.bottom, rim.outer.bottom], outward: radialOut },
-        { name: "rimEndL", section: "rim", outward: dir(-1), triangles: fan(ends[0]) },
-        { name: "rimEndR", section: "rim", outward: dir(1),  triangles: fan(ends[1]) },
+        endFace("rimEndL", -1, ends[0]),
+        endFace("rimEndR", 1, ends[1]),
       ] : [
         { name: "rimMouthTop",    section: "rim", grid: [am.top, om.top],       outward: radialOut },
         { name: "rimMouthBottom", section: "rim", grid: [am.bottom, om.bottom], outward: radialOut },
-        { name: "rimEndR", section: "rim", outward: dir(1),
-          triangles: endFace(am.top[n], am.bottom[n], om.top[n], om.bottom[n], om.cornerTopR, om.cornerBottomR) },
-        { name: "rimEndL", section: "rim", outward: dir(-1),
-          triangles: endFace(am.top[0], am.bottom[0], om.top[0], om.bottom[0], om.cornerTopL, om.cornerBottomL) },
+        endFace("rimEndR", 1, endLoop(am.top[n], am.bottom[n], om.top[n], om.bottom[n], om.cornerTopR, om.cornerBottomR)),
+        endFace("rimEndL", -1, endLoop(am.top[0], am.bottom[0], om.top[0], om.bottom[0], om.cornerTopL, om.cornerBottomL)),
       ]),
     ],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
