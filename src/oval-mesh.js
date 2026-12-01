@@ -57,12 +57,19 @@ const flip = f => p => f(p).map(v => -v);
  * (z fällt), deshalb beginnt die Außenfläche mit Innenpunkten bei z > zStart (dort wird abgeschnitten); hinter dem Mund wird die
  * Innenwand mit ihrer Tangente verlängert und der Versatz bei z = L abgeschnitten. Jede Spalte (feste φ) wird auf gleich viele Zeilen
  * umverteilt; die z-Werte einer Spalte laufen nie zurück (eine Schlaufe bei zu dicker Wand wird zu einem senkrechten Stück zusammengedrückt).
+ *
+ * Mundabschluss (s.rim): "plane" – Stirnfläche in der Mundebene z = L; "wall" – senkrecht zur Wand (Stirnfläche entlang der Flächennormalen,
+ * die Wand endet genau t von der Innenkante); "angle" – Stirnfläche unter dem Winkel δ zur Mundebene (δ = 0 ist die Mundebene, δ > 0 kippt
+ * die Außenkante nach hinten). Die Stirnfläche geht von der Innenkante P_m(φ) in Richtung D = cos δ·n̂ − sin δ·ẑ (n̂: Normale der
+ * Ellipse in der Mundebene; senkrecht zur Wand ist δ = δw(φ) mit tan δw = (a·b′·sin²φ + b·a′·cos²φ)/|(b·cos φ, a·sin φ)|); die Spalte
+ * wird dort abgeschnitten, wo sie die Tangentialebene dieser Stirnfläche (durch P_m, aufgespannt von D und der Ellipsentangente) schneidet.
  * @returns {{ columnOf: (j: number) => number[][], columns: number, K: number }}  columnOf(j): Punkte [x, y, z] der Spalte j (φ = 2π·j/columns)
  */
 function outerColumns(s, t, res, zStart) {
   const { round: steps, axial } = resOf(res);
   const { h: ch, v: cv } = curvesOf(s);
-  const L = s.L, n = 3 * axial, extra = Math.max(6, Math.ceil(n / 8)), ext = t + 2;
+  const L = s.L, n = 3 * axial, extra = Math.max(6, Math.ceil(n / 8));
+  const rimMode = s.rim?.mode ?? "plane", ext = rimMode === "plane" ? t + 2 : 3 * t + 10;
   const at = (c, z) => z <= L
     ? { r: c.r(z), d: c.slope(z) }
     : { r: c.r(L) + c.slope(L) * (z - L), d: c.slope(L) };   // hinter dem Mund: Tangente
@@ -86,12 +93,29 @@ function outerColumns(s, t, res, zStart) {
       else while (i > 0 && pts[i - 1][2] >= zc) i--;
       return i === 0 || pts[i][2] === pts[i - 1][2] ? i : i - 1 + (zc - pts[i - 1][2]) / (pts[i][2] - pts[i - 1][2]);
     };
-    const u0 = cut(zStart, "start"), u1 = cut(L, "end");
+    const u0 = cut(zStart, "start");
+    let u1;
+    if (rimMode === "plane") u1 = cut(L, "end");
+    else {
+      const Am = ch.r(L), Bm = cv.r(L), Ad = ch.slope(L), Bd = cv.slope(L);
+      const nl = Math.hypot(Bm * cs, Am * sn) || 1, tl = Math.hypot(Am * sn, Bm * cs) || 1;
+      const nxy = [Bm * cs / nl, Am * sn / nl], tan = [-Am * sn / tl, Bm * cs / tl];
+      const delta = rimMode === "wall" ? Math.atan((Am * Bd * sn * sn + Bm * Ad * cs * cs) / nl) : (s.rim.angle ?? 0);
+      const D = [Math.cos(delta) * nxy[0], Math.cos(delta) * nxy[1], -Math.sin(delta)];
+      let M = [tan[1] * D[2], -tan[0] * D[2], tan[0] * D[1] - tan[1] * D[0]];   // T × D
+      if (M[2] < 0) M = M.map(v => -v);
+      const Pm = [Am * cs, Bm * sn, L];
+      const f = p => (p[0] - Pm[0]) * M[0] + (p[1] - Pm[1]) * M[1] + (p[2] - Pm[2]) * M[2];
+      let i1 = 1;
+      while (i1 < pts.length - 1 && f(pts[i1]) < 0) i1++;
+      const f0 = f(pts[i1 - 1]), f1 = f(pts[i1]);
+      u1 = f1 <= 0 || f1 === f0 ? pts.length - 1 : Math.min(pts.length - 1, i1 - 1 + Math.max(0, -f0 / (f1 - f0)));
+    }
     return Array.from({ length: K + 1 }, (_, k) => {
       const u = k === 0 ? u0 : k === K ? u1 : u0 + (u1 - u0) * k / K, i = Math.min(Math.floor(u), pts.length - 2), f = u - i;
       const p = pts[i].map((v, c) => v + (pts[i + 1][c] - v) * f);
       if (k === 0) p[2] = zStart;
-      if (k === K) p[2] = L;
+      if (k === K && rimMode === "plane") p[2] = L;
       return p;
     });
   };
@@ -142,11 +166,18 @@ export function buildOvalShellGeometry(s, rt, t, flange = null, res = DEFAULT_RE
   const throat = layout
     ? flangeSurfaces(layout, air.throatLoop, outer.throatLoop, res)
     : [{ name: "rimThroat", section: "rim", triangles: zipper(air.throatLoop, outer.throatLoop), outward: () => [0, 0, -1] }];
+  // Mundabschluss: in der Mundebene ein ebener Ring, sonst je Viertel eine Regelfläche (zwei Zeilen) von der Innen- zur Außenkante
+  const rimMouth = (s.rim?.mode ?? "plane") === "plane"
+    ? [{ name: "rimMouth", section: "rim", triangles: zipper([...mouthLoop, mouthLoop[0]], outer.mouthLoop), outward: () => [0, 0, 1] }]
+    : [0, 1, 2, 3].map(q => ({
+      name: `rimMouthQ${q}`, section: "rim",
+      grid: [air.surfaces[q].grid.at(-1), outer.surfaces[q].grid.at(-1)], outward: () => [0, 0, 1],
+    }));
   const ribs = layout?.ribs ? flangeRibs(outer.surfaces, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
   return {
     surfaces: [
       ...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []),
-      { name: "rimMouth", section: "rim", triangles: zipper([...mouthLoop, mouthLoop[0]], outer.mouthLoop), outward: () => [0, 0, 1] },
+      ...rimMouth,
     ],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
   };

@@ -9,6 +9,7 @@ import { fmtLength } from "./utils.js";
 import { MATERIAL_KEYS } from "./wall-advice.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES } from "./vanes.js";
 import { PROFILE_FAMILIES } from "./profiles.js";
+import { OVAL_RIM_MODES } from "./oval.js";
 
 export const PROJECT_FORMAT = "radialhorn-project";
 /** 2: L ohne Raumecke ab der Treiberrückseite (in Version 1 ab der Hut-Spitze, dw/2 dahinter). */
@@ -66,6 +67,8 @@ export const DESIGN_DEFAULTS = {
   ovalVAngle: 40,
   ovalVLt: 60,
   ovalVT: 0.5,
+  ovalRimMode: "plane",    // oval, Schale: Mundabschluss – "plane" (Mundebene), "wall" (senkrecht zur Wand), "angle" (Winkel zur Mundebene [°])
+  ovalRimAngle: 30,
   throatDiam: 50.8,
   throatCustom: false,
   morphOn: false,          // Übergang rund → eckig am Throat
@@ -137,7 +140,7 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
+export const ADDED_LATER = new Set(["ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
 const NULLABLE = new Set(["morphLength", "edgeR", "flangeD", "holeCircle"]);
@@ -148,6 +151,7 @@ const CHOICES = {
   hornShape: ["radial", "round", "oval"],
   ovalHFamily: PROFILE_FAMILIES,
   ovalVFamily: PROFILE_FAMILIES,
+  ovalRimMode: OVAL_RIM_MODES,
   vaneStartMode: VANE_START_MODES,
   vaneEndMode: VANE_END_MODES,
   vaneStageMode: VANE_STAGE_MODES,

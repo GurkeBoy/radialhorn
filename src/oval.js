@@ -14,20 +14,23 @@ import { makeCurve } from "./profiles.js";
 
 const D2R = Math.PI / 180;
 
+/** Mundabschluss der Schale: Stirnfläche in der Mundebene, senkrecht zur Wand oder unter einem Winkel zur Mundebene. */
+export const OVAL_RIM_MODES = ["plane", "wall", "angle"];
+
 /** Spezifikation einer Achse für makeCurve aus den Entwurfswerten: volle Mundmaße und ganze Winkel (wie in der Oberfläche) → Halbmaße. */
 export const ovalAxisSpec = ({ family, mouth, angle, Lt, T }) => ({ family, rm: mouth / 2, angle: angle / 2 * D2R, Lt, T });
 
 /**
  * Lösung der ovalen Form.
- * @param spec  { rt, L, h, v } – h, v: Achsen-Spezifikationen (ovalAxisSpec)
+ * @param spec  { rt, L, h, v, rim? } – h, v: Achsen-Spezifikationen (ovalAxisSpec); rim { mode, angle [rad] }: Mundabschluss der Schale (nur Schale)
  * @returns {{ s: object | null, problems: { axis: "h" | "v", reason: string, minLength?: number }[] }}
  */
-export function ovalSolution({ rt, L, h, v }) {
+export function ovalSolution({ rt, L, h, v, rim = { mode: "plane", angle: 0 } }) {
   const curves = { h: makeCurve({ ...h, rt, L }), v: makeCurve({ ...v, rt, L }) };
   const problems = ["h", "v"].filter(k => !curves[k].ok).map(k => ({ axis: k, reason: curves[k].reason, minLength: curves[k].minLength }));
   if (problems.length) return { s: null, problems };
   const s = {
-    oval: true, rt, L, h, v,
+    oval: true, rt, L, h, v, rim,
     // Felder, die allgemeine Verbraucher (Kennwerte, Exporte, Namen) von s lesen
     Lt: 0, zMouth: L, zApex: L, hatTipZ: 0,
     xMouth: curves.h.rm, yMouth: curves.v.rm,

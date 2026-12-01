@@ -18,7 +18,7 @@ export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt
 
 /** Reglerwerte, von denen die Geometrie abhängt (alles andere – Simulation, Ansicht – nicht). */
 export const GEOMETRY_KEYS = [
-  "hornShape", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
+  "hornShape", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
@@ -53,8 +53,11 @@ export function createGeometryEngine() {
     const rt = input.throatDiam / 2;
     const axis = k => ovalAxisSpec({ family: input[`oval${k}Family`], mouth: input[`oval${k}Mouth`], angle: input[`oval${k}Angle`], Lt: input[`oval${k}Lt`], T: input[`oval${k}T`] });
     const h = axis("H"), v = axis("V");
-    const sol = stage("ovalSolution", [rt, input.ovalL, JSON.stringify([h, v])], () => ovalSolution({ rt, L: input.ovalL, h, v })).value;
-    const s = stage("s", ["oval", rt, input.ovalL, JSON.stringify([h, v])], () => sol.s);
+    const rim = { mode: input.ovalRimMode, angle: input.ovalRimAngle * Math.PI / 180 };
+    // der Mundabschluss gehört zur Schale: ohne Wand ändert er die Lösung (und damit Simulation und Luftkörper) nicht
+    const rimKey = input.showWandstaerke ? JSON.stringify(rim) : "-";
+    const sol = stage("ovalSolution", [rt, input.ovalL, JSON.stringify([h, v]), rimKey], () => ovalSolution({ rt, L: input.ovalL, h, v, rim: input.showWandstaerke ? rim : undefined })).value;
+    const s = stage("s", ["oval", rt, input.ovalL, JSON.stringify([h, v]), rimKey], () => sol.s);
     const none = name => stage(name, ["oval"], () => null);
     const sv = s.value, wall = input.showWandstaerke ? input.wandstaerke : 0;
     // Flansch nur an der Schale; Ø und Lochkreis gegen die Außenfläche aufgelöst (ohne Treiberbreite: kein Ersatz-Ø)
