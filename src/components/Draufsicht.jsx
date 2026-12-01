@@ -35,7 +35,8 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
   }, [s]);
   // Außenkontur der Schale (shellPlanOutline) kommt fertig aus dem Geometrie-Worker
 
-  if (!s || VW < 10 || VH < 10) return (
+  // s kann kurz noch die Lösung der ovalen Form sein (die Geometrie kommt aus dem Worker): dann nichts zeichnen
+  if (!s || s.oval || VW < 10 || VH < 10) return (
     <div ref={containerRef} style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: COLOR.trans, fontSize: 12, fontFamily: FONT }}>
       {!s ? tr("view.invalid") : ""}
     </div>
@@ -200,7 +201,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
         {shellOuter && (() => {
           const [xE, zE] = shellOuter[shellOuter.length - 1];
           return <DimAligned p1={[toX(xE), toY(zE)]} p2={[mRx, mY]} offset={DIM_FIRST}
-            color={COLOR.wand} marker="url(#arrH)" label={`${t} mm`} />;
+            color={COLOR.wand} marker="url(#arrH)" label={`${Math.abs(Math.hypot(xE - s.xMouth, zE - s.zMouth) - t) < 1e-6 ? t : Math.hypot(xE - s.xMouth, zE - s.zMouth).toFixed(1)} mm`} />;
         })()}
         {/* Lamellen: Umriss entlang der Wellenfronten (mit Spitzen), mindestens als dünne Linie sichtbar */}
         {vanes?.ok && vanes.paths.map((path, i) => {

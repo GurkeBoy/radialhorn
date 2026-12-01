@@ -41,7 +41,8 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color, sh
   // Schale: Band zwischen Innenkurve und Außenumriss (beide Seiten), mit Flansch beginnt der Außenumriss erst an dessen Vorderseite
   const wallPath = sign => {
     const outer = shell.map(([r, z]) => [toX(z), toY(sign * r)]);
-    const innerBack = shell.map(([, z]) => [toX(z), toY(sign * curve.r(z))]).reverse();
+    // Innenkurve vom Mund (dort beginnt die Stirnfläche) zurück bis zum Beginn der Außenfläche
+    const innerBack = zs.filter(z => z >= shell[0][1]).map(z => [toX(z), toY(sign * curve.r(z))]).reverse();
     return path(outer) + " L" + innerBack.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(" L") + " Z";
   };
 

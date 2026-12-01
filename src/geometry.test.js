@@ -8,7 +8,7 @@ import { flangeLayout, shellPlanOutline } from "./horn-mesh.js";
 import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS } from "./geometry.js";
 
 const BASE = {
-  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
+  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
   throatDiam: 50.8, openingAngle: 140, L: 700, Lt: 132.3, dw: 182, dh: 90, hMouth: 200, curve: "hypex", hypexT: 0.7,
   showRaumecke: true, showWandstaerke: true, wandstaerke: 10, filletOn: true, filletR: 477, clothoidOn: true, clothoidLength: 30,
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,

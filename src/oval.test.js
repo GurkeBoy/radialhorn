@@ -5,6 +5,8 @@ import { createHornMath, crossSectionRound, crossSection } from "./horn-math.js"
 import { triangulate, DEFAULT_RES, DRAFT_RES, EXPORT_RES } from "./horn-mesh.js";
 import { edgeCheck, signedVolume } from "./test-helpers.js";
 import { layoutFlange, buildShell } from "./bodies.js";
+import { hornStep } from "./export/step.js";
+import { hornGeometry } from "./export/stl.js";
 
 const RT = 25.4;
 const axis = (family, mouth, over = {}) => ovalAxisSpec({ family, mouth, angle: 100, Lt: 60, T: 0.5, ...over });
@@ -212,5 +214,85 @@ describe("ovale Form: Schale mit Flansch", () => {
         expect(d).toBeLessThan(t * 1.02);
       }
     }
+  });
+});
+
+describe("ovale Form: Mundabschluss der Wand", () => {
+  const deg = a => a * Math.PI / 180;
+  const base = { rt: RT, L: 300, h: axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), v: axis("exponential", 120) };
+  const withRim = (mode, angle = 0) => ovalSolution({ ...base, rim: { mode, angle: deg(angle) } }).s;
+  const MODES = [["wall", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]];
+  const FLANGE = { diameter: null, fallback: 0, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: { thickness: 4, length: 30 } };
+
+  for (const [mode, angle] of MODES) {
+    it(`${mode}${mode === "angle" ? " " + angle + "°" : ""}: geschlossen und gleichsinnig (bündig und mit Flansch samt Rippen), STEP und STL laufen`, () => {
+      const s = withRim(mode, angle);
+      expect(edgeCheck(buildShell(s, RT, null, null, 10, null, 0, null).surfaces.flatMap(triangulate))).toEqual({ open: 0, flipped: 0 });
+      const layout = layoutFlange(s, RT, null, null, 8, FLANGE, 0, null);
+      expect(edgeCheck(buildShell(s, RT, null, null, 8, layout, 0, null).surfaces.flatMap(triangulate))).toEqual({ open: 0, flipped: 0 });
+      const design = { s, rt: RT, profile: null, fillet: null, wall: 10, edgeR: 0, morph: null, vanes: null, flange: null, L: s.L, hMouth: 0 };
+      expect(() => hornStep(design, { fileName: "x.step" })).not.toThrow();
+      expect(hornGeometry(design).surfaces.length).toBeGreaterThan(5);
+    });
+  }
+
+  it("senkrecht zur Wand: die Stirnfläche steht im rechten Winkel zur Wand, die Kante liegt genau t von der Innenkante (Hauptschnitte)", () => {
+    const s = withRim("wall"), t = 10, geo = buildOvalShellGeometry(s, RT, t);
+    const { h: ch, v: cv } = curvesOf(s);
+    const rimQ0 = geo.surfaces.find(f => f.name === "rimMouthQ0").grid;      // Zeile 0: Innenkante, Zeile 1: Außenkante
+    for (const [j, curve, comp] of [[0, ch, 0], [rimQ0[0].length - 1, cv, 1]]) {   // φ = 0 (a) und φ = 90° (b)
+      const [inner, outer] = [rimQ0[0][j], rimQ0[1][j]];
+      const d = [outer[0] - inner[0], outer[1] - inner[1], outer[2] - inner[2]];
+      expect(Math.hypot(...d)).toBeCloseTo(t, 6);
+      const slope = curve.slope(s.L), tangent = comp === 0 ? [1, 0, 0] : [0, 1, 0];
+      const wall = [tangent[0] * slope, tangent[1] * slope, 1];               // Tangente der Wand im Hauptschnitt
+      expect((d[0] * wall[0] + d[1] * wall[1] + d[2] * wall[2]) / (t * Math.hypot(...wall))).toBeCloseTo(0, 6);
+      expect(outer[2]).toBeLessThan(inner[2]);                                // Außenkante liegt hinter der Mundebene
+    }
+  });
+
+  it("Winkel zur Mundebene: im Hauptschnitt liegt die Stirnfläche genau unter δ; 0° ist die Mundebene", () => {
+    for (const angle of [0, 30, 60]) {
+      const s = withRim("angle", angle), geo = buildOvalShellGeometry(s, RT, 10);
+      const grid = geo.surfaces.find(f => f.name === "rimMouthQ0").grid;
+      for (const j of [0, grid[0].length - 1]) {
+        const d = grid[1][j].map((v, c) => v - grid[0][j][c]), len = Math.hypot(...d);
+        expect(-d[2] / len).toBeCloseTo(Math.sin(deg(angle)), 6);
+        expect(Math.hypot(d[0], d[1]) / len).toBeCloseTo(Math.cos(deg(angle)), 6);
+      }
+    }
+  });
+
+  it("Schalen-Umriss der Ansicht endet in der Außenkante der Stirnfläche (Hauptschnitt); in der Mundebene bei z = L", () => {
+    const t = 10;
+    for (const [mode, angle] of [["plane", 0], ["wall", 0], ["angle", 30]]) {
+      const s = withRim(mode, angle), { h } = ovalShellOutline(s, t, 0);
+      const grid = buildOvalShellGeometry(s, RT, t).surfaces.find(f => f.name === (mode === "plane" ? "outer.ovalWallQ0" : "rimMouthQ0")).grid;
+      const end = mode === "plane" ? grid.at(-1)[0] : grid[1][0];
+      expect(h.at(-1)[0]).toBeCloseTo(end[0], 6);
+      expect(h.at(-1)[1]).toBeCloseTo(end[2], 6);
+    }
+  });
+
+  it("keine Spitzen: bei jeder Wandstärke und jedem Mundabschluss bleibt die Außenfläche innerhalb von Mundebene und Mundmaßen + t/cos θ (Regression: einzelne Spalten schossen weit nach vorn)", () => {
+    const shapes = [base, { ...base, h: axis("conic", 300), v: axis("conic", 120), L: 400 }, { ...base, h: axis("hyperbola", 240), v: axis("exponential", 120), L: 350 }];
+    for (const b of shapes) for (const t of [3, 10, 20, 40]) for (const [mode, angle] of [["plane", 0], ["wall", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]]) {
+      const s = ovalSolution({ ...b, rim: { mode, angle: deg(angle) } }).s, label = `${mode} ${angle}° t=${t} L=${b.L}`;
+      for (const f of buildOvalShellGeometry(s, RT, t, null, DRAFT_RES).surfaces.filter(f => f.name.startsWith("outer."))) for (const row of f.grid) for (const [x, y, z] of row) {
+        expect(z, label).toBeLessThanOrEqual(s.L + 1e-6);
+        expect(Math.abs(x), label).toBeLessThanOrEqual(s.xMouth + t / Math.cos(s.mouthAngleH) + 1e-6);   // eben abgeschnittene Wand: a + t/cos θ
+        expect(Math.abs(y), label).toBeLessThanOrEqual(s.yMouth + t / Math.cos(s.mouthAngleV) + 1e-6);
+      }
+    }
+  });
+
+  it("ohne Wandstärke gehört der Mundabschluss nicht zur Lösung (Geometrie-Kern: Version bleibt)", async () => {
+    const { createGeometryEngine } = await import("./geometry.js");
+    const { DESIGN_DEFAULTS } = await import("./project.js");
+    const compute = createGeometryEngine();
+    const o = { ...DESIGN_DEFAULTS, hornShape: "oval", showWandstaerke: false };
+    expect(compute({ ...o, ovalRimMode: "wall" }).versions.s).toBe(compute({ ...o, ovalRimMode: "plane" }).versions.s);
+    const w = { ...o, showWandstaerke: true };
+    expect(compute({ ...w, ovalRimMode: "wall" }).versions.s).not.toBe(compute({ ...w, ovalRimMode: "plane" }).versions.s);
   });
 });
