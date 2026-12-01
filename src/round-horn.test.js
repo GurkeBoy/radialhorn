@@ -87,6 +87,21 @@ describe("Wandstärke-Empfehlung, rundes Horn", () => {
     expect(stationComplianceRound(st, pla, advice.tMin, K)).toBeCloseTo(0.05, 9);
   });
 
+  it("flache Wand (160°): nicht gedeckelt – t_min wächst mit 1/cos θ weiter –, aber als steil gemeldet; steile Wand im Regler nie unter cos θ 0,17", () => {
+    const compute = createGeometryEngine();
+    const adviceAt = angle => {
+      const v = compute({ ...BASE, openingAngle: angle, roundAngle: angle, L: 200, roundL: 200, Lt: 0, roundLt: 0 }).values;   // ohne Traktrix: die flache Wand beginnt am Throat, im druckreichen Bereich
+      return { advice: wallAdvice({ s: v.s, profile: null, material: pla, K, tMM: null, nuMax: 5 }), s: v.s };
+    };
+    const flat = adviceAt(160), mid = adviceAt(100);
+    expect(flat.advice.steep).toBe(true);
+    expect(mid.advice.steep).toBe(false);
+    const worstCos = Math.min(...wallStationsRound(flat.s).map(st => Math.cos(st.theta)));
+    expect(worstCos).toBeGreaterThan(0.17);                       // Regler endet bei 160°
+    const st = wallStationsRound(flat.s).find(p => Math.abs(Math.cos(p.theta) - worstCos) < 1e-9);
+    expect(stationMinThicknessRound(st, pla, 0.05, K)).toBeCloseTo(1000 * K * 2 * (st.x / 1000) / (pla.E * 0.05 * worstCos), 9);   // genau die Membranformel
+  });
+
   it("eine runde Schale ist viel steifer als ein Kasten: Empfehlung unter 1 mm für PLA; Ampel nach Dicke", () => {
     const advice = wallAdvice({ s, profile: null, material: pla, K, tMM: 3, nuMax: 5 });
     expect(advice.tMin).toBeLessThan(1);

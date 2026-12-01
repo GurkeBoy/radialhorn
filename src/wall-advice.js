@@ -96,15 +96,17 @@ export function lowestMode(spanMM, mat, tMM) {
 // 2·u/x. Nachgiebigkeit ν_w = K·ΔA/(A·p) = 2·K·x/(E·t·cos θ), also t_min = 2·K·x/(E·ν_max·cos θ). Eine runde Schale ist
 // um Größenordnungen steifer als ein Kasten; die Empfehlung liegt meist unter der Mindestwandstärke für Druck und
 // Handhabung. Information: tiefste Atmungsmode des Rings f = √(E/(ρ(1 − ν²)))/(2π·x). Bei steiler Wand (cos θ klein) wird
-// die Schale zur Platte – cos θ wird deshalb auf ROUND_COS_MIN begrenzt.
-const ROUND_COS_MIN = 0.1;
+// die Schale zur Platte und trägt den Druck zunehmend über Biegung statt über Ringkraft: die Membranrechnung ist dort eine
+// konservative Obergrenze der Nachgiebigkeit (zu dick empfohlen). Sie wird nicht gedeckelt, sondern gemeldet (`steep`, unter
+// STEEP_COS_MAX). Der Regler reicht bis 160° (Wand 80° zur Achse, cos θ ≥ 0,17).
+export const STEEP_COS_MAX = 0.3;
 
 /** Stützstellen des runden Horns: Lage z, Fläche A, Wandradius x und Wandwinkel θ. */
 export function wallStationsRound(s, n = 120) {
   return crossSectionRound(s, n).map(({ z, A, xWall, theta }) => ({ z, A, x: xWall, theta, B: 2 * xWall, H: 2 * xWall }));
 }
 
-const roundFactor = st => 2 * (st.x / 1000) / Math.max(ROUND_COS_MIN, Math.cos(st.theta));
+const roundFactor = st => 2 * (st.x / 1000) / Math.cos(st.theta);
 
 /** Nachgiebigkeit ν_w des runden Horns an einer Stützstelle bei der Wandstärke t [mm]. */
 export const stationComplianceRound = (st, mat, tMM, K) => K * roundFactor(st) / (mat.E * tMM / 1000);
@@ -164,7 +166,7 @@ function wallAdviceRound({ s, material, K, tMM, nuMax }) {
   }
   const tRecommended = Math.max(ROUND_TO, Math.ceil(tMin / ROUND_TO - 1e-9) * ROUND_TO);
   const result = {
-    round: true, tMin, tRecommended, worst: { z: worst.z, B: worst.B, H: worst.H }, zoneEnd: zone.at(-1).z,
+    round: true, steep: zone.some(st => Math.cos(st.theta) < STEEP_COS_MAX), tMin, tRecommended, worst: { z: worst.z, B: worst.B, H: worst.H }, zoneEnd: zone.at(-1).z,
     compliance: null, ratio: null, status: null, fMode: ringMode(Math.max(...zone.map(st => st.x)), material),
   };
   if (tMM !== null) {
