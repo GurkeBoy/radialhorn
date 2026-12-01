@@ -8,7 +8,7 @@ import { flangeLayout, shellPlanOutline } from "./horn-mesh.js";
 import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS } from "./geometry.js";
 
 const BASE = {
-  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
+  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, crossShape: "rect", arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
   throatDiam: 50.8, openingAngle: 140, L: 700, Lt: 132.3, dw: 182, dh: 90, hMouth: 200, curve: "hypex", hypexT: 0.7,
   showRaumecke: true, showWandstaerke: true, wandstaerke: 10, filletOn: true, filletR: 477, clothoidOn: true, clothoidLength: 30,
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,
@@ -16,6 +16,32 @@ const BASE = {
   vanesOn: false, vaneCount: 2, vaneThickness: 2, vaneStartMode: "z", vaneStart: 300, vaneEndMode: "mouth", vaneEnd: 500, vaneTipStart: false, vaneTipEnd: false, vaneTipLength: 10,
   vaneStagger: false, vaneStages: 1, vaneStagesAuto: false, vaneStageMode: "channel", vaneStageChannel: 30, vaneStageZ1: 200, vaneStageZ2: 300, vaneStageZ3: 400,
 };
+
+describe("createGeometryEngine: Radialhorn mit elliptischem Querschnitt", () => {
+  const ELLIPSE = { ...BASE, crossShape: "ellipse" };
+
+  it("trägt ellipse in s; ohne Eckverrundungen, gerundete Kanten und Lamellen (Eingaben werden ignoriert); Wand und Flansch folgen den Reglern", () => {
+    const compute = createGeometryEngine();
+    const v = compute({ ...ELLIPSE, morphOn: true, mouthRoundOn: true, edgeOn: true, vanesOn: true }).values;
+    expect(v.s.ellipse).toBe(true);
+    expect(v.morph).toBeNull();
+    expect(v.vanes).toBeNull();
+    expect(v.edge).toBe(0);
+    expect(v.wall).toBe(10);
+    expect(v.flange.thickness).toBe(10);
+    expect(v.shellOuter.length).toBeGreaterThan(10);
+    const rect = compute(BASE).values;
+    expect(rect.s.ellipse).toBeUndefined();
+    expect(v.s.xMouth).toBeCloseTo(rect.s.xMouth, 9);            // gleiche Horizontalkontur wie das Rechteck
+  });
+
+  it("Version ändert sich mit dem Querschnitt; Wechsel zurück stellt das Rechteck her", () => {
+    const compute = createGeometryEngine();
+    const a = compute(BASE), b = compute(ELLIPSE), c = compute(BASE);
+    expect(b.versions.s).not.toBe(a.versions.s);
+    expect(c.values.s.ellipse).toBeUndefined();
+  });
+});
 
 describe("createGeometryEngine: ovale Form", () => {
   const OVAL = { ...BASE, hornShape: "oval" };

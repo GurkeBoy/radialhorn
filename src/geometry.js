@@ -18,7 +18,7 @@ export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt
 
 /** Reglerwerte, von denen die Geometrie abhängt (alles andere – Simulation, Ansicht – nicht). */
 export const GEOMETRY_KEYS = [
-  "hornShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
+  "hornShape", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
@@ -87,9 +87,11 @@ export function createGeometryEngine() {
     if (input.hornShape === "oval") return computeOval(input);
     // Rundes Horn (Rotationskörper): ohne Treiberabmessungen, Raumecke, vertikales Profil und Kantenrundungen; L zählt vom Throat
     const round = input.hornShape === "round";
+    // Radialhorn mit elliptischem Querschnitt (ellipse-mesh.js): rund am Throat, ohne Eckverrundungen, gerundete Längskanten und Lamellen
+    const ellipse = input.hornShape === "radial" && input.crossShape === "ellipse";
     const p = round
       ? { ...input, dw: 0, dh: 0, showRaumecke: false, filletOn: false, filletClothoidOn: false, morphOn: false, mouthRoundOn: false, edgeOn: false }
-      : input;
+      : ellipse ? { ...input, morphOn: false, mouthRoundOn: false, edgeOn: false, vanesOn: false } : input;
     const rt = p.throatDiam / 2;
     // Übergang Traktrix → Gerade: Klothoide (Länge) oder Kreisbogen (Radius), nie beides
     const blendClothoid = p.clothoidOn ? p.clothoidLength : 0, blendArc = !p.clothoidOn && p.arcOn ? p.arcRadius : 0;
@@ -147,9 +149,10 @@ export function createGeometryEngine() {
     const LClamped = LMaxForLt !== null && L > LMaxForLt ? LMaxForLt : L;
     // Mundabschluss der Schale (rim.js): nur mit Wandstärke und nur, wenn er vom Standard (senkrecht zur Wand) abweicht – sonst bleibt s unverändert
     const rimOn = p.showWandstaerke && !!p.rimMode && p.rimMode !== "wall";
-    const s = stage("s", [...geo, LClamped, LtClamped, round, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0], () => {
+    const s = stage("s", [...geo, LClamped, LtClamped, round, ellipse, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0], () => {
       let solution = m.solveHorn(LClamped, LtClamped, rt, p.dw, p.dh);
       if (solution && round) solution = { ...solution, round: true };
+      if (solution && ellipse) solution = { ...solution, ellipse: true };
       if (solution && rimOn) solution = { ...solution, rim: { mode: p.rimMode, angle: p.rimAngle * Math.PI / 180 } };
       return solution;
     });

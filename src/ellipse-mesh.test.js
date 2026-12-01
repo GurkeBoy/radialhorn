@@ -1,0 +1,124 @@
+import { describe, it, expect } from "vitest";
+import { solveHorn, createHornMath, makeProfile, computeFillet, crossSection } from "./horn-math.js";
+import { buildHornGeometry, triangulate, DRAFT_RES, EXPORT_RES, DEFAULT_RES } from "./horn-mesh.js";
+import { buildEllipseHornGeometry, buildEllipseShellGeometry, ellipseFlangeLayout, ellipsePoints } from "./ellipse-mesh.js";
+import { edgeCheck, signedVolume } from "./test-helpers.js";
+import { hornStep } from "./export/step.js";
+
+const RT = 25.4;
+const SHAPES = {
+  "Standard (exponentiell)": () => { const s = solveHorn(500, 60, RT, 120, 100); return { s, profile: makeProfile(s, RT, 200, "exponential", 0.5, null), fillet: null }; },
+  "Klothoide + Hypex": () => { const s = createHornMath(140, { clothoid: 30 }).solveHorn(500, 60, RT, 120, 100); return { s, profile: makeProfile(s, RT, 200, "hypex", 0.7, null), fillet: null }; },
+  "ohne Traktrix, linear": () => { const s = solveHorn(400, 0, RT, 120, 100); return { s, profile: makeProfile(s, RT, 160, "linear", 0.5, null), fillet: null }; },
+  "mit Verrundung": () => { const s = solveHorn(500, 60, RT, 120, 100); const fillet = computeFillet(s, RT, 200, "exponential", 0.5, 100); return { s, profile: makeProfile(s, RT, 200, "exponential", 0.5, fillet), fillet }; },
+  "weiter Winkel, lange Traktrix": () => { const s = createHornMath(160).solveHorn(300, 40, RT, 120, 100); return { s, profile: makeProfile(s, RT, 300, "exponential", 0.5, null), fillet: null }; },
+};
+const tris = geo => geo.surfaces.flatMap(triangulate);
+
+describe("elliptischer Querschnitt: Luftkörper", () => {
+  for (const [name, make] of Object.entries(SHAPES)) {
+    it(`${name}: geschlossen und gleichsinnig (Entwurf, Standard, Export); Throat ein Kreis, Mund auf dem Mundbogen`, () => {
+      const { s, profile, fillet } = make();
+      for (const res of [DRAFT_RES, DEFAULT_RES, EXPORT_RES]) {
+        const geo = buildEllipseHornGeometry(s, RT, profile, fillet, res);
+        expect(edgeCheck(tris(geo))).toEqual({ open: 0, flipped: 0 });
+        expect(signedVolume(tris(geo))).toBeGreaterThan(0);
+      }
+      const geo = buildEllipseHornGeometry(s, RT, profile, fillet, DRAFT_RES);
+      for (const [x, y, z] of geo.throatLoop) { expect(Math.hypot(x, y)).toBeCloseTo(RT, 6); expect(z).toBeCloseTo(0, 9); }
+      const mouth = geo.surfaces.filter(f => f.name.startsWith("ellipseWall")).flatMap(f => f.grid.at(-1));
+      for (const [x, , z] of mouth) {                                   // auf dem Mundbogen um den Fokus (Sehnen der Zeile liegen bis 0,3 mm innen)
+        const r = Math.hypot(x, z - s.zFocus);
+        expect(r).toBeLessThanOrEqual(s.arcR + 1e-9);
+        expect(r).toBeGreaterThan(s.arcR - 0.3);
+      }
+    });
+  }
+
+  it("Ellipse in der Wellenfront: jede Zeile erfüllt (u/(B/2))² + (y/h)² = 1 in der abgewickelten Zeile; Mundmaße = Bogenlänge × Höhe", () => {
+    const { s, profile } = SHAPES["Standard (exponentiell)"]();
+    const { pts, rowInfo } = ellipsePoints(s, RT, profile, null, DRAFT_RES);
+    const last = rowInfo.length - 1;
+    expect(Math.abs(rowInfo[last].S - 2 * s.alpha2 * s.arcR)).toBeLessThan(0.3);   // Bogenlänge des Mundbogens (Polylinie)
+    expect(rowInfo[last].h).toBeCloseTo(100, 6);                              // halbe Mundhöhe
+    expect(rowInfo[0].S).toBeCloseTo(2 * RT, 6);
+    expect(rowInfo[0].h).toBeCloseTo(RT, 6);
+    const row = pts[last], k = row.length / 4;
+    expect(Math.max(...row.map(p => p[1]))).toBeCloseTo(100, 6);              // Scheitel auf Höhe h
+    expect(Math.abs(Math.abs(row[0][0]) - s.xMouth)).toBeLessThan(0.3);        // Wandpunkt bei y = 0
+    expect(row[0][1]).toBeCloseTo(0, 9);
+    expect(row[k][0]).toBeCloseTo(0, 6);                                      // Scheitel mittig
+  });
+
+  it("Luftvolumen ≈ π/4 des Radialhorns mit Rechteckquerschnitt (gleiche Zeilen)", () => {
+    for (const name of ["Standard (exponentiell)", "ohne Traktrix, linear", "weiter Winkel, lange Traktrix"]) {
+      const { s, profile, fillet } = SHAPES[name]();
+      const ellipse = signedVolume(tris(buildEllipseHornGeometry(s, RT, profile, fillet, DEFAULT_RES)));
+      const rect = signedVolume(tris(buildHornGeometry(s, RT, profile, fillet, null, DEFAULT_RES)));
+      expect(ellipse / rect, name).toBeGreaterThan(Math.PI / 4 * 0.93);
+      expect(ellipse / rect, name).toBeLessThan(Math.PI / 4 * 1.07);
+    }
+  });
+});
+
+describe("elliptischer Querschnitt: Fläche der Wellenfront (crossSection)", () => {
+  it("π/4 der Fläche mit Rechteckquerschnitt, am Mund und längs des Horns", () => {
+    const { s, profile } = SHAPES["Standard (exponentiell)"]();
+    const rect = crossSection(s, profile, 60), ell = crossSection({ ...s, ellipse: true }, profile, 60);
+    expect(ell.length).toBe(rect.length);
+    for (let i = 0; i < rect.length; i++) expect(ell[i].A).toBeCloseTo(rect[i].A * Math.PI / 4, 6);
+  });
+});
+
+describe("elliptischer Querschnitt: Schale", () => {
+  const FLANGE = { diameter: null, fallback: 120, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: { thickness: 4, length: 30 } };
+  for (const [name, make] of Object.entries(SHAPES)) for (const t of [3, 12]) {
+    it(`${name}, t = ${t}: geschlossen und gleichsinnig, bündig und mit Flansch samt Rippen`, () => {
+      const { s, profile, fillet } = make();
+      expect(edgeCheck(tris(buildEllipseShellGeometry(s, RT, profile, fillet, t, null, DRAFT_RES)))).toEqual({ open: 0, flipped: 0 });
+      const layout = ellipseFlangeLayout(s, RT, profile, fillet, t, FLANGE, DRAFT_RES);
+      const geo = buildEllipseShellGeometry(s, RT, profile, fillet, t, layout, DRAFT_RES);
+      expect(edgeCheck(tris(geo))).toEqual({ open: 0, flipped: 0 });
+      expect(geo.ribs.count).toBe(4);
+    });
+  }
+
+  it("Wandstärke senkrecht zur Fläche: Abstand der Außenpunkte zur Innenfläche t (±4 %), dünne Wand: Material ≈ Wandfläche · t", () => {
+    const { s, profile } = SHAPES["Standard (exponentiell)"](), t = 8;
+    const geo = buildEllipseShellGeometry(s, RT, profile, null, t, null, DRAFT_RES);
+    const inner = geo.surfaces.filter(f => f.name.startsWith("inner.")).flatMap(triangulate);
+    const outerPts = geo.surfaces.filter(f => f.name.startsWith("outer.")).flatMap(f => f.grid.slice(3, -3).filter((_, r) => r % 6 === 0).flat().filter((_, k) => k % 5 === 0));
+    const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    function dist(p, [a, b, c]) {   // Abstand zum Dreieck (Projektion mit Randklemmung durch Abtastung der Kanten genügt für t ≫ Facette)
+      const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap);
+      const d11 = dot(ab, ab), d12 = dot(ab, ac), d22 = dot(ac, ac), det = d11 * d22 - d12 * d12 || 1;
+      let v = (d22 * d1 - d12 * d2) / det, w = (d11 * d2 - d12 * d1) / det;
+      v = Math.max(0, v); w = Math.max(0, w);
+      if (v + w > 1) { const sum = v + w; v /= sum; w /= sum; }
+      const q = [a[0] + v * ab[0] + w * ac[0], a[1] + v * ab[1] + w * ac[1], a[2] + v * ab[2] + w * ac[2]];
+      return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    }
+    expect(outerPts.length).toBeGreaterThan(50);
+    for (const p of outerPts) {
+      let d = Infinity;
+      for (const tri of inner) d = Math.min(d, dist(p, tri));
+      expect(d).toBeGreaterThan(t * 0.96);
+      expect(d).toBeLessThan(t * 1.04);
+    }
+    const air = buildEllipseHornGeometry(s, RT, profile, null, DRAFT_RES);
+    const area = air.surfaces.filter(f => f.name.startsWith("ellipseWall")).flatMap(triangulate)
+      .reduce((sum, [a, b, c]) => { const u = sub(b, a), v = sub(c, a); return sum + 0.5 * Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); }, 0);
+    const thin = signedVolume(tris(buildEllipseShellGeometry(s, RT, profile, null, 0.5, null, DRAFT_RES)));
+    expect(thin / (area * 0.5)).toBeGreaterThan(0.95);
+    expect(thin / (area * 0.5)).toBeLessThan(1.05);
+  });
+
+  it("STEP läuft: Luftvolumen, Schale bündig, Schale mit Flansch samt Rippen", () => {
+    const { s, profile } = SHAPES["Standard (exponentiell)"](), se = { ...s, ellipse: true };
+    const base = { s: se, rt: RT, profile, fillet: null, edgeR: 0, morph: null, vanes: null, L: 500, hMouth: 200 };
+    expect(() => hornStep({ ...base, wall: 0, flange: null }, { fileName: "x.step" })).not.toThrow();
+    expect(() => hornStep({ ...base, wall: 8, flange: null }, { fileName: "x.step" })).not.toThrow();
+    const layout = ellipseFlangeLayout(se, RT, profile, null, 8, FLANGE, DEFAULT_RES);
+    expect(() => hornStep({ ...base, wall: 8, flange: layout }, { fileName: "x.step" })).not.toThrow();
+  });
+});

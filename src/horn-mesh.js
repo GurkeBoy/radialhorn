@@ -849,6 +849,15 @@ function surfacesOf(b, invert = false) {
  *   grid: Zeilen × Spalten von Punkten oder triangles: fertige Dreiecke;
  *   section: "traktrix" | "klothoide" | "linear" | "cap"; outward: Punkt ↦ ungefähre Außenrichtung
  */
+/**
+ * Zeilen des Luftkanals (Wellenfronten) vom Throat bis zum Mund als Polylinien [x, h, z] quer über die Breite (Höhe der Deckelfläche), ohne
+ * Rundungen – Grundlage der elliptischen Querschnittsform (ellipse-mesh.js): die Ellipse liegt in der abgewickelten Zeile × Höhe.
+ */
+export function airRows(s, rt, profile, fillet = null, res = DEFAULT_RES) {
+  const b = body(s, rt, 0, (x, z) => profile(s.zFocus + focusRadius(s, x, z)), fillet, res, 0, null);
+  return [...b.trakTop, ...(b.kloTop ? b.kloTop.slice(1) : []), ...b.linTop.slice(1)];
+}
+
 export function buildHornGeometry(s, rt, profile, fillet = null, morph = null, res = DEFAULT_RES, vanes = null) {
   const air = body(s, rt, 0, (x, z) => profile(s.zFocus + focusRadius(s, x, z)), fillet, res, 0, morph);
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];

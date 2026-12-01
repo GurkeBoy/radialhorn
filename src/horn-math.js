@@ -962,7 +962,9 @@ export function crossSection(s, profile, n = 100, zWallList = null, morph = null
     const wf = wavefrontAt(s, zWall, clothoid);
     const cornerR = cornerRadius(wf.sWall, morph);
     const B = blockage ? blockage(wf) : 0;
-    return { z: wf.zAxis, A: areaOf(wf) - cornerDeficit(cornerR) - B, B, part: wf.part, zWall, cornerR };
+    // elliptischer Querschnitt (s.ellipse): die Ellipse liegt in der abgewickelten Zeile × Höhe, ihre Fläche ist π/4 der des Rechtecks Bogenlänge × Höhe
+    const A = s.ellipse ? areaOf(wf) * Math.PI / 4 - B : areaOf(wf) - cornerDeficit(cornerR) - B;
+    return { z: wf.zAxis, A, B, part: wf.part, zWall, cornerR };
   });
   return [{ ...pts[0], z: 0 }, ...pts];
 }
@@ -1007,6 +1009,7 @@ export function crossSectionRound(s, n = 100, zWallList = null) {
  * des Eckradius am Mund vermindert – dieselbe Fläche wie am Ende von crossSection und der Simulation.
  */
 export const mouthArea = (s, hMouth, morph = null) => s.oval ? ovalMouthArea(s)
+  : s.ellipse ? s.arcR * 2 * s.alpha2 * hMouth * Math.PI / 4
   : s.round
   ? capArea(s.arcR, s.alpha2)   // rundes Horn: Kugelkappe des Mundbogens
   : s.arcR * 2 * s.alpha2 * hMouth - cornerDeficit(cornerRadius(maxMorphLength(s), morph));
@@ -1029,7 +1032,7 @@ export function verticalMouthAngle(s, profile) {
 export function frequencyEstimates(s, rt, hMouth, roundThroat = false, morph = null) {
   const c = SPEED_OF_SOUND;
   const A = mouthArea(s, hMouth, morph);
-  const throatArea = roundThroat || s.round || s.oval ? Math.PI * rt * rt : (2 * rt) ** 2;
+  const throatArea = roundThroat || s.round || s.oval || s.ellipse ? Math.PI * rt * rt : (2 * rt) ** 2;
   const m = Math.log(A / throatArea) / (s.zApex - s.hatTipZ);
   return {
     fcLow:  c / (2 * Math.PI * Math.sqrt(A / Math.PI)),
