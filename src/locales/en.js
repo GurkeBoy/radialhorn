@@ -218,6 +218,7 @@ export default {
   "key.outerDiameter": "Outer mouth Ø",
   "key.openingAngle": "Opening angle",
   "key.length": "Length",
+  "key.throatAngle": "Throat angle",
   "key.mouthHeight": "Mouth height",
   "key.mouthArea": "A(mouth)",
   "key.arcLength": "Arc length",

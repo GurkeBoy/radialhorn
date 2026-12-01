@@ -1,7 +1,7 @@
 // Radialhorn-Konfigurator: Parameter in der Seitenleiste, Draufsicht und Seitenriss rechts.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
-  hasTraktrix, CURVES, makeProfile, lengthOffset,
+  hasTraktrix, throatAngle, CURVES, makeProfile, lengthOffset,
   mouthArea, verticalMouthAngle, frequencyEstimates, maxMouthRound,
 } from "./horn-math.js";
 import { COLOR, FONT, SIDEBAR_WIDTH, UI } from "./theme.js";
@@ -629,6 +629,7 @@ const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroa
           {outerWidth && <Stat label={t("key.outerDiameter")} value={outerWidth.toFixed(1) + " mm"} />}
           <Stat label={t("key.mouthArea")} value={(mouthArea(s, hMouth, morph) / 1e6).toFixed(4) + " m²"} />
           <Stat label={t("key.openingAngle")} value={s.openingAngle + "°"} />
+          <Stat label={t("key.throatAngle")} value={(2 * throatAngle(s) * 180 / Math.PI).toFixed(1) + "°"} />
           <Stat label={t("key.length")} value={(s.round ? s.zMouth : s.zApex).toFixed(1) + " mm"} />
         </> : <>
           <Stat label={t("key.mouthWidth")} value={(2 * s.xMouth).toFixed(1) + " mm"} />
@@ -638,6 +639,7 @@ const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroa
           <Stat label={t("key.arcLength")} value={s.arcLen.toFixed(1) + " mm"} />
           <Stat label={t("key.vertAngle")} value={verticalMouthAngle(s, profile).toFixed(1) + "°"} />
           <Stat label={t("key.horizAngle")} value={s.openingAngle + "°"} />
+          <Stat label={t("key.throatAngle")} value={(2 * throatAngle(s) * 180 / Math.PI).toFixed(1) + "°"} />
           {vanes?.ok && <Stat label={t("key.channelAngle")} value={(vanes.endAngle * 180 / Math.PI).toFixed(1) + "°"} />}
         </>}
       </div>

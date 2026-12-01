@@ -63,6 +63,12 @@ export const hasTraktrix = s => s.Lt > LT_MIN;
 export const hasClothoid = s => !!s.clothoid;
 
 /**
+ * Halbwinkel der Wand am Throat gegen die Achse [rad]: die Tangente der Traktrix bei tTh (tan θ = 1/sinh tTh, also r0 = rt/sin θ;
+ * folgt aus Hals, Öffnungswinkel und Lₜ – kleiner Winkel heißt lange Traktrix). Ohne Traktrix beginnt die gerade Wand schon am Hals.
+ */
+export const throatAngle = s => hasTraktrix(s) && s.tTh != null ? Math.atan(1 / Math.sinh(s.tTh)) : s.alpha2;
+
+/**
  * Nullstelle von f in [lo, hi] mit f(lo) < 0 < f(hi) (Illinois-Verfahren: eingegrenzt wie
  * die Bisektion, aber meist in wenigen Schritten). Sprünge in f sind zulässig.
  */

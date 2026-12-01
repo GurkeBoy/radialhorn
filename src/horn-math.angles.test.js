@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
-  createHornMath, ALPHA2, PHI_TOTAL, solveHorn, zN, xN, computeFillet, hasTraktrix,
+  createHornMath, ALPHA2, PHI_TOTAL, solveHorn, zN, xN, computeFillet, hasTraktrix, throatAngle,
 } from "./horn-math.js";
 
 const RT = 25.4, DW = 120, DH = 100, L = 500, LT = 60;
@@ -136,5 +136,30 @@ describe("maxLWithRaumecke (L-Grenze, wenn Lₜ der Raumecke folgt)", () => {
 
   it("Öffnungswinkel ≤ 90°: die Wand erreicht die Raumecke nie – keine Grenze", () => {
     expect(createHornMath(80).maxLWithRaumecke(RT_, DW_, DH_, 0, 1200)).toBe(null);
+  });
+});
+
+describe("Halswinkel (throatAngle)", () => {
+  it("Tangente der Traktrix am Hals: r0 = rt/sin θ; Winkelwerte aus der Traktrix-Gleichung", () => {
+    for (const angle of [90, 140, 160]) for (const lt of [20, 60, 150]) {
+      const s = createHornMath(angle).solveHorn(500, lt, RT, DW, DH);
+      const th = throatAngle(s);
+      expect(s.r0).toBeCloseTo(RT / Math.sin(th), 6);
+      expect(Math.tan(th)).toBeCloseTo(1 / Math.sinh(s.tTh), 9);
+      expect(th).toBeLessThan(s.alpha2);              // die Wand öffnet sich vom Hals bis zur geraden Wand
+      expect(th).toBeGreaterThan(0);
+    }
+  });
+
+  it("längere Traktrix: kleinerer Halswinkel; Zahlenbeispiel (Hals Ø 50,8, 140°): Lₜ 58 mm ≈ 20° (halb)", () => {
+    const m = createHornMath(140), angles = [20, 60, 150, 300].map(lt => throatAngle(m.solveHorn(700, lt, RT, 0, 0)));
+    for (let i = 1; i < angles.length; i++) expect(angles[i]).toBeLessThan(angles[i - 1]);
+    expect(throatAngle(m.solveHorn(500, 58, RT, 0, 0)) * 180 / Math.PI).toBeCloseTo(20, 0);
+  });
+
+  it("ohne Traktrix beginnt die gerade Wand am Hals: Halswinkel = halber Öffnungswinkel", () => {
+    const s = createHornMath(140).solveHorn(500, 0, RT, DW, DH);
+    expect(hasTraktrix(s)).toBe(false);
+    expect(throatAngle(s)).toBeCloseTo(s.alpha2, 12);
   });
 });
