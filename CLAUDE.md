@@ -30,6 +30,7 @@ src/
   horn-math.js             — gesamte Geometrie-Mathematik, rein funktional
   simulation.js            — 1D-Akustik (Webster, Transfermatrizen, Treiber, Abstrahlung), rein funktional, SI; Rechenkern der App: createSimulationEngine
   simulation.worker.js     — Web Worker: Frequenzgang abseits des Haupt-Threads (useSimulation in hooks.js)
+  profiles.js              — Profilkurven r(z) vom Hals zur Mundebene (exponentiell, Hypex, Konus, Hyperbel/OS, Traktrix, Traktrix + gerade Wand): makeCurve, je Achse der geplanten ovalen Bauform; rein funktional (noch nicht in App und Geometrie eingebunden)
   horn-mesh.js             — 3D-Körper (Luftvolumen und Schale) als strukturierte Flächengitter
   round-mesh.js            — rundes Horn (Rotationskörper): Luftvolumen, Schale, Flansch, Rippen als Flächengitter in vier Vierteln um die Achse; bodies.js wählt nach s.round zwischen horn-mesh.js und round-mesh.js (buildAir, buildShell, layoutFlange)
   mesh-buffers.js          — 3D-Netz als Float32-Puffer je Sektion (für den Worker)
