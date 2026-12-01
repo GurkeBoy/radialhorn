@@ -405,7 +405,7 @@ export default function App() {
         </Card>
         </>}
 
-        {!oval && <Card title={t("card.construction")} id="ausfuehrung">
+        <Card title={t("card.construction")} id="ausfuehrung">
           <Toggle label={t("construction.wall")} checked={showWandstaerke} onChange={setShowWandstaerke}
             hint={showWandstaerke ? null : t("construction.wallHint")} />
           {showWandstaerke && <>
@@ -478,7 +478,7 @@ export default function App() {
             <Toggle label={t("flange.round")} checked={roundOn} onChange={setRoundOn} hint={roundOn ? t("flange.roundHint") : null} />
             {roundOn && <Slider label={t("flange.roundRadius")} value={roundR} min={0.5} max={10} step={0.5} unit="mm" onChange={setRoundR} />}
           </Group>}
-        </Card>}
+        </Card>
 
         <Card title={t("card.simulation")} id="simulation">
           <Toggle label={t("sim.frequencyResponse")} checked={simOn} onChange={setSimOn}
@@ -520,7 +520,8 @@ export default function App() {
         </Card>
 
         {s && <>
-          <KeyFigures s={s} rt={rt} hMouth={g.hMouth} profile={profile} roundThroat={morph?.r > 0} morph={morph} vanes={vanes} t={t} outerWidth={shellOuter?.length ? 2 * Math.max(...shellOuter.map(p => p[0])) : null} />
+          <KeyFigures s={s} rt={rt} hMouth={g.hMouth} profile={profile} roundThroat={morph?.r > 0} morph={morph} vanes={vanes} t={t} outerWidth={oval ? (shellOuter?.h ? 2 * Math.max(...shellOuter.h.map(p => p[0])) : null) : shellOuter?.length ? 2 * Math.max(...shellOuter.map(p => p[0])) : null}
+            outerHeight={oval && shellOuter?.v ? 2 * Math.max(...shellOuter.v.map(p => p[0])) : null} />
           <Volumes volumes={volumes} wall={wall} t={t} />
           {!oval && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
             material={wallMaterial} onMaterial={setWallMaterial} customE={wallE} onCustomE={setWallE}
@@ -548,7 +549,7 @@ export default function App() {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: 10, gap: 8, overflow: "hidden", minWidth: 0 }}>
         <div style={{ flex: 6, display: "flex", gap: 8, minHeight: 0 }}>
           <ViewPanel flex={1}>
-            {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
+            {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} shell={shellOuter?.h} flange={flange} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
               showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={shellOuter} vanes={vanes} />}
           </ViewPanel>
           <ViewPanel flex={1}>
@@ -561,7 +562,7 @@ export default function App() {
             <Seitenriss s={s} rt={rt} dw={g.dw} dh={g.dh} L={LClamped} hMouth={g.hMouth} profile={profile} fillet={fillet} flange={flange} wall={wall} shellCut={shellCut} showRaumecke={g.showRaumecke} />
           </ViewPanel>}
           {oval && <ViewPanel flex={1}>
-            <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} />
+            <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} shell={shellOuter?.v} flange={flange} />
           </ViewPanel>}
           {sim && <ViewPanel flex={1}>
             <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={p.mouth} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} />
@@ -597,7 +598,7 @@ function ViewPanel({ flex, children }) {
 }
 
 /** Kennwerte des Horns und grobe Grenzfrequenzen in einer Karte. */
-const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroat, morph, vanes, t, outerWidth }) {
+const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroat, morph, vanes, t, outerWidth, outerHeight }) {
   const { fcLow, fcCut, fcHigh } = frequencyEstimates(s, rt, hMouth, roundThroat, morph);
   return (
     <Card title={t("card.keyFigures")} id="kennwerte">
@@ -605,6 +606,8 @@ const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroa
         {s.oval ? <>
           <Stat label={t("key.mouthWidth")} value={(2 * s.xMouth).toFixed(1) + " mm"} />
           <Stat label={t("key.mouthHeight")} value={(2 * s.yMouth).toFixed(1) + " mm"} />
+          {outerWidth && <Stat label={t("key.outerWidth")} value={outerWidth.toFixed(1) + " mm"} />}
+          {outerHeight && <Stat label={t("key.outerHeight")} value={outerHeight.toFixed(1) + " mm"} />}
           <Stat label={t("key.mouthArea")} value={(mouthArea(s, hMouth, morph) / 1e6).toFixed(4) + " m²"} />
           <Stat label={t("key.length")} value={s.L.toFixed(1) + " mm"} />
           <Stat label={t("key.ovalAngleH")} value={(2 * s.throatAngleH * 180 / Math.PI).toFixed(1) + "° / " + (2 * s.mouthAngleH * 180 / Math.PI).toFixed(1) + "°"} />

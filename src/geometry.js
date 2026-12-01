@@ -12,6 +12,7 @@ import { layoutFlange } from "./bodies.js";
 import { resolveVanes } from "./vanes.js";
 import { linspace } from "./utils.js";
 import { ovalSolution, ovalAxisSpec } from "./oval.js";
+import { ovalShellOutline } from "./oval-mesh.js";
 
 export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt maxLWithRaumecke, falls kleiner
 
@@ -55,12 +56,24 @@ export function createGeometryEngine() {
     const sol = stage("ovalSolution", [rt, input.ovalL, JSON.stringify([h, v])], () => ovalSolution({ rt, L: input.ovalL, h, v })).value;
     const s = stage("s", ["oval", rt, input.ovalL, JSON.stringify([h, v])], () => sol.s);
     const none = name => stage(name, ["oval"], () => null);
-    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange: none("flange"), vanes: none("vanes"), shellOuter: none("shellOuter"), shellCut: none("shellCut") };
+    const sv = s.value, wall = input.showWandstaerke ? input.wandstaerke : 0;
+    // Flansch nur an der Schale; Ø und Lochkreis gegen die Außenfläche aufgelöst (ohne Treiberbreite: kein Ersatz-Ø)
+    const flange = stage("flange", [s.version, wall, input.flangeOn, input.flangeD, input.flangeT, input.holeCount, input.holeCircle, input.holeD, input.holeAngle,
+      input.ribsOn, input.ribThickness, input.ribLength, input.roundOn, input.roundR], () => sv && wall > 0 && input.flangeOn ? layoutFlange(sv, rt, null, null, wall, {
+      diameter: input.flangeD, fallback: 0, thickness: input.flangeT,
+      holes: { count: input.holeCount, circle: input.holeCircle, diameter: input.holeD, angle: input.holeAngle },
+      ribs: input.ribsOn ? { thickness: input.ribThickness, length: input.ribLength } : null,
+      round: input.roundOn ? input.roundR : 0,
+    }, 0, null) : null);
+    // Schalen-Umriss der beiden Profilansichten (Schnitt durch die Wand), ab der Flanschebene
+    const zShell = flange.value ? flange.value.thickness : 0;
+    const shellOuter = stage("shellOuter", [s.version, wall, zShell], () => sv && wall > 0 ? ovalShellOutline(sv, wall, zShell) : null);
+    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, vanes: none("vanes"), shellOuter, shellCut: none("shellCut") };
     return {
       params: input,
       values: {
         ...Object.fromEntries(VERSIONED.map(k => [k, stages[k].value])),
-        LtMin: 0, LtMax: 0, LtClamped: 0, LtMinClothoid: 0, LMaxRaumecke: null, Lmin: 20, Lmax: L_MAX, LClamped: input.ovalL, wall: 0, edge: 0,
+        LtMin: 0, LtMax: 0, LtClamped: 0, LtMinClothoid: 0, LMaxRaumecke: null, Lmin: 20, Lmax: L_MAX, LClamped: input.ovalL, wall, edge: 0,
         warnings: { raumecke: false, ltMax: false, ltFollows: false, clothoid: null, arcNone: false, ovalProblems: sol.problems },
       },
       versions: Object.fromEntries(VERSIONED.map(k => [k, `${id}:${stages[k].version}`])),

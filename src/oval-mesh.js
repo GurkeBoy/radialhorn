@@ -6,7 +6,8 @@
  * Schale und Flansch gibt es für die ovale Form noch nicht.
  */
 import { curvesOf } from "./oval.js";
-import { resOf, DEFAULT_RES } from "./horn-mesh.js";
+import { resOf, DEFAULT_RES, zipper, resolveFlange, flangeSurfaces, flangeRounds, DRAFT_RES } from "./horn-mesh.js";
+import { flangeRibs } from "./flange-ribs.js";
 
 /** Winkel der Spalten um die Achse: steps Schritte je Viertel (q = 0 … 3), von 0 bis 2π. */
 const quadrantAngles = (q, steps) => Array.from({ length: steps + 1 }, (_, j) => Math.PI / 2 * (q * steps + j) / steps);
@@ -42,4 +43,111 @@ export function buildOvalHornGeometry(s, rt, res = DEFAULT_RES) {
     { name: "capMouth", section: "cap", triangles: disc([0, 0, s.L], mouthRing), outward: () => [0, 0, 1] },
   );
   return { surfaces, throatLoop: [...throatRing, throatRing[0]] };
+}
+
+// ── Schale ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+const flip = f => p => f(p).map(v => -v);
+
+/**
+ * Außenfläche der Schale: die Innenfläche um t entlang ihrer Normalen nach außen versetzt, an der Ebene z = zStart (Throat bzw. Flansch-
+ * Vorderseite) und am Mund (z = L) eben abgeschnitten. Die Normale der Fläche P(z, φ) = (a·cos φ, b·sin φ, z) ist
+ * N = (b·cos φ, a·sin φ, −(a·b′·sin²φ + b·a′·cos²φ)), die Wand ist also senkrecht zur Fläche genau t dick. Der Versatz zeigt nach hinten
+ * (z fällt), deshalb beginnt die Außenfläche mit Innenpunkten bei z > zStart (dort wird abgeschnitten); hinter dem Mund wird die
+ * Innenwand mit ihrer Tangente verlängert und der Versatz bei z = L abgeschnitten. Jede Spalte (feste φ) wird auf gleich viele Zeilen
+ * umverteilt; die z-Werte einer Spalte laufen nie zurück (eine Schlaufe bei zu dicker Wand wird zu einem senkrechten Stück zusammengedrückt).
+ * @returns {{ columnOf: (j: number) => number[][], columns: number, K: number }}  columnOf(j): Punkte [x, y, z] der Spalte j (φ = 2π·j/columns)
+ */
+function outerColumns(s, t, res, zStart) {
+  const { round: steps, axial } = resOf(res);
+  const { h: ch, v: cv } = curvesOf(s);
+  const L = s.L, n = 3 * axial, extra = Math.max(6, Math.ceil(n / 8)), ext = t + 2;
+  const at = (c, z) => z <= L
+    ? { r: c.r(z), d: c.slope(z) }
+    : { r: c.r(L) + c.slope(L) * (z - L), d: c.slope(L) };   // hinter dem Mund: Tangente
+  const zs = [...ovalStations(L, n), ...Array.from({ length: extra }, (_, k) => L + ext * (k + 1) / extra)];
+  const K = n;                                              // Zeilen der Außenfläche
+  const columns = 4 * steps;
+
+  const columnOf = j => {
+    const phi = 2 * Math.PI * j / columns, cs = Math.cos(phi), sn = Math.sin(phi);
+    const pts = zs.map(z => {
+      const A = at(ch, z), B = at(cv, z);
+      const nx = B.r * cs, ny = A.r * sn, nz = -(A.r * B.d * sn * sn + B.r * A.d * cs * cs);
+      const len = Math.hypot(nx, ny, nz);
+      return [A.r * cs + t * nx / len, B.r * sn + t * ny / len, z + t * nz / len];
+    });
+    for (let i = 1; i < pts.length; i++) if (pts[i][2] < pts[i - 1][2]) pts[i][2] = pts[i - 1][2];   // z läuft nie zurück
+    // Schnitt mit z = zStart und z = L (fortlaufende Zeilennummer u)
+    const cut = (zc, from) => {
+      let i = from === "start" ? 0 : pts.length - 1;
+      if (from === "start") while (i < pts.length - 1 && pts[i][2] < zc) i++;
+      else while (i > 0 && pts[i - 1][2] >= zc) i--;
+      return i === 0 || pts[i][2] === pts[i - 1][2] ? i : i - 1 + (zc - pts[i - 1][2]) / (pts[i][2] - pts[i - 1][2]);
+    };
+    const u0 = cut(zStart, "start"), u1 = cut(L, "end");
+    return Array.from({ length: K + 1 }, (_, k) => {
+      const u = k === 0 ? u0 : k === K ? u1 : u0 + (u1 - u0) * k / K, i = Math.min(Math.floor(u), pts.length - 2), f = u - i;
+      const p = pts[i].map((v, c) => v + (pts[i + 1][c] - v) * f);
+      if (k === 0) p[2] = zStart;
+      if (k === K) p[2] = L;
+      return p;
+    });
+  };
+  return { columnOf, columns, K };
+}
+
+function ovalOuterBody(s, t, res, zStart = 0) {
+  const { round: steps } = resOf(res);
+  const { columnOf, columns, K } = outerColumns(s, t, res, zStart);
+  const cols = Array.from({ length: columns }, (_, j) => columnOf(j));
+  const col = j => cols[((j % columns) + columns) % columns];
+  const surfaces = [0, 1, 2, 3].map(q => ({
+    name: `outer.ovalWallQ${q}`, section: "linear",
+    grid: Array.from({ length: K + 1 }, (_, k) => Array.from({ length: steps + 1 }, (_, j) => col(q * steps + j)[k])),
+    outward: radialOut,
+  }));
+  const loop = k => { const r = cols.map(c => c[k]); return [...r, r[0]]; };
+  return { surfaces, throatLoop: loop(0), mouthLoop: loop(K) };
+}
+
+/**
+ * Außenumriss der Schale in den beiden Hauptschnitten (für die Profilansichten): horizontal die Spalte φ = 0 als [x, z], vertikal die
+ * Spalte φ = 90° als [y, z] – dort liegt die Normale in der Schnittebene, der Abstand zur Innenwand ist genau t.
+ * @returns {{ h: number[][], v: number[][] }}
+ */
+export function ovalShellOutline(s, t, zStart = 0, res = DRAFT_RES) {
+  const { columnOf, columns } = outerColumns(s, t, res, zStart);
+  return { h: columnOf(0).map(p => [p[0], p[2]]), v: columnOf(columns / 4).map(p => [p[1], p[2]]) };
+}
+
+/** Flansch gegen den Randzug der Außenfläche bei z = Dicke auflösen (wie roundFlangeLayout). */
+export function ovalFlangeLayout(s, rt, t, flange, res = DEFAULT_RES) {
+  const outer = ovalOuterBody(s, t, res, flange.thickness);
+  return resolveFlange(outer.throatLoop.slice(0, -1), flange, res);
+}
+
+/**
+ * Schale der ovalen Form mit Wandstärke t: Außenfläche (ovalOuterBody) + Innenfläche (Luftvolumen, umgedreht) + Throat bündig (ebener
+ * Ring) oder Flansch (flangeSurfaces, samt Stützrippen) + ebener Ring am Mund.
+ */
+export function buildOvalShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES) {
+  const { flange: nRim } = resOf(res);
+  const layout = flange && (flange.centers ? flange : ovalFlangeLayout(s, rt, t, flange, res));
+  const air = buildOvalHornGeometry(s, rt, res);
+  const outer = ovalOuterBody(s, t, res, layout ? layout.thickness : 0);
+  const inner = air.surfaces.filter(f => f.name.startsWith("ovalWall")).map(f => ({ ...f, name: `inner.${f.name}`, outward: flip(f.outward) }));
+  const mouthLoop = air.surfaces.find(f => f.name === "capMouth").triangles.map(([, p]) => p);
+  const throat = layout
+    ? flangeSurfaces(layout, air.throatLoop, outer.throatLoop, res)
+    : [{ name: "rimThroat", section: "rim", triangles: zipper(air.throatLoop, outer.throatLoop), outward: () => [0, 0, -1] }];
+  const ribs = layout?.ribs ? flangeRibs(outer.surfaces, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
+  return {
+    surfaces: [
+      ...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []),
+      { name: "rimMouth", section: "rim", triangles: zipper([...mouthLoop, mouthLoop[0]], outer.mouthLoop), outward: () => [0, 0, 1] },
+    ],
+    ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
+  };
 }

@@ -20,23 +20,31 @@ const BASE = {
 describe("createGeometryEngine: ovale Form", () => {
   const OVAL = { ...BASE, hornShape: "oval" };
 
-  it("liefert die ovale Lösung (klonbar), ohne Schale, Flansch, Lamellen und Verrundungen; Längen gelten unmittelbar", () => {
+  it("liefert die ovale Lösung (klonbar), ohne Verrundungen und Lamellen; Wand, Flansch und Schalen-Umriss folgen den Reglern; Längen gelten unmittelbar", () => {
     const { values: v } = createGeometryEngine()(OVAL);
     expect(v.s.oval).toBe(true);
     expect(v.s.L).toBe(300);
     expect(v.LClamped).toBe(300);
-    expect([v.fillet, v.morph, v.flange, v.vanes, v.shellOuter, v.shellCut]).toEqual([null, null, null, null, null, null]);
-    expect([v.wall, v.edge]).toEqual([0, 0]);
+    expect([v.fillet, v.morph, v.vanes, v.shellCut]).toEqual([null, null, null, null]);
+    expect([v.wall, v.edge]).toEqual([10, 0]);
+    expect(v.flange.thickness).toBe(10);
+    expect(v.flange.centers.length).toBeGreaterThan(0);
+    expect(v.shellOuter.h[0][1]).toBe(10);                 // Außenumriss beginnt an der Flansch-Vorderseite
+    expect(v.shellOuter.v.at(-1)[1]).toBeCloseTo(300, 9);  // … und endet in der Mundebene
     expect(v.warnings.ovalProblems).toEqual([]);
     expect(structuredClone(v.s)).toEqual(v.s);
+    expect(structuredClone(v.shellOuter)).toEqual(v.shellOuter);
   });
 
-  it("Wandstärke, Flansch und Raumecke der Eingabe ändern die ovale Lösung nicht", () => {
+  it("ohne Wandstärke: keine Schale, kein Flansch; Raumecke, Kanten und Lamellen der Eingabe ändern die Lösung nicht", () => {
     const compute = createGeometryEngine();
     const a = compute(OVAL).values;
-    const b = compute({ ...OVAL, showWandstaerke: true, wandstaerke: 30, flangeOn: true, showRaumecke: false, vanesOn: true }).values;
+    const bare = compute({ ...OVAL, showWandstaerke: false }).values;
+    expect([bare.wall, bare.flange, bare.shellOuter]).toEqual([0, null, null]);
+    const b = compute({ ...OVAL, showRaumecke: false, edgeOn: false, vanesOn: true, wandstaerke: 30 }).values;
     expect(b.s).toEqual(a.s);
-    expect(b.wall).toBe(0);
+    expect(b.wall).toBe(30);
+    expect(b.vanes).toBeNull();
   });
 
   it("Version bleibt bei gleichen Werten, ändert sich bei einem Profilwert; ungültige Achse: s = null mit Problem", () => {
