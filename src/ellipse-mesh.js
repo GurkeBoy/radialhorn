@@ -83,6 +83,13 @@ function at(row, cum, u) {
 }
 
 /**
+ * Winkel der Spalte k von columns: gleichmäßig, an den Viertelgrenzen (0°, 90°, …) fest, aber dichter an den Ellipsenspitzen (φ = 0, π), wo die
+ * Fläche am engsten gekrümmt ist (sonst ≈ 30° je Spalte, so ≈ 15° – genau an der Glättungsschwelle der Ansicht, die Schattierung zackt dort).
+ */
+const TIP_DENSITY = 0.5;
+const phiOf = (k, columns) => { const th = 2 * Math.PI * k / columns; return th - TIP_DENSITY * Math.sin(2 * th) / 2; };
+
+/**
  * Ellipsenpunkte [x, y, z] aller Zeilen und Spalten des Luftkanals (Spalte k bei φ = 2π·k/(4·steps)); Zeile i, Spalte k.
  * @returns {{ pts: number[][][], rows: number[][][], steps: number, columns: number, rowInfo: { S, h, cum }[] }}
  */
@@ -98,7 +105,7 @@ export function ellipsePoints(s, rt, profile, fillet, res = DEFAULT_RES) {
   const pts = rows.map((row, i) => {
     const { S, h, cum } = rowInfo[i];
     return Array.from({ length: columns }, (_, k) => {
-      const phi = 2 * Math.PI * k / columns, [x, z] = at(row, cum, S / 2 * (1 + Math.cos(phi)));
+      const phi = phiOf(k, columns), [x, z] = at(row, cum, S / 2 * (1 + Math.cos(phi)));
       return [x, h * Math.sin(phi), z];
     });
   });
@@ -122,7 +129,7 @@ export function buildEllipseHornGeometry(s, rt, profile, fillet, res = DEFAULT_R
   const capPts = Array.from({ length: rings + 1 }, (_, i) => {
     const rho = 1 - i / rings;
     return Array.from({ length: columns }, (_, k) => {
-      const phi = 2 * Math.PI * k / columns, [x, z] = at(rows[last], cum, S / 2 * (1 + rho * Math.cos(phi)));
+      const phi = phiOf(k, columns), [x, z] = at(rows[last], cum, S / 2 * (1 + rho * Math.cos(phi)));
       return [x, rho * h * Math.sin(phi), z];
     });
   });
