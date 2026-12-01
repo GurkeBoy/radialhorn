@@ -207,6 +207,7 @@ export default {
   "wall.status.tight": "Wand knapp – dünner als empfohlen",
   "wall.status.thin": "Wand zu dünn",
   "wall.wallOff": "Wandstärke ist aus (Luftvolumen). Die Empfehlung gilt für die Schale.",
+  "wall.noteSteep": "Die Wand ist hier sehr flach zur Mundebene (Öffnungswinkel über etwa 145°): sie trägt den Druck zunehmend durch Biegung statt durch Ringkraft. Die Membranrechnung überschätzt dann die Nachgiebigkeit – die Empfehlung ist eine konservative Obergrenze.",
   "wall.noteRound": "Richtwert für eine dünne Rotationsschale unter Innendruck (Membrankraft im Ring): die Wand weitet sich radial, die Querschnittsfläche wächst, die Luft ist dagegen steifer. Gerechnet im druckreichen Bereich bis z = {z} mm, maßgebend der Durchmesser {B} mm. Eine runde Schale ist viel steifer als ein Kasten; die Empfehlung liegt oft unter dem, was für Druck und Handhabung nötig ist. Die tiefste Wandmode ist die Atmungsmode des Rings.",
   "wall.note": "Richtwert für eine Wand aus einem Werkstoff mit starren Ecken: unter dem Schalldruck darf sie nur so viel nachgeben (Querschnittsänderung gegen die Steifigkeit der Luft). Gerechnet im druckreichen Bereich bis z = {z} mm, maßgebend Deckel/Boden mit {B} mm Breite. Krümmung und Rippen versteifen zusätzlich. Die tiefste Wandmode zeigt nur, wo die Wand mitschwingt; Wandmoden im Betriebsbereich lassen sich nicht ganz vermeiden.",
   "volume.air": "Luftvolumen",

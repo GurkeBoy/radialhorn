@@ -207,6 +207,7 @@ export default {
   "wall.status.tight": "Wall marginal – thinner than recommended",
   "wall.status.thin": "Wall too thin",
   "wall.wallOff": "Wall thickness is off (air volume). The advice is for the shell.",
+  "wall.noteSteep": "The wall is very flat towards the mouth plane here (opening angle above about 145°): it carries the pressure increasingly by bending rather than by hoop force. The membrane calculation then overestimates the compliance – the advice is a conservative upper bound.",
   "wall.noteRound": "Rule of thumb for a thin shell of revolution under internal pressure (hoop force in the ring): the wall expands radially, the cross-section grows, the air is stiffer than that. Computed in the high-pressure region up to z = {z} mm, governed by the diameter {B} mm. A round shell is much stiffer than a box; the advice is often below what printing and handling need. The lowest wall mode is the breathing mode of the ring.",
   "wall.note": "Rule of thumb for a wall of one material with rigid corners: under sound pressure it may only yield this much (cross-section change against the stiffness of air). Computed in the high-pressure region up to z = {z} mm, governed by the top/bottom panel {B} mm wide. Curvature and ribs add stiffness. The lowest wall mode only shows where the wall resonates; wall modes in the operating band cannot be avoided entirely.",
   "volume.air": "Air volume",

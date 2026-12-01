@@ -628,6 +628,7 @@ const WallAdvice = memo(function WallAdvice({
           : <Note>{t("wall.wallOff")}</Note>}
         <Button onClick={onApply}>{t("wall.apply")}</Button>
         <Note>{t(advice.round ? "wall.noteRound" : "wall.note", { z: Math.round(advice.zoneEnd), B: Math.round(advice.worst.B) })}</Note>
+        {advice.steep && <Note>{t("wall.noteSteep")}</Note>}
       </>}
     </Card>
   );
