@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { solveHorn, createHornMath, makeProfile, computeFillet, crossSection } from "./horn-math.js";
+import { solveHorn, createHornMath, makeProfile, computeFillet, computeFilletClothoid, crossSection } from "./horn-math.js";
 import { buildHornGeometry, triangulate, DRAFT_RES, EXPORT_RES, DEFAULT_RES } from "./horn-mesh.js";
 import { buildEllipseHornGeometry, buildEllipseShellGeometry, ellipseFlangeLayout, ellipsePoints } from "./ellipse-mesh.js";
 import { edgeCheck, signedVolume } from "./test-helpers.js";
@@ -11,6 +11,7 @@ const SHAPES = {
   "Klothoide + Hypex": () => { const s = createHornMath(140, { clothoid: 30 }).solveHorn(500, 60, RT, 120, 100); return { s, profile: makeProfile(s, RT, 200, "hypex", 0.7, null), fillet: null }; },
   "ohne Traktrix, linear": () => { const s = solveHorn(400, 0, RT, 120, 100); return { s, profile: makeProfile(s, RT, 160, "linear", 0.5, null), fillet: null }; },
   "mit Verrundung": () => { const s = solveHorn(500, 60, RT, 120, 100); const fillet = computeFillet(s, RT, 200, "exponential", 0.5, 100); return { s, profile: makeProfile(s, RT, 200, "exponential", 0.5, fillet), fillet }; },
+  "Klothoide + vertikale Klothoide, weit": () => { const s = createHornMath(140, { clothoid: 150 }).solveHorn(791, 182, RT, 182, 90); const fillet = computeFilletClothoid(s, RT, 393, "exponential", 0.7, 438); return { s, profile: makeProfile(s, RT, 393, "exponential", 0.7, fillet), fillet }; },
   "weiter Winkel, lange Traktrix": () => { const s = createHornMath(160).solveHorn(300, 40, RT, 120, 100); return { s, profile: makeProfile(s, RT, 300, "exponential", 0.5, null), fillet: null }; },
 };
 const tris = geo => geo.surfaces.flatMap(triangulate);
@@ -111,6 +112,25 @@ describe("elliptischer Querschnitt: Schale", () => {
     const thin = signedVolume(tris(buildEllipseShellGeometry(s, RT, profile, null, 0.5, null, DRAFT_RES)));
     expect(thin / (area * 0.5)).toBeGreaterThan(0.95);
     expect(thin / (area * 0.5)).toBeLessThan(1.05);
+  });
+
+  it("Außenfläche glatt: kein Knick über 50° zwischen Nachbarzellen in Zeilenrichtung (Normalen einheitlich orientiert, keine Kerben)", () => {
+    const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    const cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const unit = v => { const l = Math.hypot(...v); return l < 1e-9 ? [0, 0, 0] : v.map(x => x / l); };   // Zellen ohne Fläche (zusammengefallene Zeilen) zählen nicht
+    for (const name of ["Standard (exponentiell)", "mit Verrundung", "Klothoide + vertikale Klothoide, weit"]) for (const t of [6, 10]) {
+      const { s, profile, fillet } = SHAPES[name]();
+      for (const f of buildEllipseShellGeometry(s, RT, profile, fillet, t, null, DEFAULT_RES).surfaces.filter(f => f.name.startsWith("outer."))) {
+        const G = f.grid, N = (i, j) => unit(cr(sub(G[i][j + 1], G[i][j]), sub(G[i + 1][j], G[i][j])));
+        let worst = 0;
+        for (let i = 0; i < G.length - 2; i++) for (let j = 0; j < G[0].length - 1; j++) {
+          const a = N(i, j), b = N(i + 1, j);
+          if (!a.some(Boolean) || !b.some(Boolean)) continue;
+          worst = Math.max(worst, Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180 / Math.PI);
+        }
+        expect(worst, name + " t=" + t + " " + f.name).toBeLessThan(50);   // Regressionsgrenze: der Übergang Eingang → Aufweitung knickt bis ≈ 45°
+      }
+    }
   });
 
   it("STEP läuft: Luftvolumen, Schale bündig, Schale mit Flansch samt Rippen", () => {

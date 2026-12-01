@@ -61,12 +61,25 @@ function surfaceAlong(name, section, grid, neighbour) {
 /** Fläche mit umgedrehter Außenseite (Innenseite der Schale). */
 const inverted = f => ({ ...f, triangles: f.triangles.map(([p, q, r]) => [p, r, q]) });
 
-/** Punkt auf der Polylinie [x, ., z] bei der Bogenlänge u (Draufsicht), mit Kumulierten cum. */
+/**
+ * Punkt [x, z] auf der Zeile bei der Bogenlänge u (Draufsicht), mit Kumulierten cum. Kubisch (Hermite, Tangenten aus den Nachbarpunkten):
+ * die Spalten dicht an der Wand (cos φ ≈ 1) liegen weniger weit auseinander als die Punkte der Zeile, mit linearer Zwischenstufe zeichneten
+ * sich die Knicke der Zeilen-Polylinie als Treppen in der Fläche ab.
+ */
 function at(row, cum, u) {
-  let lo = 0, hi = cum.length - 1;
+  const n = cum.length - 1;
+  let lo = 0, hi = n;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; cum[mid] <= u ? (lo = mid) : (hi = mid); }
-  const f = cum[hi] > cum[lo] ? (u - cum[lo]) / (cum[hi] - cum[lo]) : 0;
-  return [row[lo][0] + (row[hi][0] - row[lo][0]) * f, row[lo][2] + (row[hi][2] - row[lo][2]) * f];
+  const h = cum[hi] - cum[lo];
+  if (!(h > 0)) return [row[lo][0], row[lo][2]];
+  const f = (u - cum[lo]) / h, f2 = f * f, f3 = f2 * f;
+  const h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f, h01 = -2 * f3 + 3 * f2, h11 = f3 - f2;
+  const slope = (i, c) => {   // Tangente nach der Bogenlänge, an den Enden einseitig
+    const a = Math.max(0, i - 1), b = Math.min(n, i + 1), d = cum[b] - cum[a];
+    return d > 0 ? (row[b][c] - row[a][c]) / d : 0;
+  };
+  const val = (c, k) => h00 * row[lo][k] + h10 * h * slope(lo, k) + h01 * row[hi][k] + h11 * h * slope(hi, k);
+  return [val(0, 0), val(0, 2)];
 }
 
 /**
@@ -119,16 +132,28 @@ export function buildEllipseHornGeometry(s, rt, profile, fillet, res = DEFAULT_R
   return { surfaces, throatLoop: [...throatRing, throatRing[0]] };
 }
 
-/** Normale (Einheitsvektor nach außen) im Punkt (i, k) des Punktefeldes aus den Nachbarpunkten. */
-function normalAt(pts, i, k) {
+/**
+ * Normale (Einheitsvektor) im Punkt (i, k) des Punktefeldes aus den Nachbarpunkten, mit dem Umlaufsinn des Gitters. Nach außen zeigt sie mit
+ * flip = false; flip ergibt sich einmal für das ganze Feld (outwardFlip) – je Punkt gegen die Richtung von der Achse zu entscheiden kippt dort,
+ * wo die Wand steil zur Achse steht (Normale fast senkrecht dazu) und ergab Kerben in der Außenfläche.
+ */
+function normalAt(pts, i, k, flip = false) {
   const C = pts[0].length, n = pts.length - 1;
   const a = pts[i][(k + 1) % C], b = pts[i][(k - 1 + C) % C], c = pts[Math.min(n, i + 1)][k], d = pts[Math.max(0, i - 1)][k];
   const tk = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], ti = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
   let N = [tk[1] * ti[2] - tk[2] * ti[1], tk[2] * ti[0] - tk[0] * ti[2], tk[0] * ti[1] - tk[1] * ti[0]];
   const len = Math.hypot(...N) || 1;
   N = N.map(v => v / len);
-  const p = pts[i][k], out = radialOut(p);
-  return N[0] * out[0] + N[1] * out[1] + N[2] * out[2] < 0 ? N.map(v => -v) : N;
+  return flip ? N.map(v => -v) : N;
+}
+/** Das Feld ist einheitlich orientiert: die Mehrheit der Normalen gegen die Richtung von der Achse entscheidet für alle. */
+function outwardFlip(pts) {
+  let vote = 0;
+  for (let i = 0; i < pts.length; i += 2) for (let k = 0; k < pts[0].length; k++) {
+    const N = normalAt(pts, i, k), o = radialOut(pts[i][k]);
+    vote += Math.sign(N[0] * o[0] + N[1] * o[1] + N[2] * o[2]);
+  }
+  return vote < 0;
 }
 
 /**
@@ -137,9 +162,9 @@ function normalAt(pts, i, k) {
  */
 function outerBody(s, rt, profile, fillet, t, res, zStart = 0) {
   const { pts, steps, columns } = ellipsePoints(s, rt, profile, fillet, res);
-  const R = pts.length;
+  const R = pts.length, flip = outwardFlip(pts);
   const cols = Array.from({ length: columns }, (_, k) => {
-    const off = pts.map((row, i) => { const N = normalAt(pts, i, k); return [row[k][0] + t * N[0], row[k][1] + t * N[1], row[k][2] + t * N[2]]; });
+    const off = pts.map((row, i) => { const N = normalAt(pts, i, k, flip); return [row[k][0] + t * N[0], row[k][1] + t * N[1], row[k][2] + t * N[2]]; });
     for (let i = 1; i < R; i++) if (off[i][2] < off[i - 1][2]) off[i][2] = off[i - 1][2];
     let i0 = 0;
     while (i0 < R - 1 && off[i0][2] < zStart) i0++;
