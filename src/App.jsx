@@ -417,7 +417,7 @@ export default function App() {
             {radial && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={setEdgeR} />}
             {oval && <Group title={t("oval.rim.title")}>
               <SegmentedButtons options={OVAL_RIM_MODES} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={ovalRimMode} onChange={setOvalRimMode} />
-              {ovalRimMode === "angle" && <Slider label={t("oval.rim.angleLabel")} value={ovalRimAngle} min={-30} max={80} step={1} unit="°" onChange={setOvalRimAngle} />}
+              {ovalRimMode === "angle" && <Slider label={t("oval.rim.angleLabel")} value={ovalRimAngle} min={0} max={80} step={1} unit="°" onChange={setOvalRimAngle} />}
               <Note>{t("oval.rim.hint." + ovalRimMode)}</Note>
             </Group>}
             <Toggle label={t("construction.flange")} checked={flangeOn} onChange={setFlangeOn} />

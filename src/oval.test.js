@@ -221,7 +221,7 @@ describe("ovale Form: Mundabschluss der Wand", () => {
   const deg = a => a * Math.PI / 180;
   const base = { rt: RT, L: 300, h: axis("tractrixStraight", 0, { angle: 100, Lt: 60 }), v: axis("exponential", 120) };
   const withRim = (mode, angle = 0) => ovalSolution({ ...base, rim: { mode, angle: deg(angle) } }).s;
-  const MODES = [["wall", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", -20]];
+  const MODES = [["wall", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]];
   const FLANGE = { diameter: null, fallback: 0, thickness: 10, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: { thickness: 4, length: 30 } };
 
   for (const [mode, angle] of MODES) {
@@ -252,7 +252,7 @@ describe("ovale Form: Mundabschluss der Wand", () => {
   });
 
   it("Winkel zur Mundebene: im Hauptschnitt liegt die Stirnfläche genau unter δ; 0° ist die Mundebene", () => {
-    for (const angle of [0, 30, 60, -20]) {
+    for (const angle of [0, 30, 60]) {
       const s = withRim("angle", angle), geo = buildOvalShellGeometry(s, RT, 10);
       const grid = geo.surfaces.find(f => f.name === "rimMouthQ0").grid;
       for (const j of [0, grid[0].length - 1]) {
@@ -271,6 +271,18 @@ describe("ovale Form: Mundabschluss der Wand", () => {
       const end = mode === "plane" ? grid.at(-1)[0] : grid[1][0];
       expect(h.at(-1)[0]).toBeCloseTo(end[0], 6);
       expect(h.at(-1)[1]).toBeCloseTo(end[2], 6);
+    }
+  });
+
+  it("keine Spitzen: bei jeder Wandstärke und jedem Mundabschluss bleibt die Außenfläche innerhalb von Mundebene und Mundmaßen + t/cos θ (Regression: einzelne Spalten schossen weit nach vorn)", () => {
+    const shapes = [base, { ...base, h: axis("conic", 300), v: axis("conic", 120), L: 400 }, { ...base, h: axis("hyperbola", 240), v: axis("exponential", 120), L: 350 }];
+    for (const b of shapes) for (const t of [3, 10, 20, 40]) for (const [mode, angle] of [["plane", 0], ["wall", 0], ["angle", 0], ["angle", 30], ["angle", 60], ["angle", 80]]) {
+      const s = ovalSolution({ ...b, rim: { mode, angle: deg(angle) } }).s, label = `${mode} ${angle}° t=${t} L=${b.L}`;
+      for (const f of buildOvalShellGeometry(s, RT, t, null, DRAFT_RES).surfaces.filter(f => f.name.startsWith("outer."))) for (const row of f.grid) for (const [x, y, z] of row) {
+        expect(z, label).toBeLessThanOrEqual(s.L + 1e-6);
+        expect(Math.abs(x), label).toBeLessThanOrEqual(s.xMouth + t / Math.cos(s.mouthAngleH) + 1e-6);   // eben abgeschnittene Wand: a + t/cos θ
+        expect(Math.abs(y), label).toBeLessThanOrEqual(s.yMouth + t / Math.cos(s.mouthAngleV) + 1e-6);
+      }
     }
   });
 
