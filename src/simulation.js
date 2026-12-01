@@ -412,7 +412,7 @@ export function areaCurve(s, rt, profile, stepMm = GEOMETRY_STEP_MM, morph = nul
     walls = refined;
   }
   // Hals: Lamellen, die am Throat beginnen, nehmen dort schon Fläche weg (so viel wie an der ersten Wellenfront)
-  const x = [0], S = [(s.round ? Math.PI * rt * rt : 2 * rt * 2 * profile(0) - cornerDeficit(cornerRadius(0, morph)) - (pts[0].B ?? 0)) * 1e-6];
+  const x = [0], S = [(s.round || s.oval ? Math.PI * rt * rt : 2 * rt * 2 * profile(0) - cornerDeficit(cornerRadius(0, morph)) - (pts[0].B ?? 0)) * 1e-6];
   for (const { z, A } of pts) {
     if (z - x.at(-1) * 1e3 <= 1e-9) continue;   // doppelte Stützstellen (Sektionsgrenzen)
     x.push(z * 1e-3);

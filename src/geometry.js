@@ -11,12 +11,13 @@ import { shellPlanOutline, shellProfileOutline } from "./horn-mesh.js";
 import { layoutFlange } from "./bodies.js";
 import { resolveVanes } from "./vanes.js";
 import { linspace } from "./utils.js";
+import { ovalSolution, ovalAxisSpec } from "./oval.js";
 
 export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt maxLWithRaumecke, falls kleiner
 
 /** Reglerwerte, von denen die Geometrie abhängt (alles andere – Simulation, Ansicht – nicht). */
 export const GEOMETRY_KEYS = [
-  "hornShape", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
+  "hornShape", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
@@ -45,7 +46,29 @@ export function createGeometryEngine() {
     return c;
   };
 
+  // Ovale Form: Ellipsen aus zwei Profilkurven (oval.js). Ohne Raumecke, Treiberbreite/-tiefe, vertikales Profil des Radialhorns, Verrundungen,
+  // Schale, Flansch und Lamellen (folgen später); die Längen der Regler gelten unmittelbar (Länge bis zur ebenen Mundfläche)
+  function computeOval(input) {
+    const rt = input.throatDiam / 2;
+    const axis = k => ovalAxisSpec({ family: input[`oval${k}Family`], mouth: input[`oval${k}Mouth`], angle: input[`oval${k}Angle`], Lt: input[`oval${k}Lt`], T: input[`oval${k}T`] });
+    const h = axis("H"), v = axis("V");
+    const sol = stage("ovalSolution", [rt, input.ovalL, JSON.stringify([h, v])], () => ovalSolution({ rt, L: input.ovalL, h, v })).value;
+    const s = stage("s", ["oval", rt, input.ovalL, JSON.stringify([h, v])], () => sol.s);
+    const none = name => stage(name, ["oval"], () => null);
+    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange: none("flange"), vanes: none("vanes"), shellOuter: none("shellOuter"), shellCut: none("shellCut") };
+    return {
+      params: input,
+      values: {
+        ...Object.fromEntries(VERSIONED.map(k => [k, stages[k].value])),
+        LtMin: 0, LtMax: 0, LtClamped: 0, LtMinClothoid: 0, LMaxRaumecke: null, Lmin: 20, Lmax: L_MAX, LClamped: input.ovalL, wall: 0, edge: 0,
+        warnings: { raumecke: false, ltMax: false, ltFollows: false, clothoid: null, arcNone: false, ovalProblems: sol.problems },
+      },
+      versions: Object.fromEntries(VERSIONED.map(k => [k, `${id}:${stages[k].version}`])),
+    };
+  }
+
   return function compute(input) {
+    if (input.hornShape === "oval") return computeOval(input);
     // Rundes Horn (Rotationskörper): ohne Treiberabmessungen, Raumecke, vertikales Profil und Kantenrundungen; L zählt vom Throat
     const round = input.hornShape === "round";
     const p = round

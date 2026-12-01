@@ -8,7 +8,7 @@ import { flangeLayout, shellPlanOutline } from "./horn-mesh.js";
 import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS } from "./geometry.js";
 
 const BASE = {
-  hornShape: "radial", arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
+  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
   throatDiam: 50.8, openingAngle: 140, L: 700, Lt: 132.3, dw: 182, dh: 90, hMouth: 200, curve: "hypex", hypexT: 0.7,
   showRaumecke: true, showWandstaerke: true, wandstaerke: 10, filletOn: true, filletR: 477, clothoidOn: true, clothoidLength: 30,
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,
@@ -16,6 +16,39 @@ const BASE = {
   vanesOn: false, vaneCount: 2, vaneThickness: 2, vaneStartMode: "z", vaneStart: 300, vaneEndMode: "mouth", vaneEnd: 500, vaneTipStart: false, vaneTipEnd: false, vaneTipLength: 10,
   vaneStagger: false, vaneStages: 1, vaneStagesAuto: false, vaneStageMode: "channel", vaneStageChannel: 30, vaneStageZ1: 200, vaneStageZ2: 300, vaneStageZ3: 400,
 };
+
+describe("createGeometryEngine: ovale Form", () => {
+  const OVAL = { ...BASE, hornShape: "oval" };
+
+  it("liefert die ovale Lösung (klonbar), ohne Schale, Flansch, Lamellen und Verrundungen; Längen gelten unmittelbar", () => {
+    const { values: v } = createGeometryEngine()(OVAL);
+    expect(v.s.oval).toBe(true);
+    expect(v.s.L).toBe(300);
+    expect(v.LClamped).toBe(300);
+    expect([v.fillet, v.morph, v.flange, v.vanes, v.shellOuter, v.shellCut]).toEqual([null, null, null, null, null, null]);
+    expect([v.wall, v.edge]).toEqual([0, 0]);
+    expect(v.warnings.ovalProblems).toEqual([]);
+    expect(structuredClone(v.s)).toEqual(v.s);
+  });
+
+  it("Wandstärke, Flansch und Raumecke der Eingabe ändern die ovale Lösung nicht", () => {
+    const compute = createGeometryEngine();
+    const a = compute(OVAL).values;
+    const b = compute({ ...OVAL, showWandstaerke: true, wandstaerke: 30, flangeOn: true, showRaumecke: false, vanesOn: true }).values;
+    expect(b.s).toEqual(a.s);
+    expect(b.wall).toBe(0);
+  });
+
+  it("Version bleibt bei gleichen Werten, ändert sich bei einem Profilwert; ungültige Achse: s = null mit Problem", () => {
+    const compute = createGeometryEngine();
+    const a = compute(OVAL), same = compute({ ...OVAL, dw: 100 }), other = compute({ ...OVAL, ovalVMouth: 200 });
+    expect(same.versions.s).toBe(a.versions.s);
+    expect(other.versions.s).not.toBe(a.versions.s);
+    const bad = compute({ ...OVAL, ovalVFamily: "tractrix", ovalVMouth: 600, ovalL: 100 }).values;
+    expect(bad.s).toBeNull();
+    expect(bad.warnings.ovalProblems[0]).toMatchObject({ axis: "v", reason: "short" });
+  });
+});
 
 describe("createGeometryEngine", () => {
   it("kennt genau die Geometrie-Werte", () => {
