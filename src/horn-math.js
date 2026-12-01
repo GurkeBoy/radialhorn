@@ -18,6 +18,8 @@
  *   alle nachgelagerten Funktionen brauchen deshalb nur dieses Objekt.
  */
 
+import { crossSectionOval, ovalMouthArea } from "./oval.js";
+
 // ──────────────────────────────────────────────────────────────────
 // KONSTANTEN UND GRUNDFUNKTIONEN
 // ──────────────────────────────────────────────────────────────────
@@ -929,6 +931,7 @@ const ARC_SAMPLES = 64;   // Simpson-Intervalle je Halbbogen (gerade Zahl)
  */
 export function crossSection(s, profile, n = 100, zWallList = null, morph = null, blockage = null) {
   if (s.round) return crossSectionRound(s, n, zWallList);
+  if (s.oval) return crossSectionOval(s, n, zWallList);
   const clothoid = denseClothoid(s);
   const zWalls = zWallList ? [...zWallList] : Array.from({ length: n + 1 }, (_, i) => s.zMouth * i / n);
   if (hasTraktrix(s)) zWalls.push(s.zTrans);
@@ -997,7 +1000,8 @@ export function crossSectionRound(s, n = 100, zWallList = null) {
  * Mundfläche (Bogenlänge × Mundhöhe) [mm²], mit gerundeten Mundecken (morph, mouthRounding) um (4 − π)·r²
  * des Eckradius am Mund vermindert – dieselbe Fläche wie am Ende von crossSection und der Simulation.
  */
-export const mouthArea = (s, hMouth, morph = null) => s.round
+export const mouthArea = (s, hMouth, morph = null) => s.oval ? ovalMouthArea(s)
+  : s.round
   ? capArea(s.arcR, s.alpha2)   // rundes Horn: Kugelkappe des Mundbogens
   : s.arcR * 2 * s.alpha2 * hMouth - cornerDeficit(cornerRadius(maxMorphLength(s), morph));
 
@@ -1019,7 +1023,7 @@ export function verticalMouthAngle(s, profile) {
 export function frequencyEstimates(s, rt, hMouth, roundThroat = false, morph = null) {
   const c = SPEED_OF_SOUND;
   const A = mouthArea(s, hMouth, morph);
-  const throatArea = roundThroat || s.round ? Math.PI * rt * rt : (2 * rt) ** 2;
+  const throatArea = roundThroat || s.round || s.oval ? Math.PI * rt * rt : (2 * rt) ** 2;
   const m = Math.log(A / throatArea) / (s.zApex - s.hatTipZ);
   return {
     fcLow:  c / (2 * Math.PI * Math.sqrt(A / Math.PI)),

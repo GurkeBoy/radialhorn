@@ -8,6 +8,7 @@ import { PLACEHOLDER_DRIVER } from "./simulation.js";
 import { fmtLength } from "./utils.js";
 import { MATERIAL_KEYS } from "./wall-advice.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES } from "./vanes.js";
+import { PROFILE_FAMILIES } from "./profiles.js";
 
 export const PROJECT_FORMAT = "radialhorn-project";
 /** 2: L ohne Raumecke ab der Treiberrückseite (in Version 1 ab der Hut-Spitze, dw/2 dahinter). */
@@ -53,7 +54,18 @@ export const DESIGN_DEFAULTS = {
   roundAngle: 60,          // rundes Horn: Öffnungswinkel [°], Länge ab dem Throat und Traktrix-Länge [mm] (eigene Werte, getrennt vom Radialhorn)
   roundL: 300,
   roundLt: 60,
-  hornShape: "radial",     // Bauform: "radial" (Sektor mit Höhenprofil) oder "round" (Draufsicht-Profil um die Achse gedreht)
+  hornShape: "radial",     // Bauform: "radial" (Sektor mit Höhenprofil), "round" (Draufsicht-Profil um die Achse gedreht) oder "oval" (Ellipsen aus zwei Profilen)
+  ovalL: 300,              // oval: Länge Throat → ebene Mundfläche [mm]
+  ovalHFamily: "tractrixStraight",   // oval: horizontales Profil (Halbachse a): Familie (profiles.js), volle Mundbreite [mm], ganzer Winkel [°], Traktrix-Länge [mm], Hypex-T
+  ovalHMouth: 260,
+  ovalHAngle: 100,
+  ovalHLt: 60,
+  ovalHT: 0.5,
+  ovalVFamily: "hypex",    // oval: vertikales Profil (Halbachse b), gleiche Werte
+  ovalVMouth: 150,
+  ovalVAngle: 40,
+  ovalVLt: 60,
+  ovalVT: 0.5,
   throatDiam: 50.8,
   throatCustom: false,
   morphOn: false,          // Übergang rund → eckig am Throat
@@ -125,7 +137,7 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
+export const ADDED_LATER = new Set(["ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
 const NULLABLE = new Set(["morphLength", "edgeR", "flangeD", "holeCircle"]);
@@ -133,7 +145,9 @@ const NULLABLE = new Set(["morphLength", "edgeR", "flangeD", "holeCircle"]);
 // Werte, die aus einer festen Auswahl kommen müssen (der Code verzweigt danach)
 const CHOICES = {
   curve: CURVES,
-  hornShape: ["radial", "round"],
+  hornShape: ["radial", "round", "oval"],
+  ovalHFamily: PROFILE_FAMILIES,
+  ovalVFamily: PROFILE_FAMILIES,
   vaneStartMode: VANE_START_MODES,
   vaneEndMode: VANE_END_MODES,
   vaneStageMode: VANE_STAGE_MODES,
