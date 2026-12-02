@@ -98,6 +98,25 @@ describe("Traktrix bis zum Mund", () => {
     expect(() => hornStep(design, { fileName: "t.step", date: "2026-12-02T12:00:00" })).not.toThrow();
   });
 
+  // Der Deckel steigt hier erst auf den letzten Millimetern steil an: mit abgetasteter Einhüllender und wenigen Zeilen standen außen Grate (Knicke ≈ 40°).
+  it("Außenseite ohne Grate: Knick zwischen den Eingangszeilen klein, auch wo der Deckel steil steigt", () => {
+    const { shell } = build({
+      openingAngle: 140, L: 750, Lt: 999, hMouth: 240, clothoidOn: true, clothoidLength: 49, filletClothoidLength: 198, morphLength: 472,
+      mouthRoundOn: true, mouthRoundR: 6, edgeR: 6, rimMode: "wall",
+    });
+    const grid = shell.surfaces.find(f => f.name === "outer.kloTop").grid;
+    let worst = 0;
+    for (let j = 0; j < grid[0].length; j++) {
+      for (let i = 1; i < grid.length - 1; i++) {
+        const a = sub(grid[i][j], grid[i - 1][j]), b = sub(grid[i + 1][j], grid[i][j]);
+        const la = Math.hypot(...a), lb = Math.hypot(...b);
+        if (la > 0.01 && lb > 0.01) worst = Math.max(worst, Math.acos(Math.min(1, dot(a, b) / (la * lb))) * 180 / Math.PI);
+      }
+    }
+    expect(grid.length).toBeGreaterThan(20);
+    expect(worst).toBeLessThan(25);   // Regressionsgrenze (gemessen ≈ 15°)
+  });
+
   it("mit gerader Wand bleiben Beginn und Mundabschluss wie eingestellt", () => {
     const { g } = build({ Lt: 110 });
     expect(g.warnings.flareShifted).toBe(false);
