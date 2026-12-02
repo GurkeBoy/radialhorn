@@ -66,6 +66,66 @@ function hornGroup(sections, materials) {
   return group;
 }
 
+const GIZMO_SIZE = 96;   // Kantenlänge des Koordinatenkreuzes unten links [px]
+
+// Achsen wie in STL und STEP (export/stl.js: toCad): X = Breite, Y = Hornachse (zum Mund), Z = Höhe. Die Szene rechnet in [x, h, z],
+// CAD-X ist deshalb die Gegenrichtung der Szenen-x-Achse.
+const GIZMO_AXES = [["X", [-1, 0, 0], COLOR.achseX], ["Y", [0, 0, 1], COLOR.achseY], ["Z", [0, 1, 0], COLOR.achseZ]];
+
+/** Buchstabe als Bild, das immer zur Kamera zeigt. */
+function letterSprite(letter, color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = color;
+  ctx.font = `500 48px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(letter, 32, 34);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
+  sprite.scale.setScalar(0.7);
+  return sprite;
+}
+
+/**
+ * Koordinatenkreuz: eigene kleine Szene mit paralleler Projektion, die nur die Drehung der Hauptkamera übernimmt – es bleibt an seiner Stelle
+ * und unabhängig von Zoom und Verschieben gleich groß. draw zeichnet es nach der Hauptszene in die untere linke Ecke.
+ */
+function axisGizmo() {
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1.6, 1.6, 1.6, -1.6, 0.1, 20);
+  const shaft = new THREE.CylinderGeometry(0.045, 0.045, 0.78, 12), tip = new THREE.ConeGeometry(0.13, 0.28, 16);
+  for (const [letter, dir, color] of GIZMO_AXES) {
+    const d = new THREE.Vector3(...dir), material = new THREE.MeshBasicMaterial({ color });
+    for (const [geometry, at] of [[shaft, 0.39], [tip, 0.9]]) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.copy(d).multiplyScalar(at);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+      scene.add(mesh);
+    }
+    const sprite = letterSprite(letter, color);
+    sprite.position.copy(d).multiplyScalar(1.3);
+    scene.add(sprite);
+  }
+  const size = new THREE.Vector2();
+  return {
+    draw(renderer, view) {
+      camera.quaternion.copy(view.quaternion);
+      camera.position.set(0, 0, 5).applyQuaternion(view.quaternion);
+      renderer.getSize(size);
+      renderer.autoClear = false;              // das Bild der Hauptszene bleibt stehen
+      renderer.clearDepth();
+      renderer.setViewport(4, 4, GIZMO_SIZE, GIZMO_SIZE);
+      renderer.render(scene, camera);
+      renderer.setViewport(0, 0, size.x, size.y);
+      renderer.autoClear = true;
+    },
+    dispose() {
+      scene.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
+    },
+  };
+}
+
 const FINE_DELAY = 300;   // ms ohne neue Eingabe, bis das feine Netz gerechnet wird
 
 /**
@@ -247,9 +307,10 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     const controls = new OrbitControls(camera, renderer.domElement);
     // Zeichnen nur bei Bedarf (Kamerabewegung, Geometrie, Größe, Darstellung) statt Dauerschleife
     // Anforderungen innerhalb eines Bildes werden zu einem Zeichenvorgang zusammengefasst
+    const gizmo = axisGizmo();
     let frameId = 0;
     const render = () => {
-      if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; renderer.render(scene, camera); });
+      if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; renderer.render(scene, camera); gizmo.draw(renderer, camera); });
     };
     controls.addEventListener("change", render);
     const materials = sceneMaterials();
@@ -260,6 +321,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
       controls.dispose();
       for (const g of [three.current.horn, three.current.reference, three.current.conflicts]) if (g) disposeGroup(g);
       disposeMaterials(materials);
+      gizmo.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       three.current = null;

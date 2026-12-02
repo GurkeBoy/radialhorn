@@ -8,11 +8,10 @@
 //
 // Achsen wie beim STL: X = Breite, Y = Hornachse, Z = Höhe, mm.
 import { fitBSpline, fitBSplineSurface } from "./bspline.js";
-import { hornGeometry } from "./stl.js";
+import { hornGeometry, toCad } from "./stl.js";
 import { triangulate } from "../horn-mesh.js";
 import { downloadFile } from "./download.js";
 
-const toCad = ([x, h, z]) => [x, z, h];
 const KEY_DIGITS = 5;     // Rundung für das Wiedererkennen gemeinsamer Punkte [mm]
 const SAME = 1e-7;        // Punkte gelten als gleich [mm]
 const PLANAR = 1e-4;      // größter Abstand zur Ebene für eine PLANE [mm]
@@ -290,8 +289,8 @@ export function hornPatches(design) {
 /** Flächen des Körpers ohne die Rippen (surfaces aus hornGeometry), in CAD-Achsen. */
 function patchesOf(surfaces) {
   return surfaces.filter(f => !f.rib).map(f => {
-    // nach außen orientiert; der Achsentausch spiegelt, deshalb Umlaufrichtung tauschen
-    const triangles = () => triangulate(f).map(([a, b, c]) => [a, c, b].map(toCad));
+    // nach außen orientiert (toCad dreht nur, die Umlaufrichtung bleibt)
+    const triangles = () => triangulate(f).map(tri => tri.map(toCad));
     if (!f.grid) return { name: f.name, triangles: triangles() };
     const grid = f.grid.map(row => row.map(toCad));
     if (f.outward) return { name: f.name, grid, outward: p => toCad(f.outward(toCad(p))) };   // toCad ist seine eigene Umkehrung
@@ -313,7 +312,7 @@ export const ribPatches = design => ribPatchesOf(hornGeometry(design).surfaces);
  */
 function ribPatchesOf(surfaces) {
   return surfaces.filter(f => f.rib).map(f => f.faces.map((tris, k) => ({
-    name: `${f.name}.${k}`, corners: true, triangles: tris.map(([a, b, c]) => [a, c, b].map(toCad)),
+    name: `${f.name}.${k}`, corners: true, triangles: tris.map(tri => tri.map(toCad)),
   })));
 }
 
