@@ -16,9 +16,38 @@ import { ovalShellOutline } from "./oval-mesh.js";
 
 export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt maxLWithRaumecke, falls kleiner
 
+export const FLARE_MIN_SPAN = 20;   // kürzeste senkrechte Aufweitung des Radialhorns [mm]
+// Radialhorn bei größtem Lₜ: die Traktrix endet so weit vor dem Maximum, dass ein unsichtbar kurzer gerader Bereich bleibt – bei Länge null
+// riss das Netz auf. Mit Wand muss er länger sein als der Betrag, um den die versetzte Naht sonst hinter dem Mund läge (≈ t²/2r), sonst
+// war die Stirnfläche der Seitenwand nicht eben und der STEP-Export brach ab [mm]
+const LT_SLACK = 0.05;
+
+function solveWithStraight(m, L, Lt, LtMax, rt, dw, dh, t) {
+  let lt = Math.max(0, Math.min(Lt, LtMax - LT_SLACK));
+  let s = m.solveHorn(L, lt, rt, dw, dh);
+  for (let i = 0; i < 20 && s && lt > 0; i++) {
+    const missing = Math.hypot(s.rInner, t) + LT_SLACK - s.arcR;
+    if (missing <= 0) break;
+    lt = Math.max(0, lt - Math.max(missing, LT_SLACK));
+    s = m.solveHorn(L, lt, rt, dw, dh);
+  }
+  return s;
+}
+const RIM_MARGIN = 0.5;   // so viel gerade Wand bleibt hinter dem schrägen Mundabschluss [mm]
+
+/**
+ * Winkel des schrägen Mundabschlusses [rad], soweit die gerade Wand reicht: Die Stirnfläche nimmt außen t·tan β von ihr weg. Reicht sie bis in die
+ * Traktrix, entstand dort (mit rundem Throat) ein offenes Netz – dort endet sie ohnehin am Beginn der geraden Wand.
+ */
+function rimAngleFor(s, mode, angle, t) {
+  if (mode !== "angle" || s.round) return angle;
+  const straight = Math.hypot(s.xMouth - s.xTrans, s.zMouth - s.zTrans);
+  return Math.min(angle, Math.atan(Math.max(0, straight - RIM_MARGIN) / t));
+}
+
 /** Reglerwerte, von denen die Geometrie abhängt (alles andere – Simulation, Ansicht – nicht). */
 export const GEOMETRY_KEYS = [
-  "hornShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
+  "hornShape", "crossShape", "flareMode", "flareZ", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
@@ -87,9 +116,11 @@ export function createGeometryEngine() {
     if (input.hornShape === "oval") return computeOval(input);
     // Rundes Horn (Rotationskörper): ohne Treiberabmessungen, Raumecke, vertikales Profil und Kantenrundungen; L zählt vom Throat
     const round = input.hornShape === "round";
+    // Radialhorn mit elliptischem Querschnitt (ellipse-mesh.js): rund am Throat, ohne Eckverrundungen, gerundete Längskanten und Lamellen
+    const ellipse = input.hornShape === "radial" && input.crossShape === "ellipse";
     const p = round
       ? { ...input, dw: 0, dh: 0, showRaumecke: false, filletOn: false, filletClothoidOn: false, morphOn: false, mouthRoundOn: false, edgeOn: false }
-      : input;
+      : ellipse ? { ...input, morphOn: false, mouthRoundOn: false, edgeOn: false, vanesOn: false } : input;
     const rt = p.throatDiam / 2;
     // Übergang Traktrix → Gerade: Klothoide (Länge) oder Kreisbogen (Radius), nie beides
     const blendClothoid = p.clothoidOn ? p.clothoidLength : 0, blendArc = !p.clothoidOn && p.arcOn ? p.arcRadius : 0;
@@ -147,10 +178,23 @@ export function createGeometryEngine() {
     const LClamped = LMaxForLt !== null && L > LMaxForLt ? LMaxForLt : L;
     // Mundabschluss der Schale (rim.js): nur mit Wandstärke und nur, wenn er vom Standard (senkrecht zur Wand) abweicht – sonst bleibt s unverändert
     const rimOn = p.showWandstaerke && !!p.rimMode && p.rimMode !== "wall";
-    const s = stage("s", [...geo, LClamped, LtClamped, round, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0], () => {
-      let solution = m.solveHorn(LClamped, LtClamped, rt, p.dw, p.dh);
+    // Beginn der senkrechten Aufweitung (nur Radialhorn): frühestens eine halbe Throat-Breite hinter dem Throat (davor höbe die Höhenregel
+    // hinter dem Fokus die Throat-Ecken an), spätestens FLARE_MIN_SPAN vor dem Mundscheitel
+    const flareZ = !round && p.flareMode === "z" ? p.flareZ : null;
+    const s = stage("s", [...geo, LClamped, LtClamped, round, ellipse, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0, p.showWandstaerke ? p.wandstaerke : 0, flareZ], () => {
+      let solution = round ? m.solveHorn(LClamped, LtClamped, rt, p.dw, p.dh)
+        : solveWithStraight(m, LClamped, LtClamped, LtMaxAll, rt, p.dw, p.dh, p.showWandstaerke ? p.wandstaerke : 0);
       if (solution && round) solution = { ...solution, round: true };
-      if (solution && rimOn) solution = { ...solution, rim: { mode: p.rimMode, angle: p.rimAngle * Math.PI / 180 } };
+      if (solution && ellipse) solution = { ...solution, ellipse: true };
+      // gewählter Beginn, oder von selbst früher: reicht die Traktrix fast bis zum Mund, bliebe keine Länge für die Höhe (Sprung, offenes Netz)
+      const latest = solution && solution.zApex - FLARE_MIN_SPAN;
+      if (solution && !round && (flareZ !== null || solution.zInnerApex > latest))
+        solution = { ...solution, zFlare: Math.min(Math.max(flareZ ?? latest, rt), latest) };
+      if (solution && rimOn) {
+        const angle = p.rimAngle * Math.PI / 180, used = rimAngleFor(solution, p.rimMode, angle, p.wandstaerke);
+        if (p.rimMode !== "angle" || used > 0) solution = { ...solution, rim: { mode: p.rimMode, angle: used } };
+        if (used < angle - 1e-9) solution = { ...solution, rimLimited: used };
+      }
       return solution;
     });
     const sv = s.value;
@@ -211,6 +255,8 @@ export function createGeometryEngine() {
         warnings: {
           raumecke:  LMaxRaumecke !== null && LMaxRaumecke < L_MAX && p.L >= LMaxRaumecke - 1,
           ltMax:     p.Lt > LtMaxAll,
+          flareShifted: !round && flareZ === null && sv?.zFlare != null,
+          rimLimited: !ellipse && sv?.rimLimited != null,
           ltFollows: LtMinRaumecke !== null && LtMinRaumecke >= LtMinClothoid && p.Lt < LtMinRaumecke - 1e-6,
           clothoid:  LtMinClothoid > LtMaxAll ? "zu lang" : p.Lt < LtMinClothoid ? "Lt" : null,
           // Kreisbogen ohne zulässige Traktrix-Länge (Radius zu klein für den Winkel): keine Traktrix

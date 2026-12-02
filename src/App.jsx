@@ -1,7 +1,7 @@
 // Radialhorn-Konfigurator: Parameter in der Seitenleiste, Draufsicht und Seitenriss rechts.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
-  hasTraktrix, throatAngle, CURVES, makeProfile, lengthOffset,
+  hasThroatSection, throatAngle, CURVES, makeProfile, lengthOffset,
   mouthArea, verticalMouthAngle, frequencyEstimates, maxMouthRound,
 } from "./horn-math.js";
 import { COLOR, FONT, SIDEBAR_WIDTH, UI } from "./theme.js";
@@ -17,7 +17,7 @@ import { OVAL_RIM_MODES } from "./oval.js";
 import { Ansicht3D } from "./components/Ansicht3D.jsx";
 import { Frequenzgang } from "./components/Frequenzgang.jsx";
 import { useGeometry, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes } from "./hooks.js";
-import { GEOMETRY_KEYS } from "./geometry.js";
+import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
@@ -91,6 +91,11 @@ export default function App() {
   const [ovalRimAngle, setOvalRimAngle] = usePersistentState("ovalRimAngle", D.ovalRimAngle);
   const [rimMode, setRimMode] = usePersistentState("rimMode", D.rimMode);
   const [rimAngle, setRimAngle] = usePersistentState("rimAngle", D.rimAngle);
+  const [crossShape, setCrossShape] = usePersistentState("crossShape", D.crossShape);
+  const [flareMode, setFlareMode] = usePersistentState("flareMode", D.flareMode);
+  const [flareZ, setFlareZ] = usePersistentState("flareZ", D.flareZ);
+  const ellipse = radial && crossShape === "ellipse";   // Radialhorn mit elliptischem Querschnitt (in der Wellenfront)
+  const box = radial && !ellipse;                        // Radialhorn mit Rechteckquerschnitt: Eckverrundungen, Kanten, Lamellen
   // Mundabschluss der Wand: die ovale Form hat eigene Werte (Standard: Mundebene), Radialhorn und rundes Horn teilen sich einen Satz (Standard: senkrecht zur Wand)
   const rimSel = oval ? { mode: ovalRimMode, setMode: setOvalRimMode, angle: ovalRimAngle, setAngle: setOvalRimAngle } : { mode: rimMode, setMode: setRimMode, angle: rimAngle, setAngle: setRimAngle };
   const [dw,              setDw]              = usePersistentState("dw", D.dw);
@@ -166,14 +171,14 @@ export default function App() {
 
   // Projektdatei (project.js): der Entwurf als Ganzes, Schlüssel wie die gespeicherten Einstellungen
   const designValues = {
-    hornShape, throatDiam, throatCustom: throatCustomOn, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, dw, dh, hMouth, curve, hypexT, showRaumecke,
+    hornShape, throatDiam, throatCustom: throatCustomOn, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke,
     showWandstaerke, wandstaerke, filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, edgeOn, edgeR, flangeOn, flangeD,
     flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3,
     roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
   };
   const designSetters = {
     hornShape: setHornShape, throatDiam: setThroatDiam, throatCustom: setThroatCustomOn, morphOn: setMorphOn, morphLength: setMorphLength, mouthRoundOn: setMouthRoundOn, mouthRoundR: setMouthRoundR,
-    openingAngle: setOpeningAngle, L: setL, Lt: setLt, roundAngle: setRoundAngle, roundL: setRoundL, roundLt: setRoundLt, ovalL: setOvalL, ovalHFamily: setOvalHFamily, ovalHMouth: setOvalHMouth, ovalHAngle: setOvalHAngle, ovalHLt: setOvalHLt, ovalHT: setOvalHT, ovalVFamily: setOvalVFamily, ovalVMouth: setOvalVMouth, ovalVAngle: setOvalVAngle, ovalVLt: setOvalVLt, ovalVT: setOvalVT, ovalRimMode: setOvalRimMode, ovalRimAngle: setOvalRimAngle, rimMode: setRimMode, rimAngle: setRimAngle,
+    openingAngle: setOpeningAngle, L: setL, Lt: setLt, roundAngle: setRoundAngle, roundL: setRoundL, roundLt: setRoundLt, ovalL: setOvalL, ovalHFamily: setOvalHFamily, ovalHMouth: setOvalHMouth, ovalHAngle: setOvalHAngle, ovalHLt: setOvalHLt, ovalHT: setOvalHT, ovalVFamily: setOvalVFamily, ovalVMouth: setOvalVMouth, ovalVAngle: setOvalVAngle, ovalVLt: setOvalVLt, ovalVT: setOvalVT, ovalRimMode: setOvalRimMode, ovalRimAngle: setOvalRimAngle, rimMode: setRimMode, rimAngle: setRimAngle, crossShape: setCrossShape, flareMode: setFlareMode, flareZ: setFlareZ,
     dw: setDw, dh: setDh, hMouth: setHMouth, curve: setCurve, hypexT: setHypexT, showRaumecke: setShowRaumecke,
     showWandstaerke: setShowWandstaerke, wandstaerke: setWandstaerke, filletOn: setFilletOn, filletR: setFilletR, filletClothoidOn: setFilletClothoidOn, filletClothoidLength: setFilletClothoidLength,
     clothoidOn: setClothoidOn, clothoidLength: setClothoidLength, arcOn: setArcOn, arcRadius: setArcRadius, edgeOn: setEdgeOn, edgeR: setEdgeR,
@@ -245,10 +250,10 @@ export default function App() {
   // Abgeleitete hängt deshalb an p, nicht am Live-Zustand; die Ansichten sind memo und rendern
   // nur, wenn sich p auswirkt.
   const live = useMemo(() => ({
-    hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle: round ? roundAngle : openingAngle, L: round ? roundL : L, Lt: round ? roundLt : Lt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
+    hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle: round ? roundAngle : openingAngle, L: round ? roundL : L, Lt: round ? roundLt : Lt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
     filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, flangeOn, flangeD, flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, roundOn, roundR,
     edgeOn, edgeR, simOn, mouth, simTemp, driver, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3,
-  }), [round, hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
+  }), [round, hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
     filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, flangeOn, flangeD, flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, roundOn, roundR,
     edgeOn, edgeR, simOn, mouth, simTemp, driver, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3]);
   const p = useThrottledValue(live);
@@ -338,9 +343,9 @@ export default function App() {
             labels={{ ...Object.fromEntries(THROAT_SIZES.map(th => [th.diameter, th.labelKey ? t(th.labelKey) : th.label])), [THROAT_CUSTOM]: t("throat.custom") }}
             value={throatCustom ? THROAT_CUSTOM : throatDiam} onChange={selectThroat} />
           {throatCustom && <Slider label={t("throat.diameter")} value={throatDiam} min={THROAT_RANGE.min} max={THROAT_RANGE.max} step={0.1} unit="mm" onChange={setThroatDiam} />}
-          {radial && <Toggle label={t("throat.morph")} checked={morphOn} onChange={setMorphOn} hint={morphOn ? t("throat.morphHint") : null} />}
-          {radial && morphOn && morph?.r > 0 && !mouthRoundOn && <Slider label={t("throat.morphLength")} value={shown("morphLength", morph.length)} min={1} max={Math.max(1, Math.floor(morph.max))} step={1} unit="mm" onChange={setMorphLength} />}
-          {radial && morphOn && !mouthRoundOn && morph?.limited && <Warn>{t("warn.morphLimited", { mm: morph.length.toFixed(0) })}</Warn>}
+          {box && <Toggle label={t("throat.morph")} checked={morphOn} onChange={setMorphOn} hint={morphOn ? t("throat.morphHint") : null} />}
+          {box && morphOn && morph?.r > 0 && !mouthRoundOn && <Slider label={t("throat.morphLength")} value={shown("morphLength", morph.length)} min={1} max={Math.max(1, Math.floor(morph.max))} step={1} unit="mm" onChange={setMorphLength} />}
+          {box && morphOn && !mouthRoundOn && morph?.limited && <Warn>{t("warn.morphLimited", { mm: morph.length.toFixed(0) })}</Warn>}
         </Card>
 
         {!oval && <Card title={t("card.geometry")} id="geometrie">
@@ -379,7 +384,16 @@ export default function App() {
 
         {radial && <>
         <Card title={t("card.profile")} id="profil">
+          <Group title={t("profile.crossShape")} first>
+            <SegmentedButtons options={["rect", "ellipse"]} labels={{ rect: t("profile.cross.rect"), ellipse: t("profile.cross.ellipse") }} value={crossShape} onChange={setCrossShape} />
+            <Note>{t(crossShape === "ellipse" ? "profile.cross.ellipseHint" : "profile.cross.rectHint")}</Note>
+          </Group>
           <Slider label={t("profile.mouthHeight")} value={hMouth} min={Math.ceil(rt * 2)} max={600} step={1} unit="mm" onChange={setHMouth} />
+          <Group title={t("profile.flareStart")}>
+            <SegmentedButtons options={["tractrix", "z"]} labels={{ tractrix: t("profile.flare.tractrix"), z: t("profile.flare.z") }} value={flareMode} onChange={setFlareMode} />
+            {flareMode === "z" && s && <Slider label={t("profile.flareZ")} value={shown("flareZ", s.zFlare ?? flareZ)} min={Math.ceil(rt)} max={Math.max(Math.ceil(rt), Math.floor(s.zApex - FLARE_MIN_SPAN))} step={1} unit="mm" onChange={setFlareZ} />}
+            <Note>{t("profile.flareHint")}</Note>
+          </Group>
           <Group title={t("profile.flareCurve")}>
             <SegmentedButtons options={CURVES} labels={Object.fromEntries(CURVES.map(c => [c, t("profile." + c)]))} value={curve} onChange={setCurve} />
             {curve === "hypex" && <Slider label={t("profile.hypexT")} value={hypexT} min={0} max={2} step={0.05} unit="" onChange={setHypexT} />}
@@ -390,11 +404,13 @@ export default function App() {
             {filletOn && <Slider label={t("profile.filletRadius")} value={filletR} min={1} max={1000} step={1} unit="mm" onChange={setFilletR} />}
             {filletClothoidOn && <Slider label={t("profile.filletClothoidLength")} value={filletClothoidLength} min={1} max={600} step={1} unit="mm" onChange={setFilletClothoidLength} />}
           </Group>
-          {(filletOn || filletClothoidOn) && s && !hasTraktrix(s) && <Warn>{t("warn.filletNeedsTractrix")}</Warn>}
+          {(filletOn || filletClothoidOn) && s && !hasThroatSection(s) && <Warn>{t("warn.filletNeedsTractrix")}</Warn>}
+          {warnings.rimLimited && <Warn>{t("warn.rimLimited", { deg: (s.rimLimited * 180 / Math.PI).toFixed(0) })}</Warn>}
+          {warnings.flareShifted && <Warn>{t("warn.flareShifted", { mm: s.zFlare.toFixed(0) })}</Warn>}
           {fillet?.limited && <Warn>{fillet.kind === "clothoid" ? t("warn.filletClothoidLimited", { mm: fillet.length.toFixed(1) }) : t("warn.filletLimited", { mm: fillet.R.toFixed(1) })}</Warn>}
-          <Toggle label={t("profile.mouthRound")} checked={mouthRoundOn} onChange={setMouthRoundOn} info={t("profile.mouthRoundHint")} />
-          {mouthRoundOn && <Slider label={t("profile.mouthRoundRadius")} value={mouthRoundR} min={1} max={Math.max(1, Math.floor(maxMouthRound(hMouth / 2, s?.arcR)))} step={1} unit="mm" onChange={setMouthRoundR} />}
-          {mouthRoundOn && morph?.mouth && morph.mouth.R < mouthRoundR && <Warn>{t("warn.mouthRoundLimited", { mm: morph.mouth.R.toFixed(0) })}</Warn>}
+          {box && <Toggle label={t("profile.mouthRound")} checked={mouthRoundOn} onChange={setMouthRoundOn} info={t("profile.mouthRoundHint")} />}
+          {box && mouthRoundOn && <Slider label={t("profile.mouthRoundRadius")} value={mouthRoundR} min={1} max={Math.max(1, Math.floor(maxMouthRound(hMouth / 2, s?.arcR)))} step={1} unit="mm" onChange={setMouthRoundR} />}
+          {box && mouthRoundOn && morph?.mouth && morph.mouth.R < mouthRoundR && <Warn>{t("warn.mouthRoundLimited", { mm: morph.mouth.R.toFixed(0) })}</Warn>}
         </Card>
         </>}
 
@@ -417,8 +433,8 @@ export default function App() {
             hint={showWandstaerke ? null : t("construction.wallHint")} />
           {showWandstaerke && <>
             <Slider label={t("construction.wallThickness")} value={wandstaerke} min={1} max={100} step={1} unit="mm" onChange={setWandstaerke} />
-            {radial && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={setEdgeOn} />}
-            {radial && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={setEdgeR} />}
+            {box && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={setEdgeOn} />}
+            {box && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={setEdgeR} />}
             <Group title={t("oval.rim.title")}>
               <SegmentedButtons options={oval ? OVAL_RIM_MODES : ["wall", "angle"]} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={!oval && rimSel.mode === "plane" ? "wall" : rimSel.mode} onChange={rimSel.setMode} />
               {rimSel.mode === "angle" && <Slider label={t(oval ? "oval.rim.angleLabel" : "oval.rim.angleLabelMouth")} value={rimSel.angle} min={0} max={80} step={1} unit="°" onChange={rimSel.setAngle} />}
@@ -427,8 +443,8 @@ export default function App() {
             <Toggle label={t("construction.flange")} checked={flangeOn} onChange={setFlangeOn} />
           </>}
           {/* Lamellen: auch ohne Wandstärke zu sehen (wie das Horn selbst); Export (STL, STEP) nur mit Wand */}
-          {radial && <Toggle label={t("construction.vanes")} checked={vanesOn} onChange={setVanesOn} info={t("construction.vanesInfo")} />}
-          {radial && vanesOn && vaneLimits && <Group title={t("vanes.title")}>
+          {box && <Toggle label={t("construction.vanes")} checked={vanesOn} onChange={setVanesOn} info={t("construction.vanesInfo")} />}
+          {box && vanesOn && vaneLimits && <Group title={t("vanes.title")}>
             <Slider label={t("vanes.count")} value={vaneCount} min={1} max={8} step={1} unit="" onChange={setVaneCount} />
             <Slider label={t("vanes.thickness")} value={vaneThickness} min={0.5} max={10} step={0.5} unit="mm" onChange={setVaneThickness} />
             <SegmentedButtons options={VANE_START_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }}
@@ -535,21 +551,20 @@ export default function App() {
           <KeyFigures s={s} rt={rt} hMouth={g.hMouth} profile={profile} roundThroat={morph?.r > 0} morph={morph} vanes={vanes} t={t} outerWidth={oval ? (shellOuter?.h ? 2 * Math.max(...shellOuter.h.map(p => p[0])) : null) : shellOuter?.length ? 2 * Math.max(...shellOuter.map(p => p[0])) : null}
             outerHeight={oval && shellOuter?.v ? 2 * Math.max(...shellOuter.v.map(p => p[0])) : null} />
           <Volumes volumes={volumes} wall={wall} t={t} />
-          {!oval && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
+          {!oval && !ellipse && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
             material={wallMaterial} onMaterial={setWallMaterial} customE={wallE} onCustomE={setWallE}
             customRho={wallRho} onCustomRho={setWallRho} limit={wallLimit} onLimit={setWallLimit} />}
           <Card title={t("card.crossSection")} id="querschnitt">
             <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} />
           </Card>
           <Card title={t("card.export")} id="export">
-            {!oval && <Note>{t("export.dxfHint")}</Note>}
-            {!oval && <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />}
-            {oval && <Note>{t("oval.exportHint")}</Note>}
+            <Note>{t(oval ? "oval.dxfHint" : "export.dxfHint")}</Note>
+            <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
             {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={setStepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
-              {!oval && <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>}
-              {!oval && <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>}
+              <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
+              <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
               <Button onClick={() => reportSave(() => exportSTL(design), "3d")}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
               <Button onClick={() => reportSave(() => exportSTEP(design, { fuse: stepFuse }), "3d")}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
             </div>

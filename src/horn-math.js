@@ -524,9 +524,14 @@ function hypexExponent(ratio, T) {
   return hypexCache.m;
 }
 
+/** Beginn der senkrechten Aufweitung: gewählte Stelle (s.zFlare), sonst das Ende des Traktrix-Eingangs (innerer Teilkreis). */
+export const flareStart = s => s.zFlare ?? s.zInnerApex;
+/** Gibt es vor der Aufweitung ein waagerechtes Throat-Stück? (Knick: Verrundung möglich, eigene Sektion in den Ansichten) */
+export const hasThroatSection = s => s.zFlare != null ? s.zFlare > 0 : hasTraktrix(s);
+
 /**
  * Halbe Höhe des Horns im Seitenriss an der Stelle z: waagerechter Throat (h = rt) bis
- * zInnerApex, danach Aufweitung bis hMouth/2 am Mundscheitel zApex.
+ * flareStart (Standard: zInnerApex), danach Aufweitung bis hMouth/2 am Mundscheitel zApex.
  * Mit fillet (aus computeFillet) liegt die Wand zwischen den Tangentenpunkten auf dem
  * Verrundungsbogen.
  */
@@ -536,7 +541,7 @@ export function verticalHalfHeight(z, s, rt, hMouth, curve, hypexT, fillet = nul
     return fillet.hc - Math.sqrt(Math.max(0, fillet.R ** 2 - (z - fillet.zc) ** 2));
   }
   const h0 = rt, h1 = hMouth / 2;
-  const z0 = s.zInnerApex, z1 = s.zApex;
+  const z0 = flareStart(s), z1 = s.zApex;
   if (z <= z0) return h0;
   if (z >= z1) return h1;
 
@@ -574,8 +579,8 @@ export function makeProfile(s, rt, hMouth, curve, hypexT, fillet = null) {
  * @returns {{R, zc, hc, zT1, zT2, hT2, limited} | null}  null ohne Traktrix oder bei R ≤ 0
  */
 export function computeFillet(s, rt, hMouth, curve, hypexT, R) {
-  if (!s || !hasTraktrix(s) || !(R > 0)) return null;
-  const z0 = s.zInnerApex, z1 = s.zApex, h0 = rt;
+  if (!s || !hasThroatSection(s) || !(R > 0)) return null;
+  const z0 = flareStart(s), z1 = s.zApex, h0 = rt;
   const f  = makeProfile(s, rt, hMouth, curve, hypexT);
   const d  = Math.max(1e-4, (z1 - z0) * 1e-5);
   const df = z => {
@@ -629,8 +634,8 @@ const BLEND_STEPS = 400;   // Stützstellen der Klothoiden-Verrundung (Simpson-I
  * @returns {{kind: "clothoid", length, limited, zT1, zT2, hT2, zs, hs} | null}  null ohne Traktrix oder bei ℓ ≤ 0
  */
 export function computeFilletClothoid(s, rt, hMouth, curve, hypexT, length) {
-  if (!s || !hasTraktrix(s) || !(length > 0)) return null;
-  const z0 = s.zInnerApex, z1 = s.zApex;
+  if (!s || !hasThroatSection(s) || !(length > 0)) return null;
+  const z0 = flareStart(s), z1 = s.zApex;
   const f = makeProfile(s, rt, hMouth, curve, hypexT);
   const d = Math.max(1e-3, (z1 - z0) * 1e-4);
   const slope = z => (f(z + d) - f(z - d)) / (2 * d);
@@ -792,6 +797,41 @@ export function wavefrontAtAxis(s, zAxis) {
   return wavefrontAt(s, hi, clothoid);
 }
 
+// Wellenfronten des Eingangs (Mittelpunkt, Radius) als Tabelle je Lösung, für heightPosition
+const entranceFronts = new WeakMap();
+const FRONTS = 800;
+
+/**
+ * Stelle des Seitenprofils, deren Höhe am Grundrisspunkt (x, z) gilt: h(x, z) = Profil(heightPosition(s, x, z)).
+ * Standard: zFocus + focusRadius (dort ist der Deckel vor dem Beginn der Aufweitung ohnehin eben).
+ * Mit gewähltem Beginn (s.zFlare) steigt er schon im Eingang: dann ist die Höhe **auf jeder Wellenfront gleich** – die Achsenstelle der
+ * Wellenfront durch den Punkt. Im geraden Bereich ist das dieselbe Zahl (Kreisbögen um den Fokus), vor dem Fokus entsteht so keine
+ * Sattelfläche mit Knick auf der Achse, und die Querschnittsfläche ist Bogenlänge × Höhe.
+ */
+export function heightPosition(s, x, z) {
+  if (s.zFlare == null || !hasTraktrix(s)) return s.zFocus + focusRadius(s, x, z);
+  let table = entranceFronts.get(s);
+  if (!table) {
+    const clothoid = denseClothoid(s);
+    table = Array.from({ length: FRONTS + 1 }, (_, i) => wavefrontAt(s, s.zTrans * i / FRONTS, clothoid));
+    entranceFronts.set(s, table);
+  }
+  const last = table[FRONTS];
+  if (z > s.zFocus && Math.hypot(x, z - s.zFocus) >= last.zAxis - s.zFocus) return s.zFocus + Math.hypot(x, z - s.zFocus);   // gerader Bereich
+  // axialer Abstand zum Bogen an derselben Querlage (außerhalb der Wandweite des Bogens zählt sein Wandpunkt): > 0 = mundseitig davor.
+  // Nicht der Abstand zum Mittelpunkt – die Bögen der Traktrix haben gleichen Radius und sind nicht ineinander geschachtelt.
+  const g = f => {
+    const q = Math.min(Math.abs(x), f.radius * Math.sin(f.halfAngle));
+    return z - f.zCenter - Math.sqrt(f.radius * f.radius - q * q);
+  };
+  if (g(table[0]) <= 0) return table[0].zAxis;
+  if (g(last) >= 0) return last.zAxis;
+  let lo = 0, hi = FRONTS;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; g(table[mid]) > 0 ? (lo = mid) : (hi = mid); }
+  const u = g(table[lo]), v = g(table[hi]), f = u / (u - v || 1);
+  return table[lo].zAxis + (table[hi].zAxis - table[lo].zAxis) * f;
+}
+
 /**
  * Wandpunkt bei zWall (0 … zMouth): Lage xWall, Bogenlänge sWall ab dem Throat und halbe Höhe
  * hWall an der Wand nach der Höhenregel des 3D-Körpers.
@@ -799,7 +839,7 @@ export function wavefrontAtAxis(s, zAxis) {
 export function wallPoint(s, profile, zWall) {
   const clothoid = denseClothoid(s);
   const { xWall, sWall } = wavefrontAt(s, zWall, clothoid);
-  return { xWall, sWall, hWall: profile(s.zFocus + focusRadius(s, xWall, zWall)) };
+  return { xWall, sWall, hWall: profile(heightPosition(s, xWall, zWall)) };
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -946,11 +986,12 @@ export function crossSection(s, profile, n = 100, zWallList = null, morph = null
   zWalls.sort((a, b) => a - b);
 
   const areaOf = ({ zCenter, radius, halfAngle, zAxis }) => {
-    if (zCenter === s.zFocus) return 2 * halfAngle * radius * (2 * profile(zAxis));
+    // gerader Bereich, oder gewählter Beginn der Aufweitung (Höhe je Wellenfront gleich): Bogenlänge × Höhe
+    if (zCenter === s.zFocus || s.zFlare != null) return 2 * halfAngle * radius * (2 * profile(zAxis));
     // Punkt auf dem Bogen unter dem Winkel ψ zur Achse; seine Lage zum Fokus bestimmt die Höhe
     const height = psi => {
       const x = radius * Math.sin(psi), z = zCenter + radius * Math.cos(psi);
-      return profile(s.zFocus + focusRadius(s, x, z));
+      return profile(heightPosition(s, x, z));
     };
     const m = ARC_SAMPLES, step = halfAngle / m;
     let sum = height(0) + height(halfAngle);
@@ -962,7 +1003,9 @@ export function crossSection(s, profile, n = 100, zWallList = null, morph = null
     const wf = wavefrontAt(s, zWall, clothoid);
     const cornerR = cornerRadius(wf.sWall, morph);
     const B = blockage ? blockage(wf) : 0;
-    return { z: wf.zAxis, A: areaOf(wf) - cornerDeficit(cornerR) - B, B, part: wf.part, zWall, cornerR };
+    // elliptischer Querschnitt (s.ellipse): die Ellipse liegt in der abgewickelten Zeile × Höhe, ihre Fläche ist π/4 der des Rechtecks Bogenlänge × Höhe
+    const A = s.ellipse ? areaOf(wf) * Math.PI / 4 - B : areaOf(wf) - cornerDeficit(cornerR) - B;
+    return { z: wf.zAxis, A, B, part: wf.part, zWall, cornerR };
   });
   return [{ ...pts[0], z: 0 }, ...pts];
 }
@@ -1007,13 +1050,14 @@ export function crossSectionRound(s, n = 100, zWallList = null) {
  * des Eckradius am Mund vermindert – dieselbe Fläche wie am Ende von crossSection und der Simulation.
  */
 export const mouthArea = (s, hMouth, morph = null) => s.oval ? ovalMouthArea(s)
+  : s.ellipse ? s.arcR * 2 * s.alpha2 * hMouth * Math.PI / 4
   : s.round
   ? capArea(s.arcR, s.alpha2)   // rundes Horn: Kugelkappe des Mundbogens
   : s.arcR * 2 * s.alpha2 * hMouth - cornerDeficit(cornerRadius(maxMorphLength(s), morph));
 
 /** Vertikaler Öffnungswinkel am Mund [°], aus der Profilsteigung kurz vor dem Mundscheitel. */
 export function verticalMouthAngle(s, profile) {
-  const dz = Math.max(0.5, (s.zApex - (hasTraktrix(s) ? s.zInnerApex : 0)) * 0.01);
+  const dz = Math.max(0.5, (s.zApex - (hasThroatSection(s) ? flareStart(s) : 0)) * 0.01);
   const slope = (profile(s.zApex) - profile(s.zApex - dz)) / dz;
   return 2 * Math.atan(slope) * 180 / Math.PI;
 }
@@ -1029,7 +1073,7 @@ export function verticalMouthAngle(s, profile) {
 export function frequencyEstimates(s, rt, hMouth, roundThroat = false, morph = null) {
   const c = SPEED_OF_SOUND;
   const A = mouthArea(s, hMouth, morph);
-  const throatArea = roundThroat || s.round || s.oval ? Math.PI * rt * rt : (2 * rt) ** 2;
+  const throatArea = roundThroat || s.round || s.oval || s.ellipse ? Math.PI * rt * rt : (2 * rt) ** 2;
   const m = Math.log(A / throatArea) / (s.zApex - s.hatTipZ);
   return {
     fcLow:  c / (2 * Math.PI * Math.sqrt(A / Math.PI)),
