@@ -3,7 +3,7 @@
 // wird. Die Hut-Spitze der Raumecke wird nicht gezeichnet; Längenmaße zeigen deshalb die
 // gezeichnete Strecke, L steht in den Kennwerten.
 import {
-  hasTraktrix, entrancePoints, linearWallPoints, mouthArea, verticalMouthAngle,
+  hasTraktrix, entrancePoints, linearWallPoints, mouthArea, verticalMouthAngle, flareStart, hasThroatSection,
 } from "../horn-math.js";
 import { LANGUAGES, translate } from "../i18n.js";
 import { FONT_CSS_EMBEDDED } from "../fonts.js";
@@ -28,8 +28,8 @@ function planOutline(s) {
 /** Kontur des Seitenrisses (obere Hälfte) als Punkte [z, h]. */
 function sideOutline(s, rt, profile, fillet) {
   if (fillet) return [[0, rt], ...linspace(fillet.zT1, s.zApex, 500).map(z => [z, profile(z)])];
-  const throat = hasTraktrix(s) ? [[0, rt], [s.zInnerApex, rt]] : [];
-  return [...throat, ...linspace(hasTraktrix(s) ? s.zInnerApex : 0, s.zApex, 500).map(z => [z, profile(z)])];
+  const throat = hasThroatSection(s) ? [[0, rt], [flareStart(s), rt]] : [];
+  return [...throat, ...linspace(hasThroatSection(s) ? flareStart(s) : 0, s.zApex, 500).map(z => [z, profile(z)])];
 }
 
 /**
@@ -152,7 +152,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   const spLeftPad = massstab * 8;
   const spW = maxZ + spLeftPad + dimPad, spH = profMaxH + 20 + dimPad * 2;
   const spOX = spLeftPad, spOY = spH / 2;
-  const spZStart = trakOn ? s.zInnerApex : 0;
+  const spZStart = hasThroatSection(s) ? flareStart(s) : 0;
   const spTopY = spOY - profMaxH / 2 - massstab * 5;
   const spSVG = round ? "" : svg(spW, spH, `
       <line x1="${spOX}" y1="${spOY}" x2="${spOX + maxZ}" y2="${spOY}" stroke="${C.axis}" stroke-width="0.2" stroke-dasharray="3 2"/>
@@ -163,7 +163,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
         wall > 0 ? dimV(spOY - hMouth / 2 - wall, spOY - hMouth / 2, spOX + maxZ + massstab * 5, wall + "", true) : "",
         dimV(spOY - rt, spOY + rt, spOX - massstab * 5, "Ø" + (rt * 2).toFixed(1), false),
         dimH(spOX, spOX + maxZ, spOY + profMaxH / 2 + massstab * 8, s.zApex.toFixed(0), true),
-        trakOn ? dimH(spOX, spOX + s.zInnerApex, spTopY, s.zInnerApex.toFixed(0), false) : "",
+        hasThroatSection(s) ? dimH(spOX, spOX + flareStart(s), spTopY, flareStart(s).toFixed(0), false) : "",
         dimH(spOX + spZStart, spOX + s.zApex, spTopY, (s.zApex - spZStart).toFixed(0), false),
       ].join("") : ""}`);
 

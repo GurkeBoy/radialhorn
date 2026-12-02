@@ -67,6 +67,8 @@ export const DESIGN_DEFAULTS = {
   ovalVAngle: 40,
   ovalVLt: 60,
   ovalVT: 0.5,
+  flareMode: "tractrix",   // Radialhorn: senkrechte Aufweitung beginnt am Ende der Traktrix oder an einer gewählten Stelle ("z")
+  flareZ: 200,             // gewählter Beginn der senkrechten Aufweitung, ab dem Throat [mm]
   crossShape: "rect",      // Radialhorn: Querschnitt – "rect" (Rechteck aus Bogenlänge × Höhe) oder "ellipse" (Ellipse in der Wellenfront, ellipse-mesh.js)
   rimMode: "wall",         // Radialhorn, rundes Horn, Schale: Mundabschluss der Wand – "wall" (senkrecht zur Wand, Standard), "plane" (Mundebene), "angle" (Winkel zur Mundebene [°])
   rimAngle: 30,
@@ -143,7 +145,7 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
+export const ADDED_LATER = new Set(["flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
 const NULLABLE = new Set(["morphLength", "edgeR", "flangeD", "holeCircle"]);
@@ -157,6 +159,7 @@ const CHOICES = {
   ovalRimMode: OVAL_RIM_MODES,
   rimMode: OVAL_RIM_MODES,
   crossShape: ["rect", "ellipse"],
+  flareMode: ["tractrix", "z"],
   vaneStartMode: VANE_START_MODES,
   vaneEndMode: VANE_END_MODES,
   vaneStageMode: VANE_STAGE_MODES,

@@ -1,6 +1,6 @@
 // Fläche, die Lamellen einer Wellenfront wegnehmen – eigenes kleines Modul (nur horn-math), damit Simulation und Querschnitt
 // (auch im Web Worker) nicht das ganze Lamellen-/Netz-Gerüst von vanes.js mitladen.
-import { focusRadius } from "./horn-math.js";
+import { heightPosition } from "./horn-math.js";
 
 /**
  * Fläche [mm²], die die Lamellen einer Wellenfront wegnehmen: je laufender Lamelle Dicke × volle Höhe 2·h an ihrem Punkt auf
@@ -28,7 +28,7 @@ export function vaneBlockage(s, vanes, profile) {
     for (const v of items) {
       if (wf.zAxis < v.z0 - 1e-9 || wf.zAxis > vanes.zEnd + 1e-9) continue;
       const psi = v.f * wf.halfAngle, x = wf.radius * Math.sin(psi), z = wf.zCenter + wf.radius * Math.cos(psi);
-      sum += widthAt(v, x, z) * 2 * profile(s.zFocus + focusRadius(s, x, z));
+      sum += widthAt(v, x, z) * 2 * profile(heightPosition(s, x, z));
     }
     return sum;
   };

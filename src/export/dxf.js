@@ -4,7 +4,7 @@
 // der XZ-Ebene (X = Achse z, Z = Höhe h). Kurven werden als exakte Entities geschrieben –
 // Traktrix und gekrümmte Aufweitung als SPLINE, Geraden als LINE, Kreisbögen als ARC –,
 // damit CAD-Systeme glatte Körper daraus erzeugen.
-import { hasTraktrix, hasClothoid, traktrixPoints, clothoidPoints, makeProfile } from "../horn-math.js";
+import { hasTraktrix, hasClothoid, traktrixPoints, clothoidPoints, makeProfile, flareStart, hasThroatSection } from "../horn-math.js";
 import { buildShell } from "../bodies.js";
 import { curvesOf } from "../oval.js";
 import { ovalShellOutline } from "../oval-mesh.js";
@@ -162,8 +162,8 @@ function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, m
 
   if (opts.seitenprofil && !s.round) {
     // Mit Verrundung endet der Throat an T1, die Aufweitung beginnt an T2, dazwischen ein ARC
-    const throatEnd = fillet ? fillet.zT1 : s.zInnerApex;
-    const zFrom = fillet ? fillet.zT2 : (hasTraktrix(s) ? s.zInnerApex : 0);
+    const throatEnd = fillet ? fillet.zT1 : flareStart(s);
+    const zFrom = fillet ? fillet.zT2 : (hasThroatSection(s) ? flareStart(s) : 0);
     const profile = makeProfile(s, rt, hMouth, curve, hypexT);
     const flare = linspace(zFrom, s.zApex, FLARE_FIT_POINTS).map(z => [z, profile(z)]);
     if (fillet?.kind === "clothoid") {
@@ -175,7 +175,7 @@ function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, m
       out.push(dxfArc(fillet.zc,  fillet.hc, fillet.R, 270, 360 + a2, "Seitenprofil_Verrundung", [0, -1, 0]));
       out.push(dxfArc(fillet.zc, -fillet.hc, fillet.R, -a2, 90,       "Seitenprofil_Verrundung", [0, -1, 0]));
     }
-    if (hasTraktrix(s)) {
+    if (hasThroatSection(s)) {
       mirrored(sign => out.push(dxfLine([0, 0, sign * rt], [throatEnd, 0, sign * rt], "Seitenprofil_Throat")));
     }
     mirrored(sign => {
@@ -195,7 +195,7 @@ function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, m
     ] : [
       [0, rt, 0], [s.zTrans, s.xTrans, 0],                 // Draufsicht: Throat, Eingang → gerade Wand
       ...(hasClothoid(s) ? [[s.clothoid.start[1], s.clothoid.start[0], 0]] : []),   // Traktrix → Klothoide
-      [0, 0, rt], [s.zInnerApex, 0, rt],                   // Seitenprofil: Throat, Throat → Aufweitung
+      [0, 0, rt], [flareStart(s), 0, rt],                   // Seitenprofil: Throat, Throat → Aufweitung
       ...(fillet ? [[fillet.zT1, 0, rt], [fillet.zT2, 0, fillet.hT2]] : []),   // Tangentenpunkte der Verrundung
       [s.zMouth, s.xMouth, 0], [s.zApex, 0, hMouth / 2],   // Mund
     ];

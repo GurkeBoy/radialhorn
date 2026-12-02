@@ -5,10 +5,10 @@
 import { describe, it, expect } from "vitest";
 import { createHornMath, computeFillet, makeProfile, throatMorph } from "./horn-math.js";
 import { flangeLayout, shellPlanOutline } from "./horn-mesh.js";
-import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS } from "./geometry.js";
+import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 
 const BASE = {
-  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, crossShape: "rect", arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
+  hornShape: "radial", ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, crossShape: "rect", flareMode: "tractrix", flareZ: 200, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
   throatDiam: 50.8, openingAngle: 140, L: 700, Lt: 132.3, dw: 182, dh: 90, hMouth: 200, curve: "hypex", hypexT: 0.7,
   showRaumecke: true, showWandstaerke: true, wandstaerke: 10, filletOn: true, filletR: 477, clothoidOn: true, clothoidLength: 30,
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,
@@ -311,5 +311,29 @@ describe("Lamellen", () => {
   it("übertragbar (structuredClone, wie postMessage)", () => {
     const { values } = createGeometryEngine()({ ...BASE, ...ON });
     expect(structuredClone(values.vanes)).toEqual(values.vanes);
+  });
+});
+
+describe("createGeometryEngine: Beginn der senkrechten Aufweitung", () => {
+  it("ohne Wahl bleibt s unverändert; ab z gilt die Stelle, begrenzt auf rt … Mundscheitel − FLARE_MIN_SPAN; nicht beim runden Horn", () => {
+    const compute = createGeometryEngine();
+    expect(compute(BASE).values.s.zFlare).toBeUndefined();
+    expect(compute({ ...BASE, flareZ: 321 }).values.s.zFlare).toBeUndefined();   // nur mit flareMode "z"
+    const at = z => compute({ ...BASE, flareMode: "z", flareZ: z }).values.s;
+    expect(at(250).zFlare).toBe(250);
+    expect(at(0).zFlare).toBeCloseTo(BASE.throatDiam / 2, 9);
+    expect(at(5000).zFlare).toBeCloseTo(at(5000).zApex - FLARE_MIN_SPAN, 9);
+    expect(compute({ ...BASE, flareMode: "z", hornShape: "round" }).values.s.zFlare).toBeUndefined();
+  });
+
+  it("Profil: waagerecht bis zur Stelle, dann Aufweitung bis zur halben Mundhöhe; Verrundung sitzt am neuen Knick", () => {
+    const v = createGeometryEngine()({ ...BASE, flareMode: "z", flareZ: 250, filletOn: true, filletR: 100 }).values;
+    const rt = BASE.throatDiam / 2;
+    const sharp = makeProfile(v.s, rt, BASE.hMouth, BASE.curve, BASE.hypexT, null);
+    expect(sharp(250)).toBe(rt);
+    expect(sharp(260)).toBeGreaterThan(rt);
+    expect(sharp(v.s.zApex)).toBeCloseTo(BASE.hMouth / 2, 9);
+    expect(v.fillet.zT1).toBeLessThan(250);
+    expect(v.fillet.zT2).toBeGreaterThan(250);
   });
 });

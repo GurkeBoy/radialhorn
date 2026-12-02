@@ -3,7 +3,7 @@
 // Rein funktional und ohne React, damit Tests die Regeln über viele Geometrien prüfen können
 // (dim-layout.test.js). Die schrägen Wandmaße der Draufsicht (DimAligned, wallDimOff) sind nicht
 // Teil davon; sie weichen ihren Hindernissen selbst aus.
-import { hasTraktrix, hasClothoid } from "./horn-math.js";
+import { hasTraktrix, hasClothoid, flareStart, hasThroatSection } from "./horn-math.js";
 import { COLOR } from "./theme.js";
 import { fmtLength } from "./utils.js";
 
@@ -219,7 +219,7 @@ export function sideViewOutline({ s, dw, dh, hMouth, wall = 0, flange, shellCut,
  */
 export function sideViewDims({ s, rt, dw, dh, L, hMouth, profile, flange, wall = 0, shellCut, showRaumecke, raumeckeHalf, toX, toY }) {
   const zLStart = showRaumecke ? s.hatTipZ : 0;   // Beginn von L (ohne Raumecke: Flansch, Throat-Ebene)
-  const zProfileStart = hasTraktrix(s) ? s.zInnerApex : 0;
+  const zProfileStart = hasThroatSection(s) ? flareStart(s) : 0;
   const dims = [
     { id: "mouth", side: "right", p1: [toX(s.zApex), toY(hMouth / 2)], p2: [toX(s.zApex), toY(-hMouth / 2)], color: COLOR.arc, label: `${hMouth} mm` },
     { id: "throat", side: "left", p1: [toX(0), toY(rt)], p2: [toX(0), toY(-rt)], color: COLOR.trak, label: `Ø ${(rt * 2).toFixed(1)} mm` },
@@ -239,8 +239,8 @@ export function sideViewDims({ s, rt, dw, dh, L, hMouth, profile, flange, wall =
     );
   }
   if (showRaumecke) dims.push({ id: "hat", side: "top", p1: [toX(s.hatTipZ), toY(dw / 2)], p2: [toX(-dh), toY(dw / 2)], color: COLOR.raum, label: `${(dw / 2).toFixed(0)} mm` });
-  if (hasTraktrix(s)) {
-    dims.push({ id: "trak", side: "top", p1: [toX(0), toY(rt)], p2: [toX(s.zInnerApex), toY(profile(s.zInnerApex))], color: COLOR.trak, label: `${s.zInnerApex.toFixed(0)} mm` });
+  if (hasThroatSection(s)) {
+    dims.push({ id: "trak", side: "top", p1: [toX(0), toY(rt)], p2: [toX(flareStart(s)), toY(profile(flareStart(s)))], color: COLOR.trak, label: `${flareStart(s).toFixed(0)} mm` });
   }
   const edges = edgesOf(sideViewOutline({ s, dw, dh, hMouth, wall, flange, shellCut, showRaumecke, raumeckeHalf }).map(([z, h]) => [toX(z), toY(h)]));
   return { dims: layoutDims(dims, edges), edges };

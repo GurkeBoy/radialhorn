@@ -8,12 +8,13 @@
  * Zeilen entlang des Horns × Spalten um die Ellipse), Nachbarflächen teilen sich die Randpunkte exakt.
  *
  * Fläche der Wellenfront: π/4 der Fläche des Radialhorns mit Rechteckquerschnitt (Bogenlänge × Höhe) – horn-math.js (crossSection, mouthArea).
- * Schale: die Innenfläche wird entlang ihrer Normalen (aus den Nachbarpunkten des Gitters) um t nach außen versetzt, am Throat bzw. an der
- * Flansch-Vorderseite eben abgeschnitten (jede Spalte wird auf gleich viele Zeilen umverteilt) und am Mund an der Außenkante der letzten Zeile
- * beendet (Stirnfläche senkrecht zur Wand); Flansch und Stützrippen wie bei der ovalen Form.
+ * Schale: die Außenfläche ist wieder eine Ellipse je Zeile, aber auf den Zeilen des Außenkörpers der Rechteckform (horn-mesh.js: shellRows –
+ * Kontur und Höhe sind Einhüllende mit dem Abstand t). Ein Versatz Punkt für Punkt entlang der Normalen überschlug sich, wo die Wand enger
+ * gekrümmt ist als t (Mundwinkel: Stirnfläche gezackt, Innen- und Außenfläche durchdrangen sich). Flansch und Stützrippen wie bei der ovalen
+ * Form; der Mundabschluss (rim) wirkt nicht.
  */
 import {
-  airRows, resOf, DEFAULT_RES, zipper, resolveFlange, flangeSurfaces, flangeRounds,
+  airRows, shellRows, resOf, DEFAULT_RES, zipper, resolveFlange, flangeSurfaces, flangeRounds,
 } from "./horn-mesh.js";
 import { flangeRibs } from "./flange-ribs.js";
 
@@ -74,8 +75,16 @@ const phiOf = (k, columns) => { const th = 2 * Math.PI * k / columns; return th 
  * @returns {{ pts: number[][][], rows: number[][][], steps: number, columns: number, rowInfo: { S, h, cum }[] }}
  */
 export function ellipsePoints(s, rt, profile, fillet, res = DEFAULT_RES) {
+  return pointsOn(airRows(s, rt, profile, fillet, res), res);
+}
+
+/**
+ * Ellipse je Zeile: Halbachsen halbe Bogenlänge der Zeile und Höhe in ihrer Mitte. Mit offset (Außenfläche) sind diese die Maße samt Wand:
+ * gezeichnet wird die Parallelkurve im Abstand offset zur um offset kleineren Ellipse – eine Ellipse mit beiden Halbachsen + t wäre zwischen den
+ * Achsen dünner als t (bei Achsverhältnis 3 : 1 um ≈ 15 %).
+ */
+function pointsOn(rows, res, offset = 0) {
   const steps = 2 * resOf(res).round, columns = 4 * steps;   // doppelt so viele Spalten wie die Rundungen der anderen Formen: der Mund ist die Silhouette der Ellipse und soll rund wirken
-  const rows = airRows(s, rt, profile, fillet, res);
   const rowInfo = rows.map(row => {
     const cum = [0];
     for (let j = 1; j < row.length; j++) cum.push(cum[j - 1] + Math.hypot(row[j][0] - row[j - 1][0], row[j][2] - row[j - 1][2]));
@@ -85,8 +94,9 @@ export function ellipsePoints(s, rt, profile, fillet, res = DEFAULT_RES) {
   const pts = rows.map((row, i) => {
     const { S, h, cum } = rowInfo[i];
     return Array.from({ length: columns }, (_, k) => {
-      const phi = phiOf(k, columns), [x, z] = at(row, cum, S / 2 * (1 + Math.cos(phi)));
-      return [x, h * Math.sin(phi), z];
+      const phi = phiOf(k, columns), c = Math.cos(phi), sn = Math.sin(phi), a = S / 2 - offset, b = h - offset, len = Math.hypot(b * c, a * sn) || 1;
+      const u = a * c + offset * b * c / len, [x, z] = at(row, cum, S / 2 + u);
+      return [x, b * sn + offset * a * sn / len, z];
     });
   });
   return { pts, rows, rowInfo, steps, columns };
@@ -123,47 +133,12 @@ export function buildEllipseHornGeometry(s, rt, profile, fillet, res = DEFAULT_R
   return { surfaces, throatLoop: [...throatRing, throatRing[0]], sign };
 }
 
-/**
- * Normale (Einheitsvektor) im Punkt (i, k) des Punktefeldes aus den Nachbarpunkten, mit der Orientierung der Zellenregel (mal sign: nach außen).
- * Fallen die Nachbarzeilen auf einen Punkt zusammen (Traktrix bis zum Mund: dort läuft nur noch die Höhe, an der Ellipsenspitze y = 0 bleibt der
- * Punkt gleich), ist die Tangente null: dann gilt der Mittelwert der Nachbarspalten.
- */
-function normalAt(pts, i, k, depth = 0) {
-  const C = pts[0].length, n = pts.length - 1;
-  const a = pts[i][(k + 1) % C], b = pts[i][(k - 1 + C) % C], c = pts[Math.min(n, i + 1)][k], d = pts[Math.max(0, i - 1)][k];
-  const tk = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], ti = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
-  const N = [tk[1] * ti[2] - tk[2] * ti[1], tk[2] * ti[0] - tk[0] * ti[2], tk[0] * ti[1] - tk[1] * ti[0]], len = Math.hypot(...N);
-  if (len > 1e-6) return N.map(v => v / len);
-  if (depth > 0) return [0, 0, 0];
-  const u = normalAt(pts, i, (k + 1) % C, 1), v = normalAt(pts, i, (k - 1 + C) % C, 1), m = [u[0] + v[0], u[1] + v[1], u[2] + v[2]], l = Math.hypot(...m) || 1;
-  return m.map(x => x / l);
-}
-
-/**
- * Außenfläche: Innenfläche um t entlang der Normalen versetzt, je Spalte an z = zStart abgeschnitten und bis zur Außenkante der letzten Zeile geführt;
- * die Spalte wird auf gleich viele Zeilen umverteilt, z läuft nie zurück (eine Schlaufe bei zu dicker Wand wird zu einem senkrechten Stück).
- */
+/** Außenfläche: Ellipsen auf den Zeilen des Außenkörpers, ab zStart (Throat bzw. Flansch-Vorderseite); sign wie beim Luftkörper. */
 function outerBody(s, rt, profile, fillet, t, res, zStart = 0, sign = buildEllipseHornGeometry(s, rt, profile, fillet, res).sign) {
-  const { pts, steps, columns } = ellipsePoints(s, rt, profile, fillet, res);
-  const R = pts.length;
-  const cols = Array.from({ length: columns }, (_, k) => {
-    const off = pts.map((row, i) => { const N = normalAt(pts, i, k), d = sign * t; return [row[k][0] + d * N[0], row[k][1] + d * N[1], row[k][2] + d * N[2]]; });
-    for (let i = 1; i < R; i++) if (off[i][2] < off[i - 1][2]) off[i][2] = off[i - 1][2];
-    let i0 = 0;
-    while (i0 < R - 1 && off[i0][2] < zStart) i0++;
-    const u0 = i0 === 0 || off[i0][2] === off[i0 - 1][2] ? i0 : i0 - 1 + (zStart - off[i0 - 1][2]) / (off[i0][2] - off[i0 - 1][2]);
-    const u1 = R - 1;
-    return Array.from({ length: R }, (_, r) => {
-      const u = r === 0 ? u0 : r === R - 1 ? u1 : u0 + (u1 - u0) * r / (R - 1), i = Math.min(Math.floor(u), R - 2), f = u - i;
-      const p = off[i].map((v, c) => v + (off[i + 1][c] - v) * f);
-      if (r === 0) p[2] = zStart;
-      return p;
-    });
-  });
-  const surfaces = [0, 1, 2, 3].map(q => surface(`outer.ellipseWallQ${q}`, "linear",
-    Array.from({ length: R }, (_, r) => Array.from({ length: steps + 1 }, (_, j) => cols[(q * steps + j) % columns][r])), sign));
-  const loop = r => { const ring = cols.map(c => c[r]); return [...ring, ring[0]]; };
-  return { surfaces, throatLoop: loop(0), mouthLoop: loop(R - 1) };
+  const { pts, steps } = pointsOn(shellRows(s.rim ? { ...s, rim: undefined } : s, rt, profile, fillet, t, res, zStart), res, t);
+  const surfaces = [0, 1, 2, 3].map(q => surface(`outer.ellipseWallQ${q}`, "linear", quadrant(pts, q, steps), sign));
+  const loop = row => [...row, row[0]];
+  return { surfaces, throatLoop: loop(pts[0]), mouthLoop: loop(pts.at(-1)) };
 }
 
 /** Flansch gegen den Randzug der Außenfläche bei z = Dicke auflösen. */
@@ -174,7 +149,7 @@ export function ellipseFlangeLayout(s, rt, profile, fillet, t, flange, res = DEF
 
 /**
  * Schale mit Wandstärke t: Außenfläche + Innenfläche (Luftvolumen, umgedreht) + Throat bündig (ebener Ring) oder Flansch (samt Stützrippen) +
- * Stirnfläche am Mund (je Viertel eine Regelfläche von der Innen- zur Außenkante der letzten Zeile, senkrecht zur Wand).
+ * Stirnfläche am Mund (je Viertel eine Regelfläche von der Innen- zur Außenkante der letzten Zeile).
  */
 export function buildEllipseShellGeometry(s, rt, profile, fillet, t, flange = null, res = DEFAULT_RES) {
   const { flange: nRim } = resOf(res);

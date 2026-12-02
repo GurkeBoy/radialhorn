@@ -115,6 +115,11 @@ export default {
 
   // Vertikales Profil
   "profile.mouthHeight": "Mund-Höhe hₘ",
+  "profile.flareStart": "Beginn senkrecht",
+  "profile.flare.tractrix": "Nach Traktrix",
+  "profile.flare.z": "Ab z",
+  "profile.flareZ": "Beginn bei z",
+  "profile.flareHint": "Wo die senkrechte Aufweitung beginnt: nach dem Traktrix-Eingang (erst horizontal, dann senkrecht) oder an einer festen Stelle ab dem Throat.",
   "profile.flareCurve": "Aufweitungskurve",
   "profile.linear": "Linear",
   "profile.exponential": "Exponential",
@@ -127,6 +132,8 @@ export default {
   "profile.filletRadius": "Radius r",
   "profile.filletClothoidLength": "Klothoide ℓ",
   "warn.filletClothoidLimited": "Klothoide zu lang – begrenzt auf {mm} mm",
+  "warn.rimLimited": "Mundabschluss auf {deg}° begrenzt: die gerade Wand ist dafür zu kurz",
+  "warn.flareShifted": "Traktrix reicht fast bis zum Mund: senkrechte Aufweitung beginnt schon bei z = {mm} mm",
   "warn.filletNeedsTractrix": "Verrundung nur mit Traktrix-Eingang (Lₜ > 0)",
   "warn.filletLimited": "Radius zu groß – begrenzt auf {mm} mm",
   "warn.mouthRoundLimited": "Radius auf {mm} mm begrenzt (höchstens fast die halbe Mundhöhe und ein Viertel des Mundbogenradius).",

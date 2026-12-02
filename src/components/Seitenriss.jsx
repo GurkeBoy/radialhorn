@@ -1,7 +1,7 @@
 // Seitenriss (vertikaler Schnitt): Throat, Aufweitung, optionale Verrundung, Treiber, Raumecke.
 import { memo, useRef } from "react";
 import { useT } from "../i18n.js";
-import { hasTraktrix } from "../horn-math.js";
+import { flareStart, hasThroatSection } from "../horn-math.js";
 import { COLOR, DOT, FONT, S, raumDash, raumDashCenter } from "../theme.js";
 import { linspace } from "../utils.js";
 import { sideViewDims, dimsOverflow } from "../dim-layout.js";
@@ -53,16 +53,16 @@ export const Seitenriss = memo(function Seitenriss({ s, rt, dw, dh, L, hMouth, p
   const { scale, toX, toY } = mapping(margins, zoom.view);
   const { k } = zoom.view;
 
-  // ── Wand: Sektionen bleiben an zInnerApex farblich getrennt; eine Verrundung liegt
+  // ── Wand: Sektionen bleiben am Beginn der Aufweitung farblich getrennt; eine Verrundung liegt
   //    zur Hälfte in der Throat- (rosa), zur Hälfte in der Aufweitungssektion (grün) ──
-  const trakOn = hasTraktrix(s);
-  const zProfileStart = trakOn ? s.zInnerApex : 0;
-  const zThroat = fillet ? [0, ...linspace(fillet.zT1, s.zInnerApex, 30)] : [0, s.zInnerApex];
+  const trakOn = hasThroatSection(s), zFlare0 = flareStart(s);
+  const zProfileStart = trakOn ? zFlare0 : 0;
+  const zThroat = fillet ? [0, ...linspace(fillet.zT1, zFlare0, 30)] : [0, zFlare0];
   const zFlare  = fillet
-    ? [...linspace(s.zInnerApex, fillet.zT2, 30), ...linspace(fillet.zT2, s.zApex, 120).slice(1)]
+    ? [...linspace(zFlare0, fillet.zT2, 30), ...linspace(fillet.zT2, s.zApex, 120).slice(1)]
     : linspace(zProfileStart, s.zApex, 120);
   const wallPath = (zs, sign) => zs.map((z, i) => `${i === 0 ? "M" : "L"}${toX(z)},${toY(sign * profile(z))}`).join(" ");
-  const hTrans = profile(s.zInnerApex);
+  const hTrans = profile(zFlare0);
 
   // Maße mit Lagen nach den Bemaßungsregeln (dim-layout.js); die Raumecken-Linie reicht bis ±halfMax
   const { dims } = sideViewDims({ ...dimInput, toX, toY });
@@ -95,8 +95,8 @@ export const Seitenriss = memo(function Seitenriss({ s, rt, dw, dh, L, hMouth, p
           {[1, -1].map(sign =>
             <path key={sign} d={wallPath(zThroat, sign)} fill="none" stroke={COLOR.trak} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
           )}
-          <circle cx={toX(s.zInnerApex)} cy={toY(hTrans)} r={DOT} fill={COLOR.trans} />
-          <circle cx={toX(s.zInnerApex)} cy={toY(-hTrans)} r={DOT} fill={COLOR.trans} />
+          <circle cx={toX(zFlare0)} cy={toY(hTrans)} r={DOT} fill={COLOR.trans} />
+          <circle cx={toX(zFlare0)} cy={toY(-hTrans)} r={DOT} fill={COLOR.trans} />
           {fillet && <FilletMarks fillet={fillet} rt={rt} wall={wall} scale={scale} toX={toX} toY={toY} />}
         </>}
 

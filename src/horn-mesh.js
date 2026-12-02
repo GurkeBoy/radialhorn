@@ -24,7 +24,7 @@
  * Nachbarflächen teilen sich an den Nähten exakt dieselben Randpunkte (wasserdicht).
  */
 import { rimEnd, rimDelta } from "./rim.js";
-import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, wallArcLength, cornerRadius } from "./horn-math.js";
+import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
 import { flangeRibs } from "./flange-ribs.js";
@@ -269,11 +269,39 @@ function outerHeightField(s, rt, hAt, t) {
     return { qx, qz, onLine: bestI > lineStart };
   };
 
+  // Gewählter Beginn der Aufweitung (s.zFlare) vor dem Fokus: dort steigt der Deckel nach der Höhenregel auch quer zur Achse (z + |x|), die
+  // Rechnung entlang des Fokusradius greift nicht. Einhüllende der Kugeln mit Radius t über die Deckelpunkte der Grundfläche, abgetastet.
+  const straight = s.zFocus + Math.hypot(s.xTrans, s.zTrans - s.zFocus);   // Achsenstelle der ersten Wellenfront des geraden Bereichs
+  const early = s.zFlare != null && hasTraktrix(s) && s.zFlare < straight + t;
+  // Ringe nach dem Neigungswinkel (außen dicht, dort ist die Kugel steil): [Δx, Δz, Höhe der Kugel]
+  const disc = early ? linspace(0, Math.PI / 2, 9).flatMap((b, i) => {
+    const rho = t * Math.sin(b), lift = t * Math.cos(b), n = i === 0 ? 1 : 24;
+    return Array.from({ length: n }, (_, k) => [rho * Math.cos(2 * Math.PI * k / n), rho * Math.sin(2 * Math.PI * k / n), lift]);
+  }) : null;
+  // halbe Breite des Luftkanals im Traktrix-Eingang als gleichabständige Tabelle (xWall sucht linear – hier hunderte Abfragen je Punkt)
+  const WIDTHS = 2000;
+  const widths = early && hasTraktrix(s) ? Float64Array.from({ length: WIDTHS + 1 }, (_, i) => xWall(s.zTrans * i / WIDTHS)) : null;
+  const widthAt = z => { const u = z / s.zTrans * WIDTHS, i = Math.min(Math.floor(u), WIDTHS - 1); return widths[i] + (widths[i + 1] - widths[i]) * (u - i); };
+  const heightOf = (x, z) => hAt(heightPosition(s, x, z) - s.zFocus);
+  const behind = (px, pz) => {
+    let best = rt + t;
+    const top = heightOf(Math.abs(px) + t, pz + t);   // höher als dort liegt kein Punkt der Umgebung (Höhe wächst mit |x| und z)
+    for (const [dx, dz, lift] of disc) {
+      if (top + lift <= best) continue;
+      const qz = Math.max(0, pz + dz);
+      let qx = Math.abs(px + dx);
+      if (widths && qz <= s.zTrans) qx = Math.min(qx, widthAt(qz));   // nur Punkte über dem Luftkanal
+      best = Math.max(best, heightOf(qx, qz) + lift);
+    }
+    return best;
+  };
+
   return (x, z) => {
     const ax = Math.abs(x);
     const [r, phi] = polarOf(ax, z);
-    if (isInside(ax, z, phi)) return inside(r, phi);
+    if (isInside(ax, z, phi)) return early && heightPosition(s, ax, z) < straight + t ? behind(ax, z) : inside(r, phi);
     const { qx, qz, onLine } = nearest(ax, z);
+    if (early && heightPosition(s, qx, qz) < straight + t) return behind(qx, qz);
     const [rq, phiq] = polarOf(qx, qz);
     return onLine ? radial(rq) : inside(rq, phiq);
   };
@@ -317,6 +345,42 @@ function coons(B, T, L, R, us, vs) {
   }));
 }
 
+const ROW_RISE = 1.5;   // größter Höhenunterschied zwischen zwei Eingangszeilen [mm]
+const ROW_SPLIT = 12;    // höchstens so viele Teile je Konturstück
+
+/**
+ * Konturstücke teilen, über denen der Deckel stark steigt (Aufweitung schon im Eingang, z.B. bei langer Traktrix): sonst schneiden die Sehnen
+ * der wenigen Zeilen weit in die Rundung, und die Wand wurde stellenweise viel dünner als eingestellt. Ebener Eingang: unverändert.
+ */
+function refineRise({ pts, kloStart }, height) {
+  const out = [pts[0]];
+  let start = kloStart;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+    const n = Math.max(1, Math.min(ROW_SPLIT, Math.ceil(Math.abs(height(bx, bz) - height(ax, az)) / ROW_RISE)));
+    for (let k = 1; k < n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+    out.push(pts[i]);
+    if (i === kloStart) start = out.length - 1;
+  }
+  return { pts: out, kloStart: start };
+}
+
+const MIN_ROW_GAP = 1e-3;   // [mm]
+
+/**
+ * Radien des Öffnungssektors ohne fast deckungsgleiche Zeilen: Reicht eine Verrundung bis zum Mund oder ist der gerade Bereich (nahezu) null lang,
+ * lagen Zeilen nur um Rundungsreste auseinander – ihre Splitterdreiecke bekamen eine zufällige Orientierung (aufgerissenes Netz). Der Mund bleibt
+ * letzte Zeile; ohne Länge bleiben zwei exakt gleiche Zeilen.
+ */
+function distinctRadii(radii) {
+  const first = radii[0], end = radii[radii.length - 1];
+  if (!(end - first > MIN_ROW_GAP)) return [first, first];   // Sektor ohne Länge (außen: die Naht liegt um etwa t²/2r hinter dem Mund)
+  const out = [first];
+  for (const r of radii) if (r - out[out.length - 1] > MIN_ROW_GAP && end - r > MIN_ROW_GAP) out.push(r);
+  out.push(end);
+  return out;
+}
+
 /**
  * Ein Körper aus Grundfläche und Höhenfunktion (x, z) ↦ halbe Höhe.
  * t = 0: Luftvolumen, t > 0: Außenkörper der Schale.
@@ -333,7 +397,7 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
   const corner = t > 0 ? CORNER_COLUMNS : 0;
 
   // Naht zwischen Traktrix-Grundfläche und Rest: Kreis um den Fokus durch das Konturende
-  let { pts: contour, kloStart } = contourRight(s, rt, t, axial, zStart);
+  let { pts: contour, kloStart } = s.ellipse ? contourRight(s, rt, t, axial, zStart) : refineRise(contourRight(s, rt, t, axial, zStart), height);   // Ellipse: eigener Querschnitt, dort schadete die Teilung
   const end = contour[contour.length - 1];
   let lensLike = contour.length === 1;
   // Außen mit rundem Throat: eine sehr kurze Kontur vor der geraden Wand (kurze Traktrix, dicke
@@ -381,6 +445,7 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
     if (rT2 > rSeam) radii = [...new Set([...radii, ...linspace(rSeam, Math.min(rT2, s.arcR), 20)])].sort((a, b) => a - b);
   }
   if (rounding) radii = rounding.denser(radii, rSeam);
+  radii = distinctRadii(radii);
   const sectorRows = rounding && radii.map(rho => rounding.sectorRow(rho));
   const sector = rounding ? sectorRows.map(r => r.plan) : radii.map(r => centerPhis.map(phi => polar(r, phi)));
   let linTop = lift(sector);
@@ -393,7 +458,7 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
     const S = arc[nCols];
     // Ende der Seitenwand: senkrecht zur Wand (Standard), in der Mundebene oder unter einem Winkel (rim.js); die Außenparallele beginnt an der Naht S
     const E = rimEnd(M, s.alpha2, t, rimDelta(s.rim, s.alpha2), S);
-    const us = radii.map(r => (r - rSeam) / (s.arcR - rSeam));
+    const us = radii.map((r, k) => radii[radii.length - 1] > radii[0] ? (r - rSeam) / (s.arcR - rSeam) : k / (radii.length - 1));
     const vs = linspace(0, 1, corner);
     cornerR = coons(
       cornerPhis.map(phi => polar(rSeam, phi)),
@@ -854,12 +919,22 @@ function surfacesOf(b, invert = false) {
  * Rundungen – Grundlage der elliptischen Querschnittsform (ellipse-mesh.js): die Ellipse liegt in der abgewickelten Zeile × Höhe.
  */
 export function airRows(s, rt, profile, fillet = null, res = DEFAULT_RES) {
-  const b = body(s, rt, 0, (x, z) => profile(s.zFocus + focusRadius(s, x, z)), fillet, res, 0, null);
+  const b = body(s, rt, 0, (x, z) => profile(heightPosition(s, x, z)), fillet, res, 0, null);
   return [...b.trakTop, ...(b.kloTop ? b.kloTop.slice(1) : []), ...b.linTop.slice(1)];
 }
 
+/**
+ * Zeilen [x, h, z] der Außenfläche (Deckel samt Eckstreifen über den Seitenwänden, vom Throat bzw. der Flanschebene zStart zum Mund) – für den
+ * elliptischen Querschnitt: Kontur und Höhe sind Einhüllende, sie können sich nicht überschlagen.
+ */
+export function shellRows(s, rt, profile, fillet, t, res = DEFAULT_RES, zStart = 0) {
+  const b = outerBody(s, rt, profile, fillet, t, res, zStart);
+  const sector = b.linTop.map((row, k) => b.cornerTopL ? [...b.cornerTopL[k].slice(1).reverse(), ...row, ...b.cornerTopR[k].slice(1)] : row);
+  return [...b.trakTop, ...(b.kloTop ? b.kloTop.slice(1) : []), ...sector.slice(1)];
+}
+
 export function buildHornGeometry(s, rt, profile, fillet = null, morph = null, res = DEFAULT_RES, vanes = null) {
-  const air = body(s, rt, 0, (x, z) => profile(s.zFocus + focusRadius(s, x, z)), fillet, res, 0, morph);
+  const air = body(s, rt, 0, (x, z) => profile(heightPosition(s, x, z)), fillet, res, 0, morph);
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];
   const capThroat = air.capThroatFan ? { triangles: air.capThroatFan } : { grid: air.capThroat };
   // Lamellen auch ohne Wandstärke (nur zum Ansehen und für das Volumen): Platten im Luftkanal, ohne Wand zum Verankern (vanes.js)
@@ -1317,8 +1392,7 @@ export function flangeSectionOutline(inner, R, d) {
  *   Volumen im Luftkanal)
  */
 export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null) {
-  const hAt = r => profile(s.zFocus + r);
-  const air = body(s, rt, 0, (x, z) => hAt(focusRadius(s, x, z)), fillet, res, 0, morph);
+  const air = body(s, rt, 0, (x, z) => profile(heightPosition(s, x, z)), fillet, res, 0, morph);
   const outer = outerBody(s, rt, profile, fillet, t, res, flange ? flange.thickness : 0, edgeR, morph);
   const open = loop => loop.slice(0, -1);
   // Throat-Ring: mit rundem Throat (Kreis innen, Rechteck außen) über earcut, sonst Reißverschluss

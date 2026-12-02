@@ -115,6 +115,11 @@ export default {
 
   // Vertical profile
   "profile.mouthHeight": "Mouth height hₘ",
+  "profile.flareStart": "Vertical start",
+  "profile.flare.tractrix": "After tractrix",
+  "profile.flare.z": "At z",
+  "profile.flareZ": "Start at z",
+  "profile.flareHint": "Where the vertical flare begins: after the tractrix entrance (horizontal first, then vertical) or at a fixed distance from the throat.",
   "profile.flareCurve": "Flare curve",
   "profile.linear": "Linear",
   "profile.exponential": "Exponential",
@@ -127,6 +132,8 @@ export default {
   "profile.filletClothoidLength": "Clothoid ℓ",
   "warn.filletClothoidLimited": "Clothoid too long – limited to {mm} mm",
   "profile.filletRadius": "Radius r",
+  "warn.rimLimited": "Mouth termination limited to {deg}°: the straight wall is too short",
+  "warn.flareShifted": "Tractrix almost reaches the mouth: vertical flare already starts at z = {mm} mm",
   "warn.filletNeedsTractrix": "Fillet requires a tractrix entrance (Lₜ > 0)",
   "warn.filletLimited": "Radius too large – limited to {mm} mm",
   "warn.mouthRoundLimited": "Radius limited to {mm} mm (at most almost half the mouth height and a quarter of the mouth arc radius).",

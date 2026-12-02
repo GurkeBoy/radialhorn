@@ -17,6 +17,38 @@ const SHAPES = {
 };
 const tris = geo => geo.surfaces.flatMap(triangulate);
 
+/** Anzahl der Dreieckspaare ohne gemeinsamen Punkt, die sich durchdringen (Kante des einen durch das Innere des anderen). */
+function selfIntersections(list, cell = 15) {
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const crosses = (p, q, [a, b, c]) => {
+    const n = cr(sub(b, a), sub(c, a)), l = Math.hypot(...n) || 1, dp = dot(n, sub(p, a)) / l, dq = dot(n, sub(q, a)) / l;
+    if (!(dp > 1e-4 && dq < -1e-4 || dp < -1e-4 && dq > 1e-4)) return false;
+    const x = p.map((u, i) => u + (q[i] - u) * dp / (dp - dq));
+    const inside = (u, w) => dot(cr(sub(w, u), sub(x, u)), n) / l > 1e-4;
+    return inside(a, b) && inside(b, c) && inside(c, a);
+  };
+  const T = list.map(t => ({ t, lo: [0, 1, 2].map(i => Math.min(t[0][i], t[1][i], t[2][i])), hi: [0, 1, 2].map(i => Math.max(t[0][i], t[1][i], t[2][i])) }));
+  const grid = new Map();
+  T.forEach((a, n) => {
+    for (let x = Math.floor(a.lo[0] / cell); x <= Math.floor(a.hi[0] / cell); x++)
+      for (let y = Math.floor(a.lo[1] / cell); y <= Math.floor(a.hi[1] / cell); y++)
+        for (let z = Math.floor(a.lo[2] / cell); z <= Math.floor(a.hi[2] / cell); z++) {
+          const key = `${x},${y},${z}`;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push(n);
+        }
+  });
+  const hits = new Set();
+  for (const members of grid.values()) for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) {
+    const a = T[members[i]], b = T[members[j]];
+    if (a.lo.some((v, c) => v > b.hi[c] || a.hi[c] < b.lo[c])) continue;
+    if (a.t.some(p => b.t.some(q => Math.hypot(...sub(p, q)) < 1e-6))) continue;
+    if ([[0, 1], [1, 2], [2, 0]].some(([m, n]) => crosses(a.t[m], a.t[n], b.t) || crosses(b.t[m], b.t[n], a.t))) hits.add(members[i] * T.length + members[j]);
+  }
+  return hits.size;
+}
+
 describe("elliptischer Querschnitt: Luftkörper", () => {
   for (const [name, make] of Object.entries(SHAPES)) {
     it(`${name}: geschlossen und gleichsinnig (Entwurf, Standard, Export); Throat ein Kreis, Mund auf dem Mundbogen`, () => {
@@ -85,7 +117,7 @@ describe("elliptischer Querschnitt: Schale", () => {
     });
   }
 
-  it("Wandstärke senkrecht zur Fläche: Abstand der Außenpunkte zur Innenfläche t (±4 %), dünne Wand: Material ≈ Wandfläche · t", () => {
+  it("Wandstärke senkrecht zur Fläche: Abstand der Außenpunkte zur Innenfläche etwa t (an steilen Stellen mehr, nie viel weniger), dünne Wand: Material ≈ Wandfläche · t", () => {
     const { s, profile } = SHAPES["Standard (exponentiell)"](), t = 8;
     const geo = buildEllipseShellGeometry(s, RT, profile, null, t, null, DRAFT_RES);
     const inner = geo.surfaces.filter(f => f.name.startsWith("inner.")).flatMap(triangulate);
@@ -101,12 +133,9 @@ describe("elliptischer Querschnitt: Schale", () => {
       return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
     }
     expect(outerPts.length).toBeGreaterThan(50);
-    for (const p of outerPts) {
-      let d = Infinity;
-      for (const tri of inner) d = Math.min(d, dist(p, tri));
-      expect(d).toBeGreaterThan(t * 0.96);
-      expect(d).toBeLessThan(t * 1.04);
-    }
+    const ds = outerPts.map(p => inner.reduce((d, tri) => Math.min(d, dist(p, tri)), Infinity)).sort((a, b) => a - b);
+    expect(ds[0]).toBeGreaterThan(t * 0.93);                    // Regressionsgrenze
+    expect(ds[ds.length >> 1]).toBeLessThan(t * 1.2);
     const air = buildEllipseHornGeometry(s, RT, profile, null, DRAFT_RES);
     const area = air.surfaces.filter(f => f.name.startsWith("ellipseWall")).flatMap(triangulate)
       .reduce((sum, [a, b, c]) => { const u = sub(b, a), v = sub(c, a); return sum + 0.5 * Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); }, 0);
@@ -132,6 +161,16 @@ describe("elliptischer Querschnitt: Schale", () => {
         expect(worst, name + " t=" + t + " " + f.name).toBeLessThan(50);   // Regressionsgrenze: der Übergang Eingang → Aufweitung knickt bis ≈ 45°
       }
     }
+  });
+
+  it("keine Selbstdurchdringung der Außenfläche, wo die Wand am Mund enger gekrümmt ist als t (maximales Lt, weiter Winkel, Mundwinkel)", () => {
+    // Versatz entlang der Normalen überschlug sich hier (Stirnfläche gezackt, von vorn sah man die Rückseite)
+    const s = createHornMath(160).solveHorn(791, 410, RT, 182, 90);
+    const fillet = computeFilletClothoid(s, RT, 393, "hypex", 0.7, 600);
+    const profile = makeProfile(s, RT, 393, "hypex", 0.7, fillet);
+    const geo = buildEllipseShellGeometry(s, RT, profile, fillet, 10, null, DRAFT_RES);
+    expect(edgeCheck(tris(geo))).toEqual({ open: 0, flipped: 0 });
+    expect(selfIntersections(geo.surfaces.filter(f => f.name.startsWith("outer.") || f.name.startsWith("rimMouth")).flatMap(triangulate))).toBe(0);
   });
 
   it("STEP läuft: Luftvolumen, Schale bündig, Schale mit Flansch samt Rippen", () => {
