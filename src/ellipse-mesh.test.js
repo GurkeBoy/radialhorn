@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { solveHorn, createHornMath, makeProfile, computeFillet, computeFilletClothoid, crossSection } from "./horn-math.js";
+import { solveHorn, createHornMath, maxLt, makeProfile, computeFillet, computeFilletClothoid, crossSection } from "./horn-math.js";
 import { buildHornGeometry, triangulate, DRAFT_RES, EXPORT_RES, DEFAULT_RES } from "./horn-mesh.js";
 import { buildEllipseHornGeometry, buildEllipseShellGeometry, ellipseFlangeLayout, ellipsePoints } from "./ellipse-mesh.js";
 import { edgeCheck, signedVolume } from "./test-helpers.js";
@@ -12,6 +12,7 @@ const SHAPES = {
   "ohne Traktrix, linear": () => { const s = solveHorn(400, 0, RT, 120, 100); return { s, profile: makeProfile(s, RT, 160, "linear", 0.5, null), fillet: null }; },
   "mit Verrundung": () => { const s = solveHorn(500, 60, RT, 120, 100); const fillet = computeFillet(s, RT, 200, "exponential", 0.5, 100); return { s, profile: makeProfile(s, RT, 200, "exponential", 0.5, fillet), fillet }; },
   "Klothoide + vertikale Klothoide, weit": () => { const s = createHornMath(140, { clothoid: 150 }).solveHorn(791, 182, RT, 182, 90); const fillet = computeFilletClothoid(s, RT, 393, "exponential", 0.7, 438); return { s, profile: makeProfile(s, RT, 393, "exponential", 0.7, fillet), fillet }; },
+  "Traktrix bis zum Mund (maximales Lt)": () => { const s = solveHorn(500, maxLt(500, RT, 120, 100) - 0.01, RT, 120, 100); return { s, profile: makeProfile(s, RT, 200, "exponential", 0.5, null), fillet: null }; },
   "weiter Winkel, lange Traktrix": () => { const s = createHornMath(160).solveHorn(300, 40, RT, 120, 100); return { s, profile: makeProfile(s, RT, 300, "exponential", 0.5, null), fillet: null }; },
 };
 const tris = geo => geo.surfaces.flatMap(triangulate);

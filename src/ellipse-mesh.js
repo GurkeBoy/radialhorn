@@ -17,49 +17,29 @@ import {
 } from "./horn-mesh.js";
 import { flangeRibs } from "./flange-ribs.js";
 
-/** Außenrichtung weg von der Zeilenachse (nur zum Orientieren der Dreiecke). */
-const radialOut = ([x, h]) => { const r = Math.hypot(x, h) || 1; return [x / r, h / r, 0]; };
-/**
- * Dreiecke eines Gitters mit einheitlichem Umlaufsinn, nach der Mehrheit gegen die Außenrichtung orientiert. Eine feste Außenrichtung je Dreieck
- * (triangulate) kippt bei steiler Wand (Normale fast senkrecht zu ihr); die Gitterzellen haben dagegen alle denselben Umlaufsinn.
+/*
+ * Orientierung: alle Gitter (Wand, Mundkappe, Außenfläche, Stirnfläche) haben dieselbe Zellenregel – Zelle (i, j) mit a = (i, j), b = (i, j+1),
+ * c = (i+1, j+1), d = (i+1, j), Dreiecke a-b-c und a-c-d. Wand und Mundkappe (deren erste Zeile die letzte der Wand ist) passen damit ohne Zutun
+ * zueinander, die Throat-Scheibe läuft gegen die erste Zeile. Offen ist nur das gemeinsame Vorzeichen; es folgt aus dem Volumen des Luftkörpers.
+ * Richtungs-Faustregeln (weg von der Achse, vom Fokus her) versagen, wo die Wand steil steht oder – Traktrix bis zum Mund – die Zeilen nur noch
+ * in der Höhe weiterlaufen.
  */
-function orientedTriangles(grid, outward) {
+const same = (p, q) => Math.abs(p[0] - q[0]) < 1e-7 && Math.abs(p[1] - q[1]) < 1e-7 && Math.abs(p[2] - q[2]) < 1e-7;
+function cells(grid) {
   const tris = [];
-  let net = 0;
   for (let i = 0; i < grid.length - 1; i++) for (let j = 0; j < grid[i].length - 1; j++) {
     const a = grid[i][j], b = grid[i][j + 1], c = grid[i + 1][j + 1], d = grid[i + 1][j];
-    for (const tri of [[a, b, c], [a, c, d]]) {
-      const [p, q, r] = tri, ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
-      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-      if (Math.hypot(nx, ny, nz) < 1e-12) continue;
-      const o = outward([(p[0] + q[0] + r[0]) / 3, (p[1] + q[1] + r[1]) / 3, (p[2] + q[2] + r[2]) / 3]);
-      net += Math.sign(nx * o[0] + ny * o[1] + nz * o[2]);
-      tris.push(tri);
-    }
+    for (const [p, q, r] of [[a, b, c], [a, c, d]]) if (!same(p, q) && !same(q, r) && !same(r, p)) tris.push([p, q, r]);
   }
-  return net >= 0 ? tris : tris.map(([p, q, r]) => [p, r, q]);
+  return tris;
 }
-/** Fläche aus einem Gitter: fertig orientierte Dreiecke samt Gitter (für STEP und Gitteransicht). */
-const surface = (name, section, grid, outward) => ({ name, section, grid, triangles: orientedTriangles(grid, outward), oriented: true });
-/**
- * Fläche aus einem Gitter, deren Umlaufsinn sich nach einer Nachbarfläche richtet (gemeinsame Kante liegt in entgegengesetzter Richtung): bei
- * steiler Wand ist die Außenrichtung der Stirnfläche (fast parallel zu ihr) als Mehrheit nicht verlässlich, der Nachbar legt sie topologisch fest.
- */
-function surfaceAlong(name, section, grid, neighbour) {
-  const key = p => p.map(v => Math.round(v * 1e4)).join(",");
-  const edges = new Set();
-  for (const [a, b, c] of neighbour.triangles) for (const [u, v] of [[a, b], [b, c], [c, a]]) edges.add(key(u) + ">" + key(v));
-  let tris = [];
-  for (let i = 0; i < grid.length - 1; i++) for (let j = 0; j < grid[i].length - 1; j++) {
-    const a = grid[i][j], b = grid[i][j + 1], c = grid[i + 1][j + 1], d = grid[i + 1][j];
-    tris.push([a, b, c], [a, c, d]);
-  }
-  const same = tris.some(([a, b, c]) => [[a, b], [b, c], [c, a]].some(([u, v]) => edges.has(key(u) + ">" + key(v))));
-  if (same) tris = tris.map(([p, q, r]) => [p, r, q]);
-  return { name, section, grid, triangles: tris, oriented: true };
-}
+const flipped = tris => tris.map(([p, q, r]) => [p, r, q]);
+/** Fläche aus einem Gitter: fertig orientierte Dreiecke (sign = ±1 nach der Zellenregel) samt Gitter (für STEP und Gitteransicht). */
+const surface = (name, section, grid, sign) => ({ name, section, grid, triangles: sign > 0 ? cells(grid) : flipped(cells(grid)), oriented: true });
 /** Fläche mit umgedrehter Außenseite (Innenseite der Schale). */
-const inverted = f => ({ ...f, triangles: f.triangles.map(([p, q, r]) => [p, r, q]) });
+const inverted = f => ({ ...f, triangles: flipped(f.triangles) });
+const volumeOf = tris => tris.reduce((sum, [a, b, c]) => sum
+  + (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6, 0);
 
 /**
  * Punkt [x, z] auf der Zeile bei der Bogenlänge u (Draufsicht), mit Kumulierten cum. Kubisch (Hermite, Tangenten aus den Nachbarpunkten):
@@ -122,7 +102,6 @@ const disc = (centre, ring) => ring.map((p, i) => [centre, p, ring[(i + 1) % rin
  */
 export function buildEllipseHornGeometry(s, rt, profile, fillet, res = DEFAULT_RES) {
   const { pts, rows, rowInfo, steps, columns } = ellipsePoints(s, rt, profile, fillet, res);
-  const surfaces = [0, 1, 2, 3].map(q => surface(`ellipseWallQ${q}`, "linear", quadrant(pts, q, steps), radialOut));
   const throatRing = pts[0], last = rows.length - 1, { S, h, cum } = rowInfo[last];
   // Mundkappe: die Ellipse der letzten Zeile, auf den Mittelpunkt (Pol) zusammengezogen – liegt auf dem Mundbogen
   const rings = Math.max(8, steps >> 1);
@@ -133,45 +112,42 @@ export function buildEllipseHornGeometry(s, rt, profile, fillet, res = DEFAULT_R
       return [x, rho * h * Math.sin(phi), z];
     });
   });
-  const capOut = ([x, , z]) => [x, 0, z - s.zFocus];
-  for (let q = 0; q < 4; q++) surfaces.push(surface(`capMouthQ${q}`, "cap", quadrant(capPts, q, steps), capOut));
-  surfaces.push({ name: "capThroat", section: "cap", triangles: disc([0, 0, 0], throatRing), outward: () => [0, 0, -1] });
-  return { surfaces, throatLoop: [...throatRing, throatRing[0]] };
+  const wallGrids = [0, 1, 2, 3].map(q => quadrant(pts, q, steps)), capGrids = [0, 1, 2, 3].map(q => quadrant(capPts, q, steps));
+  const throatDisc = disc([0, 0, 0], throatRing).map(([o, p, q]) => [o, q, p]);   // gegen die erste Zeile der Wand
+  const sign = volumeOf([...wallGrids, ...capGrids].flatMap(cells).concat(throatDisc)) > 0 ? 1 : -1;
+  const surfaces = [
+    ...wallGrids.map((g, q) => surface(`ellipseWallQ${q}`, "linear", g, sign)),
+    ...capGrids.map((g, q) => surface(`capMouthQ${q}`, "cap", g, sign)),
+    { name: "capThroat", section: "cap", triangles: sign > 0 ? throatDisc : flipped(throatDisc), oriented: true, outward: () => [0, 0, -1] },
+  ];
+  return { surfaces, throatLoop: [...throatRing, throatRing[0]], sign };
 }
 
 /**
- * Normale (Einheitsvektor) im Punkt (i, k) des Punktefeldes aus den Nachbarpunkten, mit dem Umlaufsinn des Gitters. Nach außen zeigt sie mit
- * flip = false; flip ergibt sich einmal für das ganze Feld (outwardFlip) – je Punkt gegen die Richtung von der Achse zu entscheiden kippt dort,
- * wo die Wand steil zur Achse steht (Normale fast senkrecht dazu) und ergab Kerben in der Außenfläche.
+ * Normale (Einheitsvektor) im Punkt (i, k) des Punktefeldes aus den Nachbarpunkten, mit der Orientierung der Zellenregel (mal sign: nach außen).
+ * Fallen die Nachbarzeilen auf einen Punkt zusammen (Traktrix bis zum Mund: dort läuft nur noch die Höhe, an der Ellipsenspitze y = 0 bleibt der
+ * Punkt gleich), ist die Tangente null: dann gilt der Mittelwert der Nachbarspalten.
  */
-function normalAt(pts, i, k, flip = false) {
+function normalAt(pts, i, k, depth = 0) {
   const C = pts[0].length, n = pts.length - 1;
   const a = pts[i][(k + 1) % C], b = pts[i][(k - 1 + C) % C], c = pts[Math.min(n, i + 1)][k], d = pts[Math.max(0, i - 1)][k];
   const tk = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], ti = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
-  let N = [tk[1] * ti[2] - tk[2] * ti[1], tk[2] * ti[0] - tk[0] * ti[2], tk[0] * ti[1] - tk[1] * ti[0]];
-  const len = Math.hypot(...N) || 1;
-  N = N.map(v => v / len);
-  return flip ? N.map(v => -v) : N;
-}
-/** Das Feld ist einheitlich orientiert: die Mehrheit der Normalen gegen die Richtung von der Achse entscheidet für alle. */
-function outwardFlip(pts) {
-  let vote = 0;
-  for (let i = 0; i < pts.length; i += 2) for (let k = 0; k < pts[0].length; k++) {
-    const N = normalAt(pts, i, k), o = radialOut(pts[i][k]);
-    vote += Math.sign(N[0] * o[0] + N[1] * o[1] + N[2] * o[2]);
-  }
-  return vote < 0;
+  const N = [tk[1] * ti[2] - tk[2] * ti[1], tk[2] * ti[0] - tk[0] * ti[2], tk[0] * ti[1] - tk[1] * ti[0]], len = Math.hypot(...N);
+  if (len > 1e-6) return N.map(v => v / len);
+  if (depth > 0) return [0, 0, 0];
+  const u = normalAt(pts, i, (k + 1) % C, 1), v = normalAt(pts, i, (k - 1 + C) % C, 1), m = [u[0] + v[0], u[1] + v[1], u[2] + v[2]], l = Math.hypot(...m) || 1;
+  return m.map(x => x / l);
 }
 
 /**
  * Außenfläche: Innenfläche um t entlang der Normalen versetzt, je Spalte an z = zStart abgeschnitten und bis zur Außenkante der letzten Zeile geführt;
  * die Spalte wird auf gleich viele Zeilen umverteilt, z läuft nie zurück (eine Schlaufe bei zu dicker Wand wird zu einem senkrechten Stück).
  */
-function outerBody(s, rt, profile, fillet, t, res, zStart = 0) {
+function outerBody(s, rt, profile, fillet, t, res, zStart = 0, sign = buildEllipseHornGeometry(s, rt, profile, fillet, res).sign) {
   const { pts, steps, columns } = ellipsePoints(s, rt, profile, fillet, res);
-  const R = pts.length, flip = outwardFlip(pts);
+  const R = pts.length;
   const cols = Array.from({ length: columns }, (_, k) => {
-    const off = pts.map((row, i) => { const N = normalAt(pts, i, k, flip); return [row[k][0] + t * N[0], row[k][1] + t * N[1], row[k][2] + t * N[2]]; });
+    const off = pts.map((row, i) => { const N = normalAt(pts, i, k), d = sign * t; return [row[k][0] + d * N[0], row[k][1] + d * N[1], row[k][2] + d * N[2]]; });
     for (let i = 1; i < R; i++) if (off[i][2] < off[i - 1][2]) off[i][2] = off[i - 1][2];
     let i0 = 0;
     while (i0 < R - 1 && off[i0][2] < zStart) i0++;
@@ -185,7 +161,7 @@ function outerBody(s, rt, profile, fillet, t, res, zStart = 0) {
     });
   });
   const surfaces = [0, 1, 2, 3].map(q => surface(`outer.ellipseWallQ${q}`, "linear",
-    Array.from({ length: R }, (_, r) => Array.from({ length: steps + 1 }, (_, j) => cols[(q * steps + j) % columns][r])), radialOut));
+    Array.from({ length: R }, (_, r) => Array.from({ length: steps + 1 }, (_, j) => cols[(q * steps + j) % columns][r])), sign));
   const loop = r => { const ring = cols.map(c => c[r]); return [...ring, ring[0]]; };
   return { surfaces, throatLoop: loop(0), mouthLoop: loop(R - 1) };
 }
@@ -204,14 +180,14 @@ export function buildEllipseShellGeometry(s, rt, profile, fillet, t, flange = nu
   const { flange: nRim } = resOf(res);
   const layout = flange && (flange.centers ? flange : ellipseFlangeLayout(s, rt, profile, fillet, t, flange, res));
   const air = buildEllipseHornGeometry(s, rt, profile, fillet, res);
-  const outer = outerBody(s, rt, profile, fillet, t, res, layout ? layout.thickness : 0);
+  const outer = outerBody(s, rt, profile, fillet, t, res, layout ? layout.thickness : 0, air.sign);
   const inner = air.surfaces.filter(f => f.name.startsWith("ellipseWall")).map(f => ({ ...inverted(f), name: `inner.${f.name}` }));
   const throat = layout
     ? flangeSurfaces(layout, air.throatLoop, outer.throatLoop, res)
     : [{ name: "rimThroat", section: "rim", triangles: zipper(air.throatLoop, outer.throatLoop), outward: () => [0, 0, -1] }];
   const ribs = layout?.ribs ? flangeRibs(outer.surfaces, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
-  // Stirnfläche am Mund: Regelfläche von der Innen- zur Außenkante der letzten Zeile; der Umlaufsinn folgt der Außenfläche (gemeinsame Kante entgegengesetzt)
-  const rimMouth = [0, 1, 2, 3].map(q => surfaceAlong(`rimMouthQ${q}`, "rim", [air.surfaces[q].grid.at(-1), outer.surfaces[q].grid.at(-1)], outer.surfaces[q]));
+  // Stirnfläche am Mund: Regelfläche von der Innen- zur Außenkante der letzten Zeile, gegen die Zellenregel (so läuft sie gegen beide Nachbarn)
+  const rimMouth = [0, 1, 2, 3].map(q => surface(`rimMouthQ${q}`, "rim", [air.surfaces[q].grid.at(-1), outer.surfaces[q].grid.at(-1)], -air.sign));
   return {
     surfaces: [...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...rimMouth],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
