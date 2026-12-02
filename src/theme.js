@@ -48,35 +48,35 @@ export const GLOBAL_CSS = `
 
 /** Zeichnungen: jede Geometrie hat ihre Farbe, Bemaßungen übernehmen sie. */
 export const COLOR = {
-  trak:         "#f9a8d4",               // Traktrix
-  klo:          "#93c5fd",               // Klothoide (krümmungsstetiger Übergang)
-  horn:         "#86efac",               // gerade Wand / Aufweitung
-  arc:          "#d6cbb8",               // Mundbogen, Fokus
-  raum:         "#fdba74",               // Raumecke
-  trans:        "#fca5a5",               // Übergangspunkte, Verrundung
-  wand:         "#fcd34d",               // Wandstärke
-  flansch:      "#c4b5fd",               // Throat-Flansch
-  lamelle:      "#e879f9",               // Lamellen (Fuchsia: weder Mint der Wand noch Rosa der Traktrix)
+  trak:         "#c995b2",               // Traktrix
+  klo:          "#83a6cc",               // Klothoide (krümmungsstetiger Übergang)
+  horn:         "#6bb48e",               // gerade Wand / Aufweitung
+  arc:          "#bab2a4",               // Mundbogen, Fokus
+  raum:         "#cba37b",               // Raumecke
+  trans:        "#cf9595",               // Übergangspunkte, Verrundung
+  wand:         "#c9af60",               // Wandstärke
+  flansch:      "#ada3cf",               // Throat-Flansch
+  lamelle:      "#ba7fc3",               // Lamellen (Fuchsia: weder Grün der Wand noch Rosa der Traktrix)
   konflikt:     "#ef4444",               // Flanschbohrung im Konflikt mit der Schale
-  dim:          "#5a5a78",               // allgemeine Bemaßung
-  dimL:         "#6868a0",               // Gesamtlänge L
-  text:         "#5a5a5a",               // Beschriftungen, Titel
-  tick:         "#404040",               // Achsenwerte im Diagramm
+  dim:          "#7c7c9d",               // allgemeine Bemaßung
+  dimL:         "#8e8eb8",               // Gesamtlänge L
+  text:         "#838383",               // Beschriftungen, Titel
+  tick:         "#696969",               // Achsenwerte im Diagramm
   achseX:       "#e0605a",               // Koordinatenkreuz der 3D-Ansicht (X rot, Y grün, Z blau wie im CAD)
   achseY:       "#6fbf6a",
   achseZ:       "#5b8fe0",
-  axis:         "#3a3a3a",               // Mittelachsen, Diagrammachsen
-  driv:         "#888898",               // Treiber (Seitenriss)
+  axis:         "#4e4e4e",               // Mittelachsen, Diagrammachsen
+  driv:         "#9e9eab",               // Treiber (Seitenriss)
   drivFill:     "rgba(26,26,26,0.55)",
-  drivPlan:     "#363650",               // Treiber (Draufsicht)
+  drivPlan:     "#4f4f75",               // Treiber (Draufsicht)
   drivPlanFill: "rgba(26,26,26,0.6)",
-  fillTrak:     "rgba(249,168,212,0.09)",
-  fillHorn:     "rgba(134,239,172,0.08)",
-  fillFlansch:  "rgba(196,181,253,0.14)",
-  fillWand:     "rgba(252,211,77,0.10)",
-  spl:          "#7dd3fc",               // Frequenzgang: Schalldruckpegel
-  imp:          "#a5b4fc",               // Frequenzgang: elektrische Impedanz
-  phase:        "#5f8fa8",               // Frequenzgang: Phase des Schalldrucks
+  fillTrak:     "rgba(201,149,178,0.10)",
+  fillHorn:     "rgba(107,180,142,0.10)",
+  fillFlansch:  "rgba(173,163,207,0.16)",
+  fillWand:     "rgba(201,175,96,0.12)",
+  spl:          "#7fb4ce",               // Frequenzgang: Schalldruckpegel
+  imp:          "#9ea6d0",               // Frequenzgang: elektrische Impedanz
+  phase:        "#79a2b6",               // Frequenzgang: Phase des Schalldrucks
   fill1D:       "rgba(252,165,165,0.06)", // Frequenzgang: Bereich, in dem das 1D-Modell unsicher ist
 };
 
