@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, throatMorph } from "../horn-math.js";
 import { flangeLayout, triangulate, EXPORT_RES } from "../horn-mesh.js";
 import { buildHornGeometry } from "../horn-mesh.js";
-import { hornGeometry, hornTriangles, stlBinary } from "./stl.js";
+import { hornGeometry, hornTriangles, stlBinary, toCad } from "./stl.js";
 import { openEdges, trianglesOf, signedVolume, cross } from "../test-helpers.js";
 
 const RT = 25.4;
@@ -82,5 +82,22 @@ describe("stlBinary (Luftvolumen, Standardhorn)", () => {
     let zMax = -Infinity;
     for (let t = 0; t < tris.length; t++) for (let k = 0; k < 3; k++) zMax = Math.max(zMax, view.getFloat32(84 + 50 * t + 12 + 12 * k + 8, true));
     expect(zMax).toBeCloseTo(H_MOUTH / 2, 3);
+  });
+});
+
+describe("CAD-Achsen", () => {
+  it("toCad dreht nur (kein Spiegelbild): Y ist die Hornachse, Z die Höhe", () => {
+    const [a, b, c] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(toCad);
+    const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    expect(det).toBe(1);
+    expect(toCad([1, 2, 3])).toEqual([-1, 3, 2]);
+    expect(toCad(toCad([1, 2, 3]))).toEqual([1, 2, 3]);
+  });
+
+  it("die STL schreibt die Ecken gedreht und in gleicher Reihenfolge", () => {
+    const tri = [[1, 2, 3], [4, 2, 3], [1, 7, 3]];
+    const view = new DataView(stlBinary([tri]));
+    const corner = k => [0, 1, 2].map(i => view.getFloat32(84 + 12 + 12 * k + 4 * i, true));
+    expect([0, 1, 2].map(corner)).toEqual(tri.map(toCad));
   });
 });

@@ -3,9 +3,10 @@ import { triangulate, EXPORT_RES } from "../horn-mesh.js";
 import { buildAir, buildShell } from "../bodies.js";
 import { downloadFile } from "./download.js";
 
-// STL-Achsen: X = Breite, Y = Hornachse, Z = Höhe (Z nach oben, wie in CAD üblich).
-// Der Tausch von Y und Z spiegelt – deshalb wird dabei auch die Umlaufrichtung getauscht.
-const toStl = ([x, h, z]) => [x, z, h];
+// CAD-Achsen (STL und STEP): X = Breite, Y = Hornachse, Z = Höhe (Z nach oben, wie in CAD üblich).
+// Eine Drehung, keine Spiegelung (deshalb −x): das Teil im CAD ist seitenrichtig wie in der 3D-Ansicht, die Umlaufrichtung bleibt.
+// Zweimal angewandt ergibt wieder den Ausgangspunkt.
+export const toCad = ([x, h, z]) => [-x, z, h];
 
 /** Binäre STL aus Dreiecken [a, b, c] (gegen den Uhrzeigersinn von außen gesehen, [x, h, z]). */
 export function stlBinary(triangles, header = "Radialhorn") {
@@ -17,7 +18,7 @@ export function stlBinary(triangles, header = "Radialhorn") {
   let o = 84;
   const put = v => { for (const c of v) { view.setFloat32(o, c, true); o += 4; } };
   for (const tri of triangles) {
-    const [a, c, b] = tri.map(toStl);   // Spiegelung → Umlaufrichtung tauschen
+    const [a, b, c] = tri.map(toCad);
     const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
     const len = Math.hypot(...n) || 1;

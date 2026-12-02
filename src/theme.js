@@ -62,6 +62,9 @@ export const COLOR = {
   dimL:         "#6868a0",               // Gesamtlänge L
   text:         "#5a5a5a",               // Beschriftungen, Titel
   tick:         "#404040",               // Achsenwerte im Diagramm
+  achseX:       "#e0605a",               // Koordinatenkreuz der 3D-Ansicht (X rot, Y grün, Z blau wie im CAD)
+  achseY:       "#6fbf6a",
+  achseZ:       "#5b8fe0",
   axis:         "#3a3a3a",               // Mittelachsen, Diagrammachsen
   driv:         "#888898",               // Treiber (Seitenriss)
   drivFill:     "rgba(26,26,26,0.55)",

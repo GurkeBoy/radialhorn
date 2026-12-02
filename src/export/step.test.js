@@ -130,7 +130,7 @@ describe("buildBrep", () => {
     const g = faces.find(x => x.name === "outer.edgeLinTopR").grid;
     const line = g.length > g[0].length ? g[g.length >> 1] : g.map(row => row[row.length >> 1]);
     const [q, m, w] = [line[0], line[line.length >> 1], line[line.length - 1]];
-    expect(m[0]).toBeGreaterThan((q[0] + w[0]) / 2);
+    expect(m[0]).toBeLessThan((q[0] + w[0]) / 2);   // „R“ (Szene +x) liegt in CAD-Achsen bei −X
     expect(m[2]).toBeGreaterThan((q[2] + w[2]) / 2);
   });
 
@@ -171,7 +171,7 @@ describe("buildBrep", () => {
     expect(byName("capThroat").planar.normal[1]).toBeCloseTo(-1, 9);
     expect(byName("trakTop").planar.normal[2]).toBeCloseTo(1, 9);
     expect(byName("trakBottom").planar.normal[2]).toBeCloseTo(-1, 9);
-    expect(byName("linWallR").planar.normal[0]).toBeGreaterThan(0);
+    expect(byName("linWallR").planar.normal[0]).toBeLessThan(0);   // „R“ (Szene +x) zeigt in CAD-Achsen nach −X
   });
 });
 
