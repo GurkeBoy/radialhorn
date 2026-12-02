@@ -24,7 +24,7 @@
  * Nachbarflächen teilen sich an den Nähten exakt dieselben Randpunkte (wasserdicht).
  */
 import { rimEnd, rimDelta } from "./rim.js";
-import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wallArcLength, cornerRadius } from "./horn-math.js";
+import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wavefrontAtWall, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
 import { flangeRibs } from "./flange-ribs.js";
@@ -269,32 +269,13 @@ function outerHeightField(s, rt, hAt, t) {
     return { qx, qz, onLine: bestI > lineStart };
   };
 
-  // Gewählter Beginn der Aufweitung (s.zFlare) vor dem Fokus: dort steigt der Deckel nach der Höhenregel auch quer zur Achse (z + |x|), die
-  // Rechnung entlang des Fokusradius greift nicht. Einhüllende der Kugeln mit Radius t über die Deckelpunkte der Grundfläche, abgetastet.
+  // Gewählter Beginn der Aufweitung (s.zFlare) vor dem Fokus: dort steigt der Deckel schon im Eingang und ist auf jeder Wellenfront gleich
+  // hoch (heightPosition), die Rechnung entlang des Fokusradius greift nicht. Einhüllende der Kugeln mit Radius t: je Wellenfront zählt ihr
+  // kleinster Abstand zum Punkt, gesucht wird über die Wellenfronten. Stetig – eine Abtastung der Umgebung in Punkten ergab Stufen, wo der
+  // Deckel steil steigt (sichtbare Grate am Mund).
   const straight = s.zFocus + Math.hypot(s.xTrans, s.zTrans - s.zFocus);   // Achsenstelle der ersten Wellenfront des geraden Bereichs
   const early = s.zFlare != null && hasTraktrix(s) && s.zFlare < straight + t;
-  // Ringe nach dem Neigungswinkel (außen dicht, dort ist die Kugel steil): [Δx, Δz, Höhe der Kugel]
-  const disc = early ? linspace(0, Math.PI / 2, 9).flatMap((b, i) => {
-    const rho = t * Math.sin(b), lift = t * Math.cos(b), n = i === 0 ? 1 : 24;
-    return Array.from({ length: n }, (_, k) => [rho * Math.cos(2 * Math.PI * k / n), rho * Math.sin(2 * Math.PI * k / n), lift]);
-  }) : null;
-  // halbe Breite des Luftkanals im Traktrix-Eingang als gleichabständige Tabelle (xWall sucht linear – hier hunderte Abfragen je Punkt)
-  const WIDTHS = 2000;
-  const widths = early && hasTraktrix(s) ? Float64Array.from({ length: WIDTHS + 1 }, (_, i) => xWall(s.zTrans * i / WIDTHS)) : null;
-  const widthAt = z => { const u = z / s.zTrans * WIDTHS, i = Math.min(Math.floor(u), WIDTHS - 1); return widths[i] + (widths[i + 1] - widths[i]) * (u - i); };
-  const heightOf = (x, z) => hAt(heightPosition(s, x, z) - s.zFocus);
-  const behind = (px, pz) => {
-    let best = rt + t;
-    const top = heightOf(Math.abs(px) + t, pz + t);   // höher als dort liegt kein Punkt der Umgebung (Höhe wächst mit |x| und z)
-    for (const [dx, dz, lift] of disc) {
-      if (top + lift <= best) continue;
-      const qz = Math.max(0, pz + dz);
-      let qx = Math.abs(px + dx);
-      if (widths && qz <= s.zTrans) qx = Math.min(qx, widthAt(qz));   // nur Punkte über dem Luftkanal
-      best = Math.max(best, heightOf(qx, qz) + lift);
-    }
-    return best;
-  };
+  const behind = early ? wavefrontEnvelope(s, hAt, rt, t) : null;
 
   return (x, z) => {
     const ax = Math.abs(x);
@@ -308,6 +289,58 @@ function outerHeightField(s, rt, hAt, t) {
 }
 
 const CORNER_COLUMNS = 8;   // Spalten je Eckstreifen über den Seitenwänden (nur Außenkörper)
+
+/**
+ * Außenhöhe über der Grundfläche als Einhüllende über die Wellenfronten: max h(w) + √(t² − d(p, w)²), d = Abstand des Punktes zum Bogen der
+ * Wellenfront mit der Achsenstelle w (an der Wand endet er). Nur Fronten ab der durch den Punkt: die davor sind niedriger und weiter weg.
+ */
+function wavefrontEnvelope(s, hAt, rt, t) {
+  const step = Math.max(t / 40, 0.1);                       // Abstand der Fronten auf der Achse [mm]
+  const fronts = [];                                        // [Achsenstelle, Mittelpunkt z, Radius, Halbwinkel]
+  const add = next => {
+    const prev = fronts[fronts.length - 1];
+    const n = prev ? Math.ceil((next[0] - prev[0]) / step) : 1;
+    for (let k = 1; k <= n; k++) fronts.push(prev ? prev.map((v, i) => v + (next[i] - v) * k / n) : next);
+  };
+  for (let i = 0; i <= 400; i++) {
+    const f = wavefrontAtWall(s, s.zTrans * i / 400);
+    if (!fronts.length || f.zAxis > fronts[fronts.length - 1][0]) add([f.zAxis, f.zCenter, f.radius, f.halfAngle]);
+  }
+  const end = s.zFocus + s.arcR, first = fronts[fronts.length - 1][0];
+  if (end > first) add([end, s.zFocus, end - s.zFocus, s.alpha2]);
+  const last = fronts.length - 1, top = hAt(end - s.zFocus);
+
+  return (px, pz) => {
+    const x = Math.abs(px);
+    // Höhe der Kugel über der Front an der (gebrochenen) Stelle k; −∞, wenn sie den Punkt nicht erreicht
+    const reach = k => {
+      const i = Math.min(Math.floor(k), last - 1), f = k - i, a = fronts[i], b = fronts[i + 1];
+      const w = a[0] + f * (b[0] - a[0]), zc = a[1] + f * (b[1] - a[1]), r = a[2] + f * (b[2] - a[2]), th = a[3] + f * (b[3] - a[3]);
+      const dz = pz - zc;
+      const d = Math.atan2(x, dz) <= th ? Math.abs(Math.hypot(x, dz) - r) : Math.hypot(x - r * Math.sin(th), dz - r * Math.cos(th));
+      return d < t ? hAt(w - s.zFocus) + Math.sqrt(t * t - d * d) : -Infinity;
+    };
+    const w0 = heightPosition(s, x, pz);
+    let lo = 0, hi = last;
+    while (lo < hi) { const mid = (lo + hi) >> 1; fronts[mid][0] < w0 ? (lo = mid + 1) : (hi = mid); }
+    let best = Math.max(rt + t, hAt(w0 - s.zFocus) + t), at = -1;
+    for (let i = Math.max(0, lo - 2), missed = 0; i <= last && top + t > best && missed < 8 / step * t; i++) {
+      const v = reach(i);
+      if (v === -Infinity) { missed++; continue; }
+      missed = 0;
+      if (v > best) { best = v; at = i; }
+    }
+    if (at < 0) return best;
+    let a = Math.max(0, at - 1), b = Math.min(last, at + 1);   // zwischen den Nachbarfronten nachsuchen
+    for (let n = 0; n < 24; n++) {
+      const m1 = a + (b - a) / 3, m2 = b - (b - a) / 3;
+      const v1 = reach(m1), v2 = reach(m2);
+      best = Math.max(best, v1, v2);
+      v1 < v2 ? (a = m1) : (b = m2);
+    }
+    return best;
+  };
+}
 
 /**
  * Grundfläche des Eingangs zwischen Throat-Linie B (unten) und Naht-Bogen T (oben), seitlich
@@ -345,24 +378,36 @@ function coons(B, T, L, R, us, vs) {
   }));
 }
 
-const ROW_RISE = 1.5;   // größter Höhenunterschied zwischen zwei Eingangszeilen [mm]
-const ROW_SPLIT = 12;    // höchstens so viele Teile je Konturstück
+const ROW_RISE = 2;      // größter Höhenunterschied zwischen zwei Eingangszeilen [mm]
+const ROW_MIN = 0.1;     // kürzestes geteiltes Konturstück [mm]
 
 /**
- * Konturstücke teilen, über denen der Deckel stark steigt (Aufweitung schon im Eingang, z.B. bei langer Traktrix): sonst schneiden die Sehnen
- * der wenigen Zeilen weit in die Rundung, und die Wand wurde stellenweise viel dünner als eingestellt. Ebener Eingang: unverändert.
+ * Konturstücke halbieren, bis der Deckel zwischen zwei Eingangszeilen höchstens ROW_RISE steigt (Aufweitung schon im Eingang, z.B. bei langer
+ * Traktrix). Nach dem tatsächlichen Verlauf, nicht nach den Enden: die Höhe springt innerhalb eines Stücks oft erst ganz am Schluss – gleichmäßig
+ * geteilt blieben dort Knicke über 40°. us: Zeilenparameter nach den ursprünglichen Punkten (die Form der Zeilen hängt daran; nach der
+ * Zeilennummer gezählt, sprang sie in den verdichteten Stücken sichtbar). Ebener Eingang: unverändert, us = null.
  */
 function refineRise({ pts, kloStart }, height) {
-  const out = [pts[0]];
+  const out = [pts[0]], index = [0];
   let start = kloStart;
   for (let i = 1; i < pts.length; i++) {
     const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
-    const n = Math.max(1, Math.min(ROW_SPLIT, Math.ceil(Math.abs(height(bx, bz) - height(ax, az)) / ROW_RISE)));
-    for (let k = 1; k < n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+    const at = f => [ax + (bx - ax) * f, az + (bz - az) * f];
+    const split = (f0, h0, f1, h1) => {
+      const f = (f0 + f1) / 2, h = height(...at(f));
+      if ((Math.abs(h - h0) <= ROW_RISE / 2 && Math.abs(h1 - h) <= ROW_RISE / 2) || (f1 - f0) * Math.hypot(bx - ax, bz - az) < 2 * ROW_MIN) return;
+      split(f0, h0, f, h);
+      out.push(at(f));
+      index.push(i - 1 + f);
+      split(f, h, f1, h1);
+    };
+    split(0, height(ax, az), 1, height(bx, bz));
     out.push(pts[i]);
+    index.push(i);
     if (i === kloStart) start = out.length - 1;
   }
-  return { pts: out, kloStart: start };
+  const us = out.length > pts.length ? index.map(k => k / (pts.length - 1)) : null;
+  return { pts: out, kloStart: start, us };
 }
 
 const MIN_ROW_GAP = 1e-3;   // [mm]
@@ -397,7 +442,7 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
   const corner = t > 0 ? CORNER_COLUMNS : 0;
 
   // Naht zwischen Traktrix-Grundfläche und Rest: Kreis um den Fokus durch das Konturende
-  let { pts: contour, kloStart } = s.ellipse ? contourRight(s, rt, t, axial, zStart) : refineRise(contourRight(s, rt, t, axial, zStart), height);   // Ellipse: eigener Querschnitt, dort schadete die Teilung
+  let { pts: contour, kloStart, us: rowUs = null } = s.ellipse ? contourRight(s, rt, t, axial, zStart) : refineRise(contourRight(s, rt, t, axial, zStart), height);   // Ellipse: eigener Querschnitt, dort schadete die Teilung
   const end = contour[contour.length - 1];
   let lensLike = contour.length === 1;
   // Außen mit rundem Throat: eine sehr kurze Kontur vor der geraden Wand (kurze Traktrix, dicke
@@ -430,10 +475,11 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
   // der versetzte Übergangspunkt vor dem Throat liegt): Zwischenzeilen für die Rundung
   if ((rounding || (outerRound && t > 0)) && lensLike) while (side.length < MORPH_LENS_ROWS + 1) side.splice(1, 0, side[side.length - 1]);
   const x0 = side[0][0];
+  const us = rowUs?.length === side.length ? rowUs : linspace(0, 1, side.length - 1);   // Zeilenparameter des Eingangs
   const throat = linspace(-x0, x0, nCols).map(x => [x, zStart]);
   const entrance = rounding
-    ? rounding.entrance(side, x0, zStart, rSeam)
-    : { plan: entranceLoft(throat, arc, side.map(([x, z]) => [-x, z]), side, linspace(0, 1, side.length - 1)) };
+    ? rounding.entrance(side, x0, zStart, rSeam, us)
+    : { plan: entranceLoft(throat, arc, side.map(([x, z]) => [-x, z]), side, us) };
   // Außenkörper mit rundem Throat: Zeilen um R = r + e eingerückt (outerRows), die Naht folgt unten
   const outer = outerRound && t > 0 ? outerRows(s, rt, outerRound, side, t, lensLike) : null;
   let entranceTop = outer ? null : lift(entrance.plan);
@@ -479,7 +525,7 @@ function body(s, rt, t, height, fillet, res, zStart = 0, morph = null, outerRoun
     // ist die erste Zeile des geraden Bereichs (gleicher Wandpunkt → gleicher Radius)
     const last = entrance.plan.length - 1;
     const seam = [...cornerR[0].map(([x, z]) => [-x, z]).reverse().slice(0, -1), ...sector[0], ...cornerR[0].slice(1)];
-    entrance.corners = entrance.plan.map((row, i) => i === last ? sectorCorners[0] : outer.insetRow(row, side[i], corner, sectorCorners[0], i / last, lensLike));
+    entrance.corners = entrance.plan.map((row, i) => i === last ? sectorCorners[0] : outer.insetRow(row, side[i], corner, sectorCorners[0], us[i], lensLike));
     entrance.plan = entrance.plan.map((row, i) => i === last ? seam : entrance.corners[i].row);
     entranceTop = lift(entrance.plan);
     // Zeilen am selben Wandpunkt wie die Naht (Linse) oder auf der kurzen Sehne davor: Unterkante der
@@ -568,14 +614,14 @@ function roundedRows(s, morph, polar, centerPhis) {
    * Wandpunkt side[i] (wie entranceLoft, aber stetig im Spaltenparameter v ∈ [0, 1]). Die letzte
    * Zeile ist die Naht selbst – exakt dieselbe wie die erste des geraden Bereichs.
    */
-  const entrance = (side, x0, zStart, rSeam) => {
+  const entrance = (side, x0, zStart, rSeam, us) => {
     const nCols = centerPhis.length - 1, last = side.length - 1;
     const B = v => [-x0 + 2 * x0 * v, zStart];
     const T = v => polar(rSeam, -a + 2 * a * v);
     const plan = [], corners = [];
     side.forEach((P, i) => {
       if (i === last) { const row = sectorRow(rSeam); plan.push(row.plan); corners.push(row.corner); return; }
-      const u = i / last, b1 = B(1), t1 = T(1);
+      const u = us[i], b1 = B(1), t1 = T(1);
       const ex = (1 - u) * b1[0] + u * t1[0], ez = (1 - u) * b1[1] + u * t1[1];
       const sx = i === 0 ? 1 : P[0] / ex, dz = i === 0 ? 0 : P[1] - ez;
       const rowAt = v => { const b = B(v), tt = T(v); return [((1 - u) * b[0] + u * tt[0]) * sx, (1 - u) * b[1] + u * tt[1] + dz]; };

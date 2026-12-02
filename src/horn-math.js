@@ -772,6 +772,9 @@ const denseClothoid = s => {
   return denseClothoids.get(s.clothoid);
 };
 
+/** Wellenfront zum Wandpunkt bei zWall (siehe wavefrontAt). */
+export const wavefrontAtWall = (s, zWall) => wavefrontAt(s, zWall, denseClothoid(s));
+
 /** Bogenlänge der Wand vom Throat bis zum Wandpunkt bei zWall [mm]. */
 export function wallArcLength(s, zWall) {
   return wavefrontAt(s, zWall, denseClothoid(s)).sWall;
