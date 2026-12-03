@@ -148,13 +148,14 @@ export const raumeckeEndX = (s, dw, dh) => dw / 2 + (s.zApex + dh);
  * Punkte, die die Draufsicht zeichnet und die über die Maße hinausragen könnten [x, z] (mm):
  * Treiber, Mund, Raumecke, Außenkontur der Schale, Flansch.
  */
-export function topViewOutline({ s, dw, dh, showRaumecke, flange, shellOuter }) {
+export function topViewOutline({ s, dw, dh, showRaumecke, flange, shellOuter, mouthFlange = null }) {
   const pts = [];
   for (const sx of [1, -1]) {
     pts.push([sx * dw / 2, -dh], [sx * dw / 2, 0], [sx * s.xMouth, s.zMouth]);
     if (showRaumecke) pts.push([sx * raumeckeEndX(s, dw, dh), s.zApex]);
     for (const [x, z] of shellOuter ?? []) pts.push([sx * x, z]);
     if (flange) pts.push([sx * flange.diameter / 2, 0], [sx * flange.diameter / 2, flange.thickness]);
+    if (mouthFlange) pts.push([sx * mouthFlange.halfW, mouthFlange.z0], [sx * mouthFlange.halfW, mouthFlange.z1]);
   }
   pts.push([0, s.round ? s.zMouth : s.zApex], [0, showRaumecke ? s.hatTipZ : 0]);
   return pts;
@@ -167,7 +168,7 @@ export function topViewOutline({ s, dw, dh, showRaumecke, flange, shellOuter }) 
  *   unten: Mundbreite.
  * @param toX, toY  Abbildung mm → Bildschirm (x, z)
  */
-export function topViewDims({ s, rt, dw, dh, L, showRaumecke, flange, shellOuter, toX, toY }) {
+export function topViewDims({ s, rt, dw, dh, L, showRaumecke, flange, shellOuter, mouthFlange = null, toX, toY }) {
   const cx = toX(0), hat = [cx, toY(s.hatTipZ)];
   const dims = [
     // L beginnt mit Raumecke an der Hut-Spitze, ohne am Flansch (Throat-Ebene): an der Ecke der Treiberfront auf der Seite des Maßes
@@ -179,6 +180,8 @@ export function topViewDims({ s, rt, dw, dh, L, showRaumecke, flange, shellOuter
     { id: "mouth", side: "bottom", p1: [toX(-s.xMouth), toY(s.zMouth)], p2: [toX(s.xMouth), toY(s.zMouth)],
       color: COLOR.dim, label: `${(2 * s.xMouth).toFixed(0)} mm` },
   ];
+  if (mouthFlange) dims.push({ id: "mouthFlange", side: "bottom", p1: [toX(-mouthFlange.halfW), toY(mouthFlange.z1)], p2: [toX(mouthFlange.halfW), toY(mouthFlange.z1)],
+    color: COLOR.flansch, label: `${(2 * mouthFlange.halfW).toFixed(0)} mm` });
   if (showRaumecke) dims.push({ id: "hat", side: "right", p1: hat, p2: [toX(dw / 2), toY(-dh)], color: COLOR.raum, label: `${(dw / 2).toFixed(0)} mm` });
   if (hasClothoid(s)) {
     const [xa, za] = s.clothoid.start;
@@ -190,8 +193,10 @@ export function topViewDims({ s, rt, dw, dh, L, showRaumecke, flange, shellOuter
   if (hasTraktrix(s)) {
     dims.push({ id: "entrance", side: "right", p1: [toX(rt), toY(0)], p2: [cx, toY(s.zInnerApex)], color: COLOR.trak, label: `${s.zInnerApex.toFixed(0)} mm` });
   }
-  const edges = edgesOf(topViewOutline({ s, dw, dh, showRaumecke, flange, shellOuter }).map(([x, z]) => [toX(x), toY(z)]));
-  return { dims: layoutDims(dims, edges), edges };
+  // rundes Horn: ohne Treiberabmessungen (dw = dh = 0), deren Maße entfallen
+  const used = s.round ? dims.filter(d => d.id !== "dw" && d.id !== "dh") : dims;
+  const edges = edgesOf(topViewOutline({ s, dw, dh, showRaumecke, flange, shellOuter, mouthFlange }).map(([x, z]) => [toX(x), toY(z)]));
+  return { dims: layoutDims(used, edges), edges };
 }
 
 /**

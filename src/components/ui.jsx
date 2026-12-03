@@ -13,20 +13,35 @@ const chevron = open => (
   <span aria-hidden style={{ display: "inline-block", fontSize: 9, color: UI.faint, transition: "transform 0.15s", transform: open ? "rotate(90deg)" : "none" }}>▶</span>
 );
 
+/** Runder Info-Knopf (i), der einen Erklärtext ein- und ausblendet. */
+function InfoButton({ open, onClick, style }) {
+  const tr = useT();
+  return (
+    <button type="button" onClick={onClick} aria-expanded={open} aria-label={tr("ui.info")} title={tr("ui.info")}
+      style={{
+        width: 16, height: 16, padding: 0, borderRadius: "50%", flexShrink: 0, cursor: "pointer", fontSize: 10, lineHeight: "14px",
+        fontFamily: FONT, fontStyle: "italic", letterSpacing: 0, color: open ? UI.accent : UI.faint, background: "none",
+        border: `1px solid ${open ? UI.accent : UI.borderControl}`, ...style,
+      }}>i</button>
+  );
+}
+
 /**
  * Karte der Seitenleiste. Mit id ist sie über die Überschrift einklappbar; der Zustand wird
- * gespeichert (Einstellung "open.<id>").
+ * gespeichert (Einstellung "open.<id>"). info: Erklärtext hinter einem Info-Knopf neben der Überschrift.
  */
-export function Card({ title, id, children }) {
+export function Card({ title, id, info, children }) {
   return id
-    ? <CollapsibleCard title={title} id={id}>{children}</CollapsibleCard>
+    ? <CollapsibleCard title={title} id={id} info={info}>{children}</CollapsibleCard>
     : <CardFrame>{title && <SectionTitle>{title}</SectionTitle>}{children}</CardFrame>;
 }
 
-function CollapsibleCard({ title, id, children }) {
+function CollapsibleCard({ title, id, info, children }) {
   const [open, setOpen] = usePersistentState("open." + id, true);
+  const [infoOpen, setInfoOpen] = useState(false);
   return (
     <CardFrame closed={!open}>
+      <div style={{ position: "relative" }}>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{
         display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%",
         padding: 0, margin: open ? "0 0 10px" : 0, background: "none", border: "none", cursor: "pointer",
@@ -34,6 +49,9 @@ function CollapsibleCard({ title, id, children }) {
         <SectionTitle style={{ margin: 0 }}>{title}</SectionTitle>
         {chevron(open)}
       </button>
+      {open && info && <InfoButton open={infoOpen} onClick={() => setInfoOpen(o => !o)} style={{ position: "absolute", right: 20, top: -1 }} />}
+      </div>
+      {open && info && infoOpen && <Note>{info}</Note>}
       {open && children}
     </CardFrame>
   );
@@ -57,10 +75,16 @@ export function SectionTitle({ children, style }) {
 /**
  * Unterabschnitt einer Karte mit kleiner Überschrift. Mit id einklappbar (Zustand gespeichert,
  * Standard zu, falls defaultOpen = false). first: direkt unter der Kartenüberschrift, ohne Trennlinie.
+ * info: Erklärtext hinter einem Info-Knopf neben der Überschrift.
  */
-export function Group({ title, id, defaultOpen = true, first, children }) {
-  if (id) return <CollapsibleGroup title={title} id={id} defaultOpen={defaultOpen}>{children}</CollapsibleGroup>;
-  return <div style={first ? undefined : GROUP_FRAME}><div style={{ ...GROUP_HEADING, marginBottom: 8 }}>{title}</div>{children}</div>;
+export function Group({ title, id, defaultOpen = true, first, info, children }) {
+  if (id) return <CollapsibleGroup title={title} id={id} defaultOpen={defaultOpen} info={info}>{children}</CollapsibleGroup>;
+  return (
+    <div style={first ? undefined : GROUP_FRAME}>
+      <GroupHeading info={info}><span style={GROUP_HEADING}>{title}</span></GroupHeading>
+      {children}
+    </div>
+  );
 }
 
 // Unterabschnitt: dünne Trennlinie darüber, damit er sich von den Reglern davor absetzt
@@ -68,15 +92,29 @@ const GROUP_FRAME = { marginTop: 4, paddingTop: 10, borderTop: `1px solid ${UI.b
 
 const GROUP_HEADING = { fontSize: 10, color: UI.faint, letterSpacing: "0.1em", fontFamily: FONT };
 
-function CollapsibleGroup({ title, id, defaultOpen, children }) {
+/** Überschriftenzeile eines Unterabschnitts mit Info-Knopf; der Text erscheint darunter. */
+function GroupHeading({ info, children }) {
+  const [infoOpen, setInfoOpen] = useState(false);
+  return <>
+    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, minHeight: 16 }}>
+      {children}
+      {info && <InfoButton open={infoOpen} onClick={() => setInfoOpen(o => !o)} />}
+    </div>
+    {info && infoOpen && <Note>{info}</Note>}
+  </>;
+}
+
+function CollapsibleGroup({ title, id, defaultOpen, info, children }) {
   const [open, setOpen] = usePersistentState("open." + id, defaultOpen);
   return (
     <div style={GROUP_FRAME}>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{
-        display: "flex", alignItems: "center", gap: 6, padding: 0, margin: "0 0 8px", background: "none", border: "none", cursor: "pointer",
-      }}>
-        {chevron(open)}<span style={GROUP_HEADING}>{title}</span>
-      </button>
+      <GroupHeading info={open ? info : null}>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{
+          display: "flex", alignItems: "center", gap: 6, padding: 0, margin: 0, background: "none", border: "none", cursor: "pointer",
+        }}>
+          {chevron(open)}<span style={GROUP_HEADING}>{title}</span>
+        </button>
+      </GroupHeading>
       {open && children}
     </div>
   );
@@ -214,12 +252,10 @@ function Stepper({ onStep, label }) {
 }
 
 /**
- * Ein/Aus-Schalter; die ganze Zeile ist klickbar und per Tastatur bedienbar. hint erscheint immer darunter;
- * info nur auf Wunsch: ein Info-Knopf (ⓘ) hinter der Beschriftung blendet den Text darunter ein und aus
- * (für längere Erklärungen, die sonst Platz brauchen und ablenken).
+ * Ein/Aus-Schalter; die ganze Zeile ist klickbar und per Tastatur bedienbar. info: ein Info-Knopf (i)
+ * hinter der Beschriftung blendet den Erklärtext darunter ein und aus.
  */
-export function Toggle({ label, checked, onChange, hint, info }) {
-  const tr = useT();
+export function Toggle({ label, checked, onChange, info }) {
   const [infoOpen, setInfoOpen] = useState(false);
   const switchButton = (
       <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
@@ -243,15 +279,9 @@ export function Toggle({ label, checked, onChange, hint, info }) {
       {info
         ? <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 8px" }}>
             {switchButton}
-            <button type="button" onClick={() => setInfoOpen(o => !o)} aria-expanded={infoOpen} aria-label={tr("ui.info")} title={tr("ui.info")}
-              style={{
-                width: 16, height: 16, padding: 0, borderRadius: "50%", flexShrink: 0, cursor: "pointer", fontSize: 10, lineHeight: "14px",
-                fontFamily: FONT, fontStyle: "italic", color: infoOpen ? UI.accent : UI.faint, background: "none",
-                border: `1px solid ${infoOpen ? UI.accent : UI.borderControl}`,
-              }}>i</button>
+            <InfoButton open={infoOpen} onClick={() => setInfoOpen(o => !o)} />
           </div>
         : switchButton}
-      {hint && <Note underToggle>{hint}</Note>}
       {info && infoOpen && <Note underToggle>{info}</Note>}
     </>
   );

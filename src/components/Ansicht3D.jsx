@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { COLOR, FONT, UI } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
+import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
 const SECTION_COLOR = { traktrix: COLOR.trak, klothoide: COLOR.klo, linear: COLOR.horn, rim: COLOR.wand, flansch: COLOR.flansch, lamellen: COLOR.lamelle };
 
@@ -32,7 +33,7 @@ function sceneMaterials() {
       }),
       grid: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }),
     }])),
-    driver: new THREE.MeshStandardMaterial({ color: COLOR.driv }),
+    driver: new THREE.MeshStandardMaterial({ color: COLOR.driv, side: THREE.DoubleSide }),   // angeschnitten sieht man hinein
     corner: new THREE.MeshStandardMaterial({
       color: COLOR.raum, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false,
     }),
@@ -109,13 +110,13 @@ function axisGizmo() {
   }
   const size = new THREE.Vector2();
   return {
-    draw(renderer, view) {
+    draw(renderer, view, lift = 0) {
       camera.quaternion.copy(view.quaternion);
       camera.position.set(0, 0, 5).applyQuaternion(view.quaternion);
       renderer.getSize(size);
       renderer.autoClear = false;              // das Bild der Hauptszene bleibt stehen
       renderer.clearDepth();
-      renderer.setViewport(4, 4, GIZMO_SIZE, GIZMO_SIZE);
+      renderer.setViewport(4, 4 + lift, GIZMO_SIZE, GIZMO_SIZE);       // lift: über der Schnitt-Leiste
       renderer.render(scene, camera);
       renderer.setViewport(0, 0, size.x, size.y);
       renderer.autoClear = true;
@@ -252,18 +253,110 @@ function disposeGroup(group) {
   group.traverse(o => o.geometry?.dispose());
 }
 
+const FOV = 35;                                   // senkrechter Bildwinkel der perspektivischen Kamera [°]
+const TAN_HALF = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+
+/**
+ * Ausschnitt der parallelen Projektion: half ist die halbe Länge der kürzeren Bildseite in mm. So bleibt das Eingepasste auch sichtbar,
+ * wenn sich das Seitenverhältnis erst nach dem Einpassen einstellt oder ändert (Fenster, Vollbild).
+ */
+function setExtent(camera, half, aspect) {
+  const v = half / Math.min(1, aspect);
+  camera.userData.half = half;
+  camera.left = -v * aspect;
+  camera.right = v * aspect;
+  camera.top = v;
+  camera.bottom = -v;
+  camera.updateProjectionMatrix();
+}
+
+const PANEL_LIFT = 86;   // Höhe der Schnitt-Leiste unten [px]: so weit rückt das Koordinatenkreuz hoch
+
+/** Gespeicherter Zustand einer Schnittebene: an/aus, Tiefe als Anteil der Ausdehnung (bleibt beim Ändern des Horns sinnvoll), Seite. */
+function useCutAxis(axis) {
+  const [on, setOn] = usePersistentState(`view3d.cut${axis}`, false);
+  const [depth, setDepth] = usePersistentState(`view3d.cut${axis}Depth`, 0);   // 0: nichts weggeschnitten
+  const [flip, setFlip] = usePersistentState(`view3d.cut${axis}Flip`, false);
+  return { on, setOn, depth, setDepth, flip, setFlip };
+}
+
+/** Leiste unten in der Ansicht: je Achse Ebene an/aus, Tiefe und welche Seite wegfällt. */
+function SectionPanel({ cuts, bounds, tr }) {
+  return (
+    <div onPointerDown={e => e.stopPropagation()} style={{
+      position: "absolute", left: 6, right: 6, bottom: 6, maxWidth: 360, marginLeft: "auto", zIndex: 10, padding: "6px 8px",
+      background: UI.overlay, border: `1px solid ${UI.borderControl}`, borderRadius: 6, display: "flex", flexDirection: "column", gap: 2,
+    }}>
+      {CUT_AXES.map(axis => {
+        const c = cuts[axis];
+        return (
+          <div key={axis} style={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr) 58px 28px", alignItems: "center", gap: 6 }}>
+            <ViewButton active={c.on} onClick={() => c.setOn(v => !v)} title={tr("view.sectionAxis", { axis })}>{axis}</ViewButton>
+            <input type="range" min={0} max={1000} step={1} value={Math.round(c.depth * 1000)} aria-label={tr("view.sectionAxis", { axis })}
+              onChange={e => { c.setDepth(Number(e.target.value) / 1000); c.setOn(true); }}
+              style={{ width: "100%", margin: 0, accentColor: UI.accent, opacity: c.on ? 1 : 0.45 }} />
+            <span style={{ fontSize: 10, color: c.on ? UI.text : UI.faint, fontFamily: FONT, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+              {cutPlane(axis, c, bounds).depth.toFixed(0)} mm
+            </span>
+            <ViewButton active={c.flip} onClick={() => c.setFlip(v => !v)} title={tr("view.sectionFlip")}>⇄</ViewButton>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Kamera so setzen, dass das Horn schräg von vorn oben vollständig zu sehen ist. */
-function frame(camera, controls, object) {
-  const sphere = new THREE.Box3().setFromObject(object).getBoundingSphere(new THREE.Sphere());
+function frame(t) {
+  const { camera, controls } = t;
+  const sphere = new THREE.Box3().setFromObject(t.horn).getBoundingSphere(new THREE.Sphere());
   // Abstand mit Reserve: durch die Perspektive wirken die kameranahen Mundecken größer
-  const dist = sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.45;
+  const dist = sphere.radius / Math.sin(THREE.MathUtils.degToRad(FOV / 2)) * 1.45;
   const dir = new THREE.Vector3(0.8, 1.0, 1.2).normalize();
+  t.radius = sphere.radius;
   controls.target.copy(sphere.center);
   camera.position.copy(sphere.center).addScaledVector(dir, dist);
-  camera.near = dist / 100;
-  camera.far = dist * 10;
-  camera.updateProjectionMatrix();
+  camera.zoom = 1;
+  if (camera.isOrthographicCamera) {
+    camera.near = -dist * 10;                    // parallel: der Kameraabstand zählt nicht, nichts darf abgeschnitten werden
+    camera.far = dist * 10;
+    setExtent(camera, sphere.radius * 1.1, t.aspect);
+  } else {
+    camera.near = dist / 100;
+    camera.far = dist * 10;
+    camera.updateProjectionMatrix();
+  }
   controls.update();
+}
+
+/**
+ * Zwischen perspektivischer und paralleler Kamera wechseln: Blickrichtung und Größe am Drehpunkt bleiben.
+ */
+function setProjection(t, parallel) {
+  const from = t.camera, to = parallel ? t.cameras.parallel : t.cameras.perspective;
+  if (from === to) return;
+  const offset = from.position.clone().sub(t.controls.target);
+  const dist = offset.length();
+  t.camera = to;
+  t.controls.object = to;
+  if (dist > 0 && t.framed) {
+    // halbe Bildhöhe am Drehpunkt [mm]
+    const half = from.isOrthographicCamera ? (from.top - from.bottom) / 2 / from.zoom : dist * TAN_HALF;
+    to.zoom = 1;
+    if (parallel) {
+      to.position.copy(from.position);
+      to.near = -dist * 10;
+      to.far = dist * 10;
+      setExtent(to, half * Math.min(1, t.aspect), t.aspect);
+    } else {
+      const d = half / TAN_HALF;
+      to.position.copy(t.controls.target).addScaledVector(offset.normalize(), d);
+      to.near = d / 100;
+      to.far = d + 20 * t.radius;
+      to.updateProjectionMatrix();
+    }
+    t.controls.update();
+  }
 }
 
 /**
@@ -285,16 +378,22 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
   const [showDriver, setShowDriver] = usePersistentState("view3d.driver", true);
   const [showCorner, setShowCorner] = usePersistentState("view3d.corner", true);
   const [showCentroid, setShowCentroid] = usePersistentState("view3d.centroid", true);
+  const [parallel, setParallel] = usePersistentState("view3d.parallel", false);   // technische Ansicht ohne Fluchtpunkte
+  const [cutPanel, setCutPanel] = usePersistentState("view3d.cutPanel", false);
+  const cuts = { X: useCutAxis("X"), Y: useCutAxis("Y"), Z: useCutAxis("Z") };
 
   const meshInput = useMemo(() => s ? {
     s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, morph,
     flange: wall > 0 ? flange : null, vanes, sections: Object.keys(SECTION_COLOR),
   } : null, [s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, flange, morph, vanes]);
   const sections = useMeshWorker(meshInput);
+  const bounds = useMemo(() => cutBounds(sections), [sections]);
+  const cutKey = JSON.stringify(CUT_AXES.map(a => [cuts[a].on, cuts[a].depth, cuts[a].flip]));
 
   // Szene, Kamera, Renderer und Steuerung einmalig anlegen
   useEffect(() => {
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });   // Stencil: Schnittflächen
+    renderer.localClippingEnabled = true;
     renderer.setPixelRatio(window.devicePixelRatio);
     containerRef.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
@@ -303,23 +402,27 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     const sun = new THREE.DirectionalLight(0xffffff, 1.4);
     sun.position.set(1, 2, 1.5);
     scene.add(sun);
-    const camera = new THREE.PerspectiveCamera(35, 1, 1, 10000);
-    const controls = new OrbitControls(camera, renderer.domElement);
+    const cameras = { perspective: new THREE.PerspectiveCamera(FOV, 1, 1, 10000), parallel: new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000) };
+    const controls = new OrbitControls(cameras.perspective, renderer.domElement);
     // Zeichnen nur bei Bedarf (Kamerabewegung, Geometrie, Größe, Darstellung) statt Dauerschleife
     // Anforderungen innerhalb eines Bildes werden zu einem Zeichenvorgang zusammengefasst
     const gizmo = axisGizmo();
     let frameId = 0;
     const render = () => {
-      if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; renderer.render(scene, camera); gizmo.draw(renderer, camera); });
+      if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; const { camera, gizmoLift } = three.current; renderer.render(scene, camera); gizmo.draw(renderer, camera, gizmoLift); });
     };
     controls.addEventListener("change", render);
     const materials = sceneMaterials();
-    three.current = { renderer, scene, camera, controls, render, materials, horn: null, reference: null, conflicts: null, framed: false };
+    const clipped = [...Object.values(materials.sections).flatMap(Object.values), materials.driver, materials.corner, materials.conflict, materials.conflictLine];
+    const cut = createSectionCut(COLOR.wand, clipped);
+    scene.add(cut.group);
+    three.current = { cut, gizmoLift: 0, renderer, scene, cameras, camera: cameras.perspective, controls, render, materials, aspect: 1, radius: 1, horn: null, reference: null, conflicts: null, framed: false };
     return () => {
       cancelAnimationFrame(frameId);
       controls.removeEventListener("change", render);
       controls.dispose();
       for (const g of [three.current.horn, three.current.reference, three.current.conflicts]) if (g) disposeGroup(g);
+      cut.dispose();
       disposeMaterials(materials);
       gizmo.dispose();
       renderer.dispose();
@@ -333,10 +436,20 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     const t = three.current;
     if (!t || w < 10 || h < 10) return;
     t.renderer.setSize(w, h);
-    t.camera.aspect = w / h;
-    t.camera.updateProjectionMatrix();
+    t.aspect = w / h;
+    t.cameras.perspective.aspect = t.aspect;
+    t.cameras.perspective.updateProjectionMatrix();
+    setExtent(t.cameras.parallel, t.cameras.parallel.userData.half ?? 1, t.aspect);
     t.render();
   }, [w, h]);
+
+  // Projektion umschalten
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    setProjection(t, parallel);
+    t.render();
+  }, [parallel]);
 
   const replace = (t, key, group) => {
     if (t[key]) { t.scene.remove(t[key]); disposeGroup(t[key]); }
@@ -353,7 +466,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     const t = three.current;
     if (!t) return;
     replace(t, "horn", sections && hornGroup(sections, t.materials));
-    if (t.horn && !t.framed) { frame(t.camera, t.controls, t.horn); t.framed = true; }
+    if (t.horn && !t.framed) { frame(t); t.framed = true; }
     t.render();
   }, [sections]);
 
@@ -397,28 +510,43 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     t.render();
   }, [sections, referenceKey, centroidKey, wireframe, showDriver, showCorner, showCentroid]);
 
+  // Schnittebenen; gefüllte Schnittflächen nur bei der Schale (ein geschlossener Körper) und nicht im Gitterbild
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    // geschnitten wird nur, solange der Schnitt angewählt ist; die Einstellungen je Achse bleiben für das nächste Mal
+    const values = Object.fromEntries(CUT_AXES.map(a => [a, cutPlane(a, { ...cuts[a], on: cutPanel && cuts[a].on }, bounds)]));
+    t.cut.update(t.horn, values, bounds, wall > 0 && !wireframe);
+    t.gizmoLift = cutPanel ? PANEL_LIFT : 0;
+    t.render();
+  }, [sections, bounds, cutKey, cutPanel, wireframe, wall]);   // eslint-disable-line react-hooks/exhaustive-deps -- cutKey fasst die Ebenen zusammen
+
   const resetView = () => {
     const t = three.current;
-    if (t?.horn) { frame(t.camera, t.controls, t.horn); t.render(); }
+    if (t?.horn) { frame(t); t.render(); }
   };
 
   return (
     <div ref={containerRef} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
       {/* Kopfzeile: Titel links (kürzt mit …), Knöpfe rechts neben dem Vollbild-Knopf */}
-      <div style={{ position: "absolute", top: 6, left: 12, right: 36, zIndex: 10, display: "flex", alignItems: "center", gap: 8, pointerEvents: "none" }}>
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 9, color: COLOR.text, fontFamily: FONT, letterSpacing: "0.12em" }}>
+      <div style={{ position: "absolute", top: 6, left: 12, right: 36, zIndex: 10, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
+        <span style={{ flex: 1, minWidth: 0, lineHeight: "24px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 9, color: COLOR.text, fontFamily: FONT, letterSpacing: "0.12em" }}>
           {wall > 0 ? tr("view.3dShell", { mm: wall }) : tr("view.3dAir")}
         </span>
-        <div style={{ display: "flex", gap: 4, flexShrink: 0, pointerEvents: "auto" }}>
+        {/* in schmalen Fenstern brechen die Knöpfe um, statt unter den Vollbild-Knopf zu laufen */}
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0, pointerEvents: "auto" }}>
           <ViewButton active={wireframe} onClick={() => setWireframe(v => !v)} title={tr("view.gridTitle")}>{tr("view.grid")}</ViewButton>
           <ViewButton active={showDriver} onClick={() => setShowDriver(v => !v)} title={tr("view.showDriverTitle")}>{tr("view.showDriver")}</ViewButton>
           {/* ohne Wandstärke gibt es keinen Schwerpunkt: Knopf ausgegraut statt ausgeblendet */}
           <ViewButton active={!!centroid && showCentroid} disabled={!centroid} onClick={() => setShowCentroid(v => !v)}
             title={centroid ? tr("view.showCentroidTitle") : tr("view.centroidNeedsWall")}>{tr("view.showCentroid")}</ViewButton>
           {showRaumecke && <ViewButton active={showCorner} onClick={() => setShowCorner(v => !v)} title={tr("view.showCornerTitle")}>{tr("view.showCorner")}</ViewButton>}
+          <ViewButton active={parallel} onClick={() => setParallel(v => !v)} title={tr("view.parallelTitle")}>{tr("view.parallel")}</ViewButton>
+          <ViewButton active={cutPanel} onClick={() => setCutPanel(v => !v)} title={tr("view.sectionTitle")}>{tr("view.section")}</ViewButton>
           <ViewButton onClick={resetView} title={tr("view.resetView")}>{tr("view.reset")}</ViewButton>
         </div>
       </div>
+      {cutPanel && s && <SectionPanel cuts={cuts} bounds={bounds} tr={tr} />}
       {!s && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: COLOR.trans, fontSize: 12, fontFamily: FONT }}>{tr("view.invalid")}</div>}
     </div>
   );

@@ -16,7 +16,8 @@ import {
   innerWall, contourRight, zipper, ring, resOf, TRAK_MIN_STEP, DEFAULT_RES, resolveFlange, flangeSurfaces, flangeRounds,
 } from "./horn-mesh.js";
 import { flangeRibs } from "./flange-ribs.js";
-import { rimEnd, rimDelta } from "./rim.js";
+import { rimEnd, rimDelta, clipAt, mouthFlangeThickness } from "./rim.js";
+import { mouthFlangeSurfaces, resolveMouthFlange } from "./mouth-flange.js";
 
 /** Winkel der Spalten um die Achse: steps Schritte je Viertel (q = 0 … 3), von 0 bis 2π. */
 const quadrantAngles = (q, steps) => Array.from({ length: steps + 1 }, (_, j) => Math.PI / 2 * (q * steps + j) / steps);
@@ -110,20 +111,22 @@ function roundOuterBody(s, rt, t, res, zStart) {
   const { pts, kloStart } = contourRight(s, rt, t, axial, zStart);
   // Außenkante der Stirnfläche: senkrecht zur Wand (Standard), in der Mundebene oder unter einem Winkel (rim.js); die Außenparallele beginnt am letzten Punkt der Kontur
   const E = rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1]);
-  const points = [...pts, E];
+  // Mundflansch: die Wand endet eben an der Rückseite der Platte
+  const points = s.mouthFlange ? clipAt([...pts, E], s.zMouth - mouthFlangeThickness(s.mouthFlange, s.zMouth, zStart), s.alpha2) : [...pts, E];
   // Abschnitte: Klothoide ab kloStart, die Gerade beginnt am letzten Punkt der Kontur; ohne Klothoide ist alles
   // Traktrix bis zur Geraden (oder nur die Gerade, wenn es keine Traktrix gibt oder sie schon vorbei ist)
-  const lineStart = Math.max(0, pts.length - 1);
-  const surfaces = wallSurfaces(points, lineStart, kloStart, steps, "outer.", radialOut);
+  const lineStart = Math.min(Math.max(0, pts.length - 1), points.length - 1);
+  const surfaces = wallSurfaces(points, lineStart, kloStart !== null && kloStart < lineStart ? kloStart : null, steps, "outer.", radialOut);
   const first = points[0];
   const throatRing = ring(0, 0, first[0], first[1], 4 * steps);
-  return { surfaces, throatLoop: [...throatRing, throatRing[0]], mouthEdge: E, start: first };
+  return { surfaces, throatLoop: [...throatRing, throatRing[0]], mouthEdge: s.mouthFlange ? points[points.length - 1] : E, start: first };
 }
 
 /**
  * Flansch gegen den Außenkörper des runden Horns auflösen (wie flangeLayout; der Randzug ist ein Kreis).
  */
 export function roundFlangeLayout(s, rt, t, flange, res = DEFAULT_RES) {
+  // (ein Mundflansch ändert den Randzug am Throat nicht)
   const outer = roundOuterBody(s, rt, t, res, flange.thickness);
   return resolveFlange(outer.throatLoop.slice(0, -1), flange, res);
 }
@@ -133,6 +136,13 @@ export function roundFlangeLayout(s, rt, t, flange, res = DEFAULT_RES) {
  * @param flange  Flansch (roundFlangeLayout) oder dessen Vorgaben (wird dann aufgelöst) oder null
  * @returns {{ surfaces: object[], ribs: object | null }}  wie buildShellGeometry
  */
+/** Mundflansch (s.mouthFlange) gegen Mundöffnung und Außenwand auflösen; zStart: Dicke des Throat-Flanschs. */
+export function roundMouthFlangeLayout(s, rt, t, zStart = 0, res = DEFAULT_RES) {
+  const { round: steps } = resOf(res);
+  const { points } = airMeridian(s, rt, res), M = points[points.length - 1], E = roundOuterBody(s, rt, t, res, zStart).mouthEdge;
+  return resolveMouthFlange(s.mouthFlange, ring(0, 0, M[0], M[1], 4 * steps), ring(0, 0, E[0], E[1], 4 * steps), zStart);
+}
+
 export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES) {
   const { round: steps, flange: nRim } = resOf(res);
   const layout = flange && (flange.centers ? flange : roundFlangeLayout(s, rt, t, flange, res));
@@ -146,7 +156,11 @@ export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_R
   // Stirnring am Mund von der Innenkante M zur Außenkante E (Kegelfläche; Standard senkrecht zur Wand, Normale längs der Wand)
   const M = points[points.length - 1], dl = rimDelta(s.rim, s.alpha2), sa = Math.sin(dl), ca = Math.cos(dl);
   const rimOut = ([x, h]) => { const r = Math.hypot(x, h) || 1; return [sa * x / r, sa * h / r, ca]; };
-  const rimMouth = revolved([M, outer.mouthEdge], steps, "rimMouth", "rim", rimOut);
+  let rimMouth = revolved([M, outer.mouthEdge], steps, "rimMouth", "rim", rimOut);
+  if (s.mouthFlange) {
+    const mouthLoop = ring(0, 0, M[0], M[1], 4 * steps), backLoop = ring(0, 0, outer.mouthEdge[0], outer.mouthEdge[1], 4 * steps);
+    rimMouth = mouthFlangeSurfaces(resolveMouthFlange(s.mouthFlange, mouthLoop, backLoop, layout ? layout.thickness : 0), mouthLoop, backLoop, { nRim, nHole: resOf(res).hole });
+  }
 
   // Throat: bündig (ebener Ring von der Wand zur Außenkante) oder Flansch
   const throat = layout

@@ -3,8 +3,8 @@
  * round-mesh.js): s.round entscheidet. Alle Aufrufer von außen gehen durch diese Funktionen.
  */
 import { buildHornGeometry, buildShellGeometry, flangeLayout, DEFAULT_RES } from "./horn-mesh.js";
-import { buildRoundHornGeometry, buildRoundShellGeometry, roundFlangeLayout } from "./round-mesh.js";
-import { buildOvalHornGeometry, buildOvalShellGeometry, ovalFlangeLayout } from "./oval-mesh.js";
+import { buildRoundHornGeometry, buildRoundShellGeometry, roundFlangeLayout, roundMouthFlangeLayout } from "./round-mesh.js";
+import { buildOvalHornGeometry, buildOvalShellGeometry, ovalFlangeLayout, ovalMouthFlangeLayout } from "./oval-mesh.js";
 import { buildEllipseHornGeometry, buildEllipseShellGeometry, ellipseFlangeLayout } from "./ellipse-mesh.js";
 
 /** Luftvolumen als geschlossener Körper; vanes (nur Radialhorn): Lamellen als Platten im Luftkanal, ohne Wand (Ansicht, Volumen). */
@@ -14,6 +14,10 @@ export const buildAir = (s, rt, profile, fillet, morph = null, res = DEFAULT_RES
 /** Schale mit Wandstärke t, optional mit Flansch (aufgelöst oder als Vorgabe) und Lamellen (nur Radialhorn). */
 export const buildShell = (s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null) =>
   s.ellipse ? buildEllipseShellGeometry(s, rt, profile, fillet, t, flange, res) : s.oval ? buildOvalShellGeometry(s, rt, t, flange, res) : s.round ? buildRoundShellGeometry(s, rt, t, flange, res) : buildShellGeometry(s, rt, profile, fillet, t, flange, edgeR, morph, res, vanes);
+
+/** Mundflansch (s.mouthFlange; nur Formen mit ebener Mundkante: oval, rechteckig, rund) auflösen; zStart: Dicke des Throat-Flanschs. */
+export const layoutMouthFlange = (s, rt, t, zStart = 0, res = DEFAULT_RES) =>
+  !s.mouthFlange ? null : s.oval ? ovalMouthFlangeLayout(s, rt, t, zStart, res) : s.round ? roundMouthFlangeLayout(s, rt, t, zStart, res) : null;
 
 /** Flansch gegen den Außenkörper auflösen. */
 export const layoutFlange = (s, rt, profile, fillet, t, flange, edgeR = 0, morph = null, res = DEFAULT_RES) =>

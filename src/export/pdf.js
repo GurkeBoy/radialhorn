@@ -42,6 +42,23 @@ function cutSections(inner, outer, flange) {
   return flange ? [shell, flangeSectionOutline(inner, flange.diameter / 2, flange.thickness)] : [shell];
 }
 
+/** Schnitt des Mundflanschs (rechte Hälfte) als Polygon [halbe Breite, z]; rAt: Innenwand r(z), half: Halbmaß des Umrisses in diesem Schnitt. */
+const mouthFlangeSection = (m, rAt, half) => [...linspace(m.z0, m.z1, 24).map(z => [rAt(z), z]), [half, m.z1], [half, m.z0]];
+
+/** Halbe Breite der Innenkontur [[x, z]] an der Stelle z. */
+function xAt(contour, z) {
+  const i = Math.max(1, contour.findIndex(p => p[1] >= z));
+  const [[xa, za], [xb, zb]] = [contour[i - 1], contour[i]];
+  return zb > za ? xa + (xb - xa) * Math.min(1, (z - za) / (zb - za)) : xb;
+}
+
+/** Kennwertzeilen des Mundflanschs. */
+const mouthFlangeRows = (m, tr) => !m ? [] : [
+  [tr("mouthFlange.title"), `${(2 * m.halfW).toFixed(0)} × ${(2 * m.halfH).toFixed(0)} × ${fmtLength(m.thickness)} mm, R ${m.radius.toFixed(0)}`],
+  [tr("pdf.mouthHoles"), `${m.holes.length} × Ø ${m.holeD}` + (m.sinkD ? ` (${tr("pdf.sink")} Ø ${fmtLength(m.sinkD)}, 90°)` : "")],
+  [tr("pdf.cutout"), `≥ ${Math.ceil(2 * m.backHalfW)} × ${Math.ceil(2 * m.backHalfH)} mm`],
+];
+
 /** Bemaßungs-Primitive in Zeichnungseinheiten (mm) für einen Maßstab. */
 function dimensioning(massstab) {
   const ts = massstab * 2.4, tick = massstab * 1.2;
@@ -110,7 +127,8 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   const planOuter = wall > 0 ? shellPlanOutline(s, rt, wall, zShell) : null;
   const profOuter = wall > 0 && !round ? shellProfileOutline(s, rt, profile, wall, zShell) : null;
   const flangeHalf = flange ? flange.diameter / 2 : 0;
-  const maxX = Math.max(halfMundB, flangeHalf, planOuter ? planOuter[planOuter.length - 1][0] : 0) * 2;
+  const mouthFlange = wall > 0 ? design.mouthFlange ?? null : null;
+  const maxX = Math.max(halfMundB, mouthFlange?.halfW ?? 0, flangeHalf, planOuter ? planOuter[planOuter.length - 1][0] : 0) * 2;
   const maxZ = s.zApex;
   const profMaxH = round ? 0 : Math.max(...profPts.map(p => p[1]), flangeHalf, profOuter ? profOuter[profOuter.length - 1][0] : 0) * 2;
 
@@ -135,6 +153,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   const dsSVG = svg(dsW, dsH, `
       <line x1="${dsOX}" y1="${dsOY}" x2="${dsOX}" y2="${dsOY + maxZ}" stroke="${C.axis}" stroke-width="0.2" stroke-dasharray="3 2"/>
       ${opts.draufsicht && planOuter ? cuts(cutSections(wallPts, planOuter, flange), (x, z) => [dsOX + x, dsOY + z]) : ""}
+      ${opts.draufsicht && mouthFlange ? cuts([mouthFlangeSection(mouthFlange, z => xAt(wallPts, z), mouthFlange.halfW)], (x, z) => [dsOX + x, dsOY + z]) : ""}
       ${opts.draufsicht ? [1, -1].map(sign => path(wallPts.map(([x, z]) => [dsOX + sign * x, dsOY + z]), C.line)).join("") : ""}
       ${opts.draufsicht && vanes ? vanes.paths.map((p, i) => { const { left, right } = vaneOutline(p, vanes.widths[i]); return `<path d="${svgPath([...left, ...right.slice().reverse()].map(([x, z]) => [dsOX + x, dsOY + z]), 2)}Z" fill="${C.line}" stroke="${C.line}" stroke-width="0.2"/>`; }).join("") : ""}
       ${opts.mundbogen ? path(arcPts, C.arc) : ""}
@@ -145,7 +164,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
         dimV(dsOY, dsOY + maxZ, dsOX - halfMundB - dimPad * 0.5, s.zApex.toFixed(0), false),
         trakOn ? dimV(dsOY, dsOY + s.zInnerApex, dsOX + halfMundB + dimPad * 0.5, s.zInnerApex.toFixed(0), true) : "",
         dimParallel(dsOX - s.xMouth, dsOY + s.zMouth, dsOX - s.xTrans, dsOY + s.zTrans, massstab * 5, (s.arcR - s.rInner).toFixed(0)),
-        planOuter ? (([xE, zE]) => dimParallel(dsOX + xE, dsOY + zE, dsOX + s.xMouth, dsOY + s.zMouth, massstab * 5, wall + ""))(planOuter[planOuter.length - 1]) : "",
+        planOuter && !mouthFlange ? (([xE, zE]) => dimParallel(dsOX + xE, dsOY + zE, dsOX + s.xMouth, dsOY + s.zMouth, massstab * 5, wall + ""))(planOuter[planOuter.length - 1]) : "",
       ].join("") : ""}`);
 
   // ── Seitenriss ──────────────────────────────────────────────────
@@ -178,6 +197,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
     [tr("pdf.arcRadius"),      s.arcR.toFixed(1) + " mm"],
     [tr("pdf.wall"),           showWandstaerke ? wandstaerke + " mm" : "–"],
     ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
+    ...mouthFlangeRows(mouthFlange, tr),
   ] : [
     [tr("pdf.openingHoriz"),   s.openingAngle + " °"],
     [tr("pdf.openingVert"),    verticalMouthAngle(s, profile).toFixed(1) + " °"],
@@ -218,7 +238,9 @@ function buildOvalDatasheet(design, opts, date, lang) {
   const zShell = flange ? flange.thickness : 0;
   const outline = wall > 0 ? ovalShellOutline(s, wall, zShell) : null;
   const flangeHalf = flange ? flange.diameter / 2 : 0;
-  const rMax = axis => Math.max(axis === "h" ? s.xMouth : s.yMouth, rt, flangeHalf, ...(outline?.[axis] ?? []).map(p => p[0]));
+  const mouthFlange = wall > 0 ? design.mouthFlange ?? null : null;
+  const plateHalf = axis => !mouthFlange ? 0 : axis === "h" ? mouthFlange.halfW : mouthFlange.halfH;
+  const rMax = axis => Math.max(axis === "h" ? s.xMouth : s.yMouth, plateHalf(axis), rt, flangeHalf, ...(outline?.[axis] ?? []).map(p => p[0]));
   const massstab = SCALES.find(sc => Math.max(L, 2 * rMax("h"), 2 * rMax("v")) / sc <= SHEET_MM) || 100;
   const mm2px = 96 / 25.4 / massstab;
   const { dimH, dimV } = dimensioning(massstab);
@@ -239,11 +261,13 @@ function buildOvalDatasheet(design, opts, date, lang) {
     return svg(W, H, `
       <line x1="${ox - massstab * 3}" y1="${oy}" x2="${ox + L + massstab * 3}" y2="${oy}" stroke="${C.axis}" stroke-width="0.2" stroke-dasharray="3 2"/>
       ${outline ? cuts(cutSections(inner, outline[axis], flange), map) : ""}
+      ${mouthFlange ? cuts([mouthFlangeSection(mouthFlange, z => curve.r(z), plateHalf(axis))], map) : ""}
       ${drawn}${mouthLine}
       ${opts.bemassung ? [
         dimV(oy - rt, oy + rt, ox - massstab * 5, "Ø" + (rt * 2).toFixed(1), false),
         dimV(oy - mouthHalf, oy + mouthHalf, ox + L + massstab * 5, (2 * mouthHalf).toFixed(0), true),
-        wall > 0 ? dimV(oy - outline[axis].at(-1)[0], oy - mouthHalf, ox + L + massstab * 11, Math.abs(outline[axis].at(-1)[0] - mouthHalf).toFixed(1), true) : "",
+        wall > 0 && !mouthFlange ? dimV(oy - outline[axis].at(-1)[0], oy - mouthHalf, ox + L + massstab * 11, Math.abs(outline[axis].at(-1)[0] - mouthHalf).toFixed(1), true) : "",
+        mouthFlange ? dimV(oy - plateHalf(axis), oy + plateHalf(axis), ox + L + massstab * 11, (2 * plateHalf(axis)).toFixed(0), true) : "",
         dimH(ox, ox + L, oy + half + massstab * 6, L.toFixed(0), true),
       ].join("") : ""}`);
   };
@@ -259,12 +283,14 @@ function buildOvalDatasheet(design, opts, date, lang) {
     [tr("pdf.mouthWidth"),     (2 * s.xMouth).toFixed(0) + " mm"],
     [tr("pdf.mouthHeight"),    (2 * s.yMouth).toFixed(0) + " mm"],
     [tr("pdf.mouthArea"),      (mouthArea(s, 0) / 1e6).toFixed(4) + " m²"],
+    ...(s.box ? [[tr("pdf.boxCorner"), fmtLength(s.box.r) + " mm"]] : []),
     [tr("oval.horizontal"),    family(s.h)],
     [tr("key.ovalAngleH"),     deg(s.throatAngleH) + " / " + deg(s.mouthAngleH)],
     [tr("oval.vertical"),      family(s.v)],
     [tr("key.ovalAngleV"),     deg(s.throatAngleV) + " / " + deg(s.mouthAngleV)],
     [tr("pdf.wall"),           wall > 0 ? wall + " mm" : "–"],
-    ...(wall > 0 ? [[tr("oval.rim.title"), rimName]] : []),
+    ...(wall > 0 && !mouthFlange ? [[tr("oval.rim.title"), rimName]] : []),
+    ...mouthFlangeRows(mouthFlange, tr),
     ...(outerW ? [[tr("key.outerWidth"), outerW.toFixed(1) + " mm"], [tr("key.outerHeight"), outerH.toFixed(1) + " mm"]] : []),
     ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
   ];
@@ -350,7 +376,7 @@ export async function exportPDF(design, opts, lang = "de") {
     return { status: "opened", name: "" };
   }
   if (await printInFrame(html)) return { status: "opened", name: "" };
-  const result = await downloadFile(html, `radialhorn_${design.s.oval ? "oval_" : design.s.round ? "rund_" : ""}${design.s.oval ? "" : design.s.openingAngle + "deg_"}L${design.L}_${translate(lang, "pdf.fileName")}.html`, "text/html");
+  const result = await downloadFile(html, `radialhorn_${design.s.box ? "rechteck_" : design.s.oval ? "oval_" : design.s.round ? "rund_" : ""}${design.s.oval ? "" : design.s.openingAngle + "deg_"}L${design.L}_${translate(lang, "pdf.fileName")}.html`, "text/html");
   return { ...result, html: true };
 }
 

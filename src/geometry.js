@@ -8,7 +8,7 @@
 // wenn die Daten als Kopie aus dem Worker kommen.
 import { createHornMath, computeFillet, computeFilletClothoid, makeProfile, throatMorph, mouthRounding, lengthOffset } from "./horn-math.js";
 import { shellPlanOutline, shellProfileOutline } from "./horn-mesh.js";
-import { layoutFlange } from "./bodies.js";
+import { layoutFlange, layoutMouthFlange } from "./bodies.js";
 import { resolveVanes } from "./vanes.js";
 import { linspace } from "./utils.js";
 import { ovalSolution, ovalAxisSpec } from "./oval.js";
@@ -47,12 +47,19 @@ function rimAngleFor(s, mode, angle, t) {
 
 /** Reglerwerte, von denen die Geometrie abhängt (alles andere – Simulation, Ansicht – nicht). */
 export const GEOMETRY_KEYS = [
-  "hornShape", "crossShape", "flareMode", "flareZ", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
+  "hornShape", "boxCorner", "crossShape", "flareMode", "flareZ", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
+  "mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD",
 ];
+
+/** Vorgabe des Mundflanschs (s.mouthFlange, mouth-flange.js) aus den Reglerwerten oder null: nur mit Wandstärke. */
+const mouthSpec = p => p.showWandstaerke && p.mouthFlangeOn ? {
+  thickness: p.mouthFlangeT, width: p.mouthFlangeW, radius: p.mouthFlangeR, mode: p.mouthHoleMode, nx: p.mouthHolesX, ny: p.mouthHolesY,
+  count: p.mouthHoles, angle: p.mouthHoleAngle, holeD: p.mouthHoleD, sinkD: p.mouthSinkOn ? p.mouthSinkD : 0, edge: p.mouthHoleEdge,
+} : null;
 
 /** Reglerwerte des Flanschs (Schlüssel der Stufe) und die Vorgabe daraus; fallback: Ø ohne eigene Vorgabe. */
 const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR"];
@@ -65,7 +72,7 @@ const flangeSpec = (p, fallback) => ({
 });
 
 /** Teilergebnisse mit Version (Objekte, deren Gleichheit nachgelagert zählt). */
-const VERSIONED = ["s", "fillet", "morph", "flange", "vanes", "shellOuter", "shellCut"];
+const VERSIONED = ["s", "fillet", "morph", "flange", "mouthFlange", "vanes", "shellOuter", "shellCut"];
 
 /**
  * Rechenkern mit Zwischenspeichern. compute(params) → { params, values, versions }.
@@ -94,9 +101,13 @@ export function createGeometryEngine() {
     const h = axis("H"), v = axis("V");
     const rim = { mode: input.ovalRimMode, angle: input.ovalRimAngle * Math.PI / 180 };
     // der Mundabschluss gehört zur Schale: ohne Wand ändert er die Lösung (und damit Simulation und Luftkörper) nicht
-    const rimKey = input.showWandstaerke ? JSON.stringify(rim) : "-";
-    const sol = stage("ovalSolution", [rt, input.ovalL, JSON.stringify([h, v]), rimKey], () => ovalSolution({ rt, L: input.ovalL, h, v, rim: input.showWandstaerke ? rim : undefined })).value;
-    const s = stage("s", ["oval", rt, input.ovalL, JSON.stringify([h, v]), rimKey], () => sol.s);
+    const mouth = mouthSpec(input);
+    const rimKey = JSON.stringify([input.showWandstaerke ? rim : "-", mouth]);
+    const box = input.hornShape === "box" ? { r: input.boxCorner } : null;
+    const shapeKey = JSON.stringify([h, v, box]);
+    const sol = stage("ovalSolution", [rt, input.ovalL, shapeKey, rimKey], () => ovalSolution({ rt, L: input.ovalL, h, v, rim: input.showWandstaerke ? rim : undefined, box })).value;
+    // Mundflansch: er ersetzt den Mundabschluss (die Platte ist eben)
+    const s = stage("s", ["oval", rt, input.ovalL, shapeKey, rimKey], () => sol.s && mouth ? { ...sol.s, rim: { mode: "plane", angle: 0 }, mouthFlange: mouth } : sol.s);
     const none = name => stage(name, ["oval"], () => null);
     const sv = s.value, wall = input.showWandstaerke ? input.wandstaerke : 0;
     // Flansch nur an der Schale; Ø und Lochkreis gegen die Außenfläche aufgelöst (ohne Treiberbreite: kein Ersatz-Ø)
@@ -104,8 +115,9 @@ export function createGeometryEngine() {
       () => sv && wall > 0 && input.flangeOn ? layoutFlange(sv, rt, null, null, wall, flangeSpec(input, 0), 0, null) : null);
     // Schalen-Umriss der beiden Profilansichten (Schnitt durch die Wand), ab der Flanschebene
     const zShell = flange.value ? flange.value.thickness : 0;
+    const mouthFlange = stage("mouthFlange", [s.version, wall, zShell], () => sv && wall > 0 ? layoutMouthFlange(sv, rt, wall, zShell) : null);
     const shellOuter = stage("shellOuter", [s.version, wall, zShell], () => sv && wall > 0 ? ovalShellOutline(sv, wall, zShell) : null);
-    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, vanes: none("vanes"), shellOuter, shellCut: none("shellCut") };
+    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, mouthFlange, vanes: none("vanes"), shellOuter, shellCut: none("shellCut") };
     return {
       params: input,
       values: {
@@ -118,7 +130,7 @@ export function createGeometryEngine() {
   }
 
   return function compute(input) {
-    if (input.hornShape === "oval") return computeOval(input);
+    if (input.hornShape === "oval" || input.hornShape === "box") return computeOval(input);
     // Rundes Horn (Rotationskörper): ohne Treiberabmessungen, Raumecke, vertikales Profil und Kantenrundungen; L zählt vom Throat
     const round = input.hornShape === "round";
     // Radialhorn mit elliptischem Querschnitt (ellipse-mesh.js): rund am Throat, ohne Eckverrundungen, gerundete Längskanten und Lamellen
@@ -186,16 +198,18 @@ export function createGeometryEngine() {
     // Beginn der senkrechten Aufweitung (nur Radialhorn): frühestens eine halbe Throat-Breite hinter dem Throat (davor höbe die Höhenregel
     // hinter dem Fokus die Throat-Ecken an), spätestens FLARE_MIN_SPAN vor dem Mundscheitel
     const flareZ = !round && p.flareMode === "z" ? p.flareZ : null;
-    const s = stage("s", [...geo, LClamped, LtClamped, round, ellipse, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0, p.showWandstaerke ? p.wandstaerke : 0, flareZ], () => {
+    const mouth = round ? mouthSpec(p) : null;   // der Mund des Radialhorns ist gebogen: kein Mundflansch
+    const s = stage("s", [JSON.stringify(mouth), ...geo, LClamped, LtClamped, round, ellipse, rimOn ? p.rimMode : "-", rimOn ? p.rimAngle : 0, p.showWandstaerke ? p.wandstaerke : 0, flareZ], () => {
       let solution = round ? m.solveHorn(LClamped, LtClamped, rt, p.dw, p.dh)
         : solveWithStraight(m, LClamped, LtClamped, LtMaxAll, rt, p.dw, p.dh, p.showWandstaerke ? p.wandstaerke : 0);
       if (solution && round) solution = { ...solution, round: true };
+      if (solution && mouth) solution = { ...solution, mouthFlange: mouth };
       if (solution && ellipse) solution = { ...solution, ellipse: true };
       // gewählter Beginn, oder von selbst früher: reicht die Traktrix fast bis zum Mund, bliebe keine Länge für die Höhe (Sprung, offenes Netz)
       const latest = solution && solution.zApex - FLARE_MIN_SPAN;
       if (solution && !round && (flareZ !== null || solution.zInnerApex > latest))
         solution = { ...solution, zFlare: Math.min(Math.max(flareZ ?? latest, rt), latest) };
-      if (solution && rimOn) {
+      if (solution && rimOn && !mouth) {
         const angle = p.rimAngle * Math.PI / 180, used = rimAngleFor(solution, p.rimMode, angle, p.wandstaerke);
         if (p.rimMode !== "angle" || used > 0) solution = { ...solution, rim: { mode: p.rimMode, angle: used } };
         if (used < angle - 1e-9) solution = { ...solution, rimLimited: used };
@@ -237,6 +251,7 @@ export function createGeometryEngine() {
 
     // Schalen-Umrisse der Ansichten (Schnitt durch die Wand), ab der Flanschebene
     const zShell = flange.value ? flange.value.thickness : 0;
+    const mouthFlange = stage("mouthFlange", [s.version, wall, zShell], () => sv && wall > 0 ? layoutMouthFlange(sv, rt, wall, zShell) : null);
     const shellOuter = stage("shellOuter", [s.version, wall, zShell],
       () => sv && wall > 0 ? shellPlanOutline(sv, rt, wall, zShell) : null);
     const shellCut = stage("shellCut", [profile.version, wall, zShell, round], () => sv && wall > 0 && !round ? {
@@ -244,7 +259,7 @@ export function createGeometryEngine() {
       outer: shellProfileOutline(sv, rt, profile.value, wall, zShell),
     } : null);
 
-    const stages = { s, fillet, morph, flange, vanes, shellOuter, shellCut };
+    const stages = { s, fillet, morph, flange, mouthFlange, vanes, shellOuter, shellCut };
     return {
       params: input,
       values: {

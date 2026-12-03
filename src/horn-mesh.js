@@ -23,7 +23,7 @@
  * Koordinaten der Gitterpunkte: [X, Y, Z] = [x (Breite), h (Höhe), z (Achse)] in mm.
  * Nachbarflächen teilen sich an den Nähten exakt dieselben Randpunkte (wasserdicht).
  */
-import { rimEnd, rimDelta } from "./rim.js";
+import { rimEnd, rimDelta, clipAt, mouthFlangeThickness } from "./rim.js";
 import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wavefrontAtWall, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
@@ -1274,7 +1274,7 @@ const area2 = ([a, b, c]) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[
  * Randpunkte aus; sie werden in die Dreieckskante zurückgesetzt, auf der sie liegen, damit
  * die Fläche dicht an die angrenzenden Gitter anschließt (keine T-Stöße).
  */
-function planarFace(contour, holes, nz) {
+export function planarFace(contour, holes, nz) {
   const v2 = pts => pts.map(([x, h]) => new Vector2(x, h));
   const all = [contour, ...holes].flat();
   const idx = ShapeUtils.triangulateShape(v2(contour), holes.map(v2));
@@ -1390,7 +1390,9 @@ export function flangeSurfaces(flange, airLoop, outerLoop, res) {
  */
 export function shellPlanOutline(s, rt, t, zStart = 0, axial = 300) {
   const { pts } = contourRight(s, rt, t, axial, zStart);
-  return [...pts, rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1])];
+  const outline = [...pts, rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1])];
+  // Mundflansch (rundes Horn): die Wand endet an der Rückseite der Platte
+  return s.mouthFlange ? clipAt(outline, s.zMouth - mouthFlangeThickness(s.mouthFlange, s.zMouth, zStart), s.alpha2) : outline;
 }
 
 /**

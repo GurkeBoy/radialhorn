@@ -4,6 +4,11 @@
  * Das runde Horn ist der Sonderfall a = b. Reine Rechnung (ohne Netze: oval-mesh.js); die Lösung s ist klonbar (Daten, keine
  * Funktionen), die Kurven baut curvesOf daraus nach.
  *
+ * Rechteckige Bauform (s.box = { r }): dieselben beiden Profile, der Querschnitt ist aber ein Rechteck 2a × 2b (das horizontale Profil nach
+ * oben/unten, das vertikale zur Seite extrudiert) mit gerundeten Ecken. Der Eckradius läuft linear über die Länge vom Treiberkreis (rt, am
+ * Throat a = b = r = rt) auf den Radius am Mund und ist nirgends größer als die kleinere Halbachse (boxRadius). s.oval bleibt dabei gesetzt:
+ * alles, was nur an den beiden Profilen hängt, gilt für beide Formen.
+ *
  * Fläche der Wellenfront (1D-Modell): die Wellenfront steht senkrecht zur Wand und ist näherungsweise eine Kugelkappe. Für a = b
  * ist sie das genau (Kappenfläche des runden Horns, 2π·R²(1 − cos θ) mit R = r/sin θ); mit verschiedenen Achsen werden r = √(a·b)
  * und der Wandwinkel θ = √(θa·θb) genommen: A = π·a·b·2/(1 + cos θ), ihre Lage auf der Achse z + r·tan(θ/2). Das ist eine Näherung
@@ -26,7 +31,7 @@ export const ovalAxisSpec = ({ family, mouth, angle, Lt, T }) => ({ family, rm: 
  * @param spec  { rt, L, h, v, rim? } – h, v: Achsen-Spezifikationen (ovalAxisSpec); rim { mode, angle [rad] }: Mundabschluss der Schale (nur Schale)
  * @returns {{ s: object | null, problems: { axis: "h" | "v", reason: string, minLength?: number }[] }}
  */
-export function ovalSolution({ rt, L, h, v, rim = { mode: "plane", angle: 0 } }) {
+export function ovalSolution({ rt, L, h, v, rim = { mode: "plane", angle: 0 }, box = null }) {
   const curves = { h: makeCurve({ ...h, rt, L }), v: makeCurve({ ...v, rt, L }) };
   const problems = ["h", "v"].filter(k => !curves[k].ok).map(k => ({ axis: k, reason: curves[k].reason, minLength: curves[k].minLength }));
   if (problems.length) return { s: null, problems };
@@ -39,6 +44,8 @@ export function ovalSolution({ rt, L, h, v, rim = { mode: "plane", angle: 0 } })
     throatAngleH: curves.h.throatAngle, throatAngleV: curves.v.throatAngle,
     mouthAngleH: curves.h.mouthAngle, mouthAngleV: curves.v.mouthAngle,
   };
+  // rechteckig: Eckradius am Mund, höchstens die kleinere halbe Mundweite
+  if (box) s.box = { r: Math.max(0, Math.min(box.r, curves.h.rm, curves.v.rm)) };
   return { s, problems: [] };
 }
 
@@ -56,6 +63,19 @@ export function curvesOf(s) {
 }
 
 /**
+ * Eckradius der rechteckigen Form an der Stelle z und seine Ableitung nach z. a, b, da, db: Halbachsen und Steigungen dort.
+ * @returns {[number, number]}
+ */
+export function boxRadius(s, z, a, b, da = 0, db = 0) {
+  const slope = (s.box.r - s.rt) / s.L, ramp = s.rt + slope * Math.min(z, s.L);
+  if (ramp <= Math.min(a, b)) return [ramp, z <= s.L ? slope : 0];
+  return a < b ? [a, da] : [b, db];
+}
+
+/** Fläche des ebenen Querschnitts [mm²]: Ellipse bzw. Rechteck mit gerundeten Ecken. */
+const sectionArea = (s, z, a, b) => s.box ? 4 * a * b - (4 - Math.PI) * boxRadius(s, z, a, b)[0] ** 2 : Math.PI * a * b;
+
+/**
  * Wellenfront am Wandpunkt z (0 … L): Halbachsen a, b, Flächen-Wandwinkel θ, Fläche A [mm²] und Lage auf der Achse.
  * @returns {{ z: number, zAxis: number, a: number, b: number, theta: number, A: number }}
  */
@@ -64,7 +84,8 @@ export function ovalWavefront(s, z) {
   const a = h.r(z), b = v.r(z);
   const theta = Math.sqrt(Math.atan(h.slope(z)) * Math.atan(v.slope(z)));
   const r = Math.sqrt(a * b);
-  return { z, zAxis: z + r * Math.tan(theta / 2), a, b, theta, A: Math.PI * a * b * 2 / (1 + Math.cos(theta)) };
+  const cornerR = s.box ? boxRadius(s, z, a, b)[0] : 0;
+  return { z, zAxis: z + r * Math.tan(theta / 2), a, b, theta, cornerR, A: sectionArea(s, z, a, b) * 2 / (1 + Math.cos(theta)) };
 }
 
 /**
@@ -76,7 +97,7 @@ export function crossSectionOval(s, n = 100, zWallList = null) {
   zWalls.sort((x, y) => x - y);
   const pts = zWalls.map(zWall => {
     const w = ovalWavefront(s, zWall);
-    return { z: w.zAxis, A: w.A, B: 0, part: "linear", zWall, cornerR: 0, a: w.a, b: w.b, theta: w.theta };
+    return { z: w.zAxis, A: w.A, B: 0, part: "linear", zWall, cornerR: w.cornerR, a: w.a, b: w.b, theta: w.theta };
   });
   return [{ ...pts[0], z: 0 }, ...pts];
 }

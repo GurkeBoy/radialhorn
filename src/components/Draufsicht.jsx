@@ -17,7 +17,7 @@ const CLOTHOID_SAMPLES = 120;
 const WALL_SAMPLES = 80;
 
 /** @param flange  aufgelöster Throat-Flansch (flangeLayout) oder null */
-export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaumecke, showWandstaerke, wandstaerke, flange, shellOuter = null, vanes = null }) {
+export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaumecke, showWandstaerke, wandstaerke, flange, shellOuter = null, vanes = null, mouthFlange = null }) {
   const tr = useT();
   const containerRef = useRef(null);
   const { w: VW, h: VH } = useSize(containerRef);
@@ -49,7 +49,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
   const zMax = zEnd + Math.max(16, Math.ceil((zEnd - zMin) * 30 / 432));
   // Schale: Schnitt zwischen Innenwand und Außenkontur, mit Flansch erst ab dessen Dicke
   const { innerWall } = curves;
-  const xMax = Math.max(s.xMouth, dw / 2, flange ? flange.diameter / 2 : 0, shellOuter ? shellOuter[shellOuter.length - 1][0] : 0,
+  const xMax = Math.max(s.xMouth, mouthFlange?.halfW ?? 0, dw / 2, flange ? flange.diameter / 2 : 0, shellOuter ? shellOuter[shellOuter.length - 1][0] : 0,
     showRaumecke ? raumeckeEndX + 4 : 0) + 20;
 
   // Ränder [px]: Standard für zwei Lagen; brauchen die Maße mehr (mehr Lagen, dim-layout.js), wachsen
@@ -61,7 +61,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
     const topOffset = ty + k * (mt + (drawH - (zMax - zMin) * scale0) / 2);
     return { scale, cx, toX: x => cx + x * scale, toY: z => topOffset + (z - zMin) * scale };
   };
-  const dimInput = { s, rt, dw, dh, L, showRaumecke, flange, shellOuter };
+  const dimInput = { s, rt, dw, dh, L, showRaumecke, flange, shellOuter, mouthFlange };
   let margins = { ml: 50, mr: 58, mt: 22, mb: 40 };
   for (let i = 0; i < 2; i++) {
     const base = mapping(margins, { k: 1, tx: 0, ty: 0 });
@@ -198,7 +198,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
           return <circle key={sign} cx={toX(sign * x)} cy={toY(z)} r={DOT} fill={COLOR.wand} />;
         })}
         {/* Wandstärke: rechts parallel zur Stirnfläche der Seitenwand, außerhalb des Horns */}
-        {shellOuter && (() => {
+        {shellOuter && !mouthFlange && (() => {
           const [xE, zE] = shellOuter[shellOuter.length - 1];
           return <DimAligned p1={[toX(xE), toY(zE)]} p2={[mRx, mY]} offset={DIM_FIRST}
             color={COLOR.wand} marker="url(#arrH)" label={`${Math.abs(Math.hypot(xE - s.xMouth, zE - s.zMouth) - t) < 1e-6 ? t : Math.hypot(xE - s.xMouth, zE - s.zMouth).toFixed(1)} mm`} />;
@@ -210,6 +210,15 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
             stroke={COLOR.lamelle} strokeWidth={1} strokeLinejoin="round" />;
         })}
         {flange && <FlanschSchnitt flange={flange} map={(x, z) => [toX(x), toY(z)]} inner={innerWall} />}
+        {/* Mundflansch (rundes Horn): Schnitt der Platte von der Innenwand bis zum Außenrand */}
+        {mouthFlange && [1, -1].map(sign => {
+          const { z0, z1, halfW } = mouthFlange;
+          const i = innerWall.findIndex(p => p[1] >= z0);
+          const [[xa, za], [xb, zb]] = [innerWall[Math.max(0, i - 1)], innerWall[Math.max(0, i)]];
+          const x0 = zb > za ? xa + (xb - xa) * (z0 - za) / (zb - za) : xb;
+          const pts = [[x0, z0], ...innerWall.slice(Math.max(0, i)), [s.xMouth, z1], [halfW, z1], [halfW, z0]].map(([x, z]) => [toX(sign * x), toY(z)]);
+          return <path key={sign} d={svgPath(pts) + "Z"} fill={COLOR.fillFlansch} stroke={COLOR.flansch} strokeWidth="1.2" />;
+        })}
 
         {/* Übergangspunkte: Traktrix → (Klothoide →) gerade Wand */}
         {[trak.right, trak.left, klo.right, klo.left].filter(side => side.length > 1).map(side => {
@@ -274,7 +283,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
           color={COLOR.arc} marker="url(#arrH)" label={`R ${s.arcR.toFixed(1)} mm`} />}
       </svg>
 
-      <Legend showWandstaerke={showWandstaerke} blend={hasClothoid(s) ? s.clothoid.kind ?? "clothoid" : null} showFlange={!!flange} showVanes={!!vanes?.ok} />
+      <Legend showWandstaerke={showWandstaerke} blend={hasClothoid(s) ? s.clothoid.kind ?? "clothoid" : null} showFlange={!!flange || !!mouthFlange} showVanes={!!vanes?.ok} />
     </div>
   );
 });

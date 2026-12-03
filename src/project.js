@@ -55,7 +55,8 @@ export const DESIGN_DEFAULTS = {
   roundAngle: 60,          // rundes Horn: Öffnungswinkel [°], Länge ab dem Throat und Traktrix-Länge [mm] (eigene Werte, getrennt vom Radialhorn)
   roundL: 300,
   roundLt: 60,
-  hornShape: "radial",     // Bauform: "radial" (Sektor mit Höhenprofil), "round" (Draufsicht-Profil um die Achse gedreht) oder "oval" (Ellipsen aus zwei Profilen)
+  hornShape: "radial",     // Bauform: "radial" (Sektor mit Höhenprofil), "round" (Draufsicht-Profil um die Achse gedreht), "oval" (Ellipsen aus zwei Profilen) oder "box" (Rechteck aus denselben zwei Profilen)
+  boxCorner: 20,           // rechteckig: Eckradius am Mund [mm]; er läuft vom Treiberkreis dorthin (Profile und Länge: die Werte der ovalen Form)
   ovalL: 300,              // oval: Länge Throat → ebene Mundfläche [mm]
   ovalHFamily: "tractrixStraight",   // oval: horizontales Profil (Halbachse a): Familie (profiles.js), volle Mundbreite [mm], ganzer Winkel [°], Traktrix-Länge [mm], Hypex-T
   ovalHMouth: 260,
@@ -131,6 +132,19 @@ export const DESIGN_DEFAULTS = {
   roundOn: false,          // Verrundungen auf der Hornseite des Flanschs (Plattenkanten, Rippen)
   roundR: 2,
   stepFuse: true,          // STEP: Rippen und Horn zu einem Körper vereinen (OpenCascade im Worker)
+  mouthFlangeOn: false,    // Mundflansch (rund, oval, rechteckig; mouth-flange.js): Platte zum Einbau in eine Box
+  mouthFlangeT: 12,        // Dicke [mm]
+  mouthFlangeW: 25,        // Breite über Mund bzw. Wand hinaus [mm]
+  mouthFlangeR: 15,        // Eckradius des Umrisses [mm]
+  mouthHoleMode: "sides",  // Löcher: "sides" (je Seite, mit Ecken) oder "even" (gleichmäßig auf der Lochlinie)
+  mouthHolesX: 3,          // oben und unten je, mit Ecken
+  mouthHolesY: 2,          // links und rechts je, mit Ecken
+  mouthHoles: 8,           // gleichmäßig: Anzahl
+  mouthHoleAngle: 0,       // gleichmäßig: Drehung [°]
+  mouthHoleD: 4.5,         // Loch-Ø [mm] (M4)
+  mouthHoleEdge: null,     // Abstand Lochmitte – Außenrand [mm]; null: halbe Breite
+  mouthSinkOn: true,       // 90°-Senkung für Senkkopfschrauben
+  mouthSinkD: 9,           // Senk-Ø [mm]
   wallMaterial: "pla",     // Werkstoff der Wandstärke-Empfehlung (wall-advice.js: MATERIAL_KEYS)
   wallE: 3,                // eigener Werkstoff: E-Modul [GPa]
   wallRho: 1250,           // eigener Werkstoff: Dichte [kg/m³]
@@ -145,15 +159,16 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
+export const ADDED_LATER = new Set(["mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD", "boxCorner", "flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
-const NULLABLE = new Set(["morphLength", "edgeR", "flangeD", "holeCircle"]);
+const NULLABLE = new Set(["mouthHoleEdge", "morphLength", "edgeR", "flangeD", "holeCircle"]);
 
 // Werte, die aus einer festen Auswahl kommen müssen (der Code verzweigt danach)
 const CHOICES = {
   curve: CURVES,
-  hornShape: ["radial", "round", "oval"],
+  hornShape: ["radial", "round", "oval", "box"],
+  mouthHoleMode: ["sides", "even"],
   ovalHFamily: PROFILE_FAMILIES,
   ovalVFamily: PROFILE_FAMILIES,
   ovalRimMode: OVAL_RIM_MODES,
