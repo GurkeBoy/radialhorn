@@ -25,7 +25,7 @@ export async function downloadFile(content, filename, mime) {
       });
     } catch (err) {
       if (err?.name === "AbortError") return { status: "cancelled", name: filename };   // Dialog abgebrochen
-      // sonst (Dialog nicht erlaubt …) wie bisher als Download
+      // sonst (Dialog nicht erlaubt …) als Download
     }
     if (handle) {
       // Der Dialog legt die Datei sofort an (leer). Scheitert danach die Rechnung oder das Schreiben, bliebe eine Datei mit 0 KB

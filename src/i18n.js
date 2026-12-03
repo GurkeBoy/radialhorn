@@ -31,6 +31,3 @@ export function useT() {
   const lang = useContext(LanguageContext);
   return useMemo(() => (key, params) => translate(lang, key, params), [lang]);
 }
-
-/** Aktuelle Sprache (Kürzel). */
-export const useLanguage = () => useContext(LanguageContext);

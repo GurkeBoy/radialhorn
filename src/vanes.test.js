@@ -108,12 +108,8 @@ describe("resolveVanes: Anzahl, Anteile, Grenzen", () => {
     expect(wide.endLimited).toBe(true);
   });
 
-  it("Beginn bei einer Hornbreite bzw. Kanalbreite: die Maße stimmen mit den Angaben überein; Hornbreite am Mund = 2·xMouth", () => {
-    expect(resolveVanes(s, spec({ start: { mode: "width", value: 300 } })).widthStart).toBeCloseTo(300, 6);
+  it("Beginn bei einer Kanalbreite: das Maß stimmt mit der Angabe überein", () => {
     expect(resolveVanes(s, spec({ start: { mode: "channel", value: 60 } })).channelStart).toBeCloseTo(60, 6);
-    expect(resolveVanes(s, spec()).widthEnd).toBeCloseTo(2 * s.xMouth, 6);
-    // Hornbreite am Throat = Throat-Durchmesser
-    expect(resolveVanes(s, spec({ start: { mode: "z", value: 0 } })).widthStart).toBeCloseTo(2 * RT, 6);
   });
 
   it("Begrenzung: vor dem Throat und hinter dem Mund; zu kurze Lamelle ist nicht ok und hat keine Wege", () => {
@@ -134,15 +130,11 @@ describe("resolveVanes: Anzahl, Anteile, Grenzen", () => {
   });
 
   it("vaneValue rechnet Betriebsarten um; die Bereiche reichen vom Throat bis zum Mund", () => {
-    for (const mode of ["width", "channel"]) {
-      const value = vaneValue(s, 3, 2, mode, 260);
-      expect(resolveVanes(s, spec({ count: 3, start: { mode, value } })).zStart).toBeCloseTo(260, 5);
-    }
+    const value = vaneValue(s, 3, 2, "channel", 260);
+    expect(resolveVanes(s, spec({ count: 3, start: { mode: "channel", value } })).zStart).toBeCloseTo(260, 5);
     const ranges = vaneRanges(s, 2, 2);
     expect(ranges.z[0]).toBe(0);   // Beginn in der Throat-Ebene
     expect(ranges.z[1]).toBeCloseTo(s.zApex, 6);
-    expect(ranges.width[0]).toBeCloseTo(2 * RT, 6);
-    expect(ranges.width[1]).toBeCloseTo(2 * s.xMouth, 6);
   });
 
   it("auch ohne Traktrix und mit Klothoide: Beginn am Throat gelöst, Wege innerhalb der Wand", () => {
@@ -407,7 +399,7 @@ describe("Grenzfälle: Bereich des Reglers bleibt endlich", () => {
     for (let i = 0; i < 300; i++) {
       const v = resolveVanes(s, {
         count: pick([1, 2, 3, 5, 8, 12]), thickness: pick([0.3, 0.5, 2, 5, 10]),
-        start: { mode: pick(["z", "channel", "width"]), value: between(-50, 600) },
+        start: { mode: pick(["z", "channel"]), value: between(-50, 600) },
         end: { mode: pick(["mouth", "z", "channel"]), value: between(-50, 600) },
         tip: { start: pick([true, false]), end: pick([true, false]), length: pick([2, 10, 40]) },
         stagger: pick([null, { stages: pick([1, 2, 3]), auto: pick([true, false]), mode: pick(["channel", "z"]), channel: between(3, 150), z: [between(0, 500), between(0, 500), between(0, 500)] }]),

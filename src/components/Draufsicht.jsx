@@ -56,7 +56,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
   // sie um genau so viel – ermittelt ohne Zoom, damit die Ausgangsansicht alles zeigt
   const mapping = ({ ml, mr, mt, mb }, { k, tx, ty }) => {
     const drawW = VW - ml - mr, drawH = VH - mt - mb;
-    const scale0 = Math.min(drawW / (2 * xMax), drawH / (zMax - zMin));
+    const scale0 = Math.max(1e-3, Math.min(drawW / (2 * xMax), drawH / (zMax - zMin)));   // > 0 auch im noch winzigen Fenster
     const scale = scale0 * k, cx = tx + k * (ml + drawW / 2);
     const topOffset = ty + k * (mt + (drawH - (zMax - zMin) * scale0) / 2);
     return { scale, cx, toX: x => cx + x * scale, toY: z => topOffset + (z - zMin) * scale };

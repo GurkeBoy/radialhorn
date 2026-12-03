@@ -16,12 +16,12 @@ import { PROFILE_FAMILIES, PROFILE_INPUTS } from "./profiles.js";
 import { OVAL_RIM_MODES } from "./oval.js";
 import { Ansicht3D } from "./components/Ansicht3D.jsx";
 import { Frequenzgang } from "./components/Frequenzgang.jsx";
-import { useGeometry, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes } from "./hooks.js";
+import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes } from "./hooks.js";
 import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
-import { DESIGN_DEFAULTS as D, ProjectError, buildProject, parseProject, projectFileName } from "./project.js";
+import { DESIGN_DEFAULTS as D, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName } from "./project.js";
 import { downloadFile } from "./export/download.js";
 import { version as APP_VERSION } from "../package.json";
 import { exportDXF, ALL_LAYERS } from "./export/dxf.js";
@@ -31,6 +31,7 @@ import { exportSTEP } from "./export/step.js";
 import { exportCSV } from "./export/csv.js";
 import { airAt, logFrequencies, PLACEHOLDER_DRIVER, phaseWithoutDelay } from "./simulation.js";
 import { CUSTOM, MATERIAL_KEYS, materialOf, wallAdvice } from "./wall-advice.js";
+import { clamp } from "./utils.js";
 
 // Gängige Austrittsdurchmesser von Kompressionstreibern; 1,4" wird mit 35,5 mm angegeben (Herstellerangabe)
 const THROAT_SIZES = [
@@ -52,160 +53,46 @@ export default function App() {
   const lang = langSetting in LANGUAGES ? langSetting : "de";
   const t = useMemo(() => (key, params) => translate(lang, key, params), [lang]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
-  const [hornShape,       setHornShape]       = usePersistentState("hornShape", D.hornShape);
+  // Entwurfswerte (project.js: DESIGN_DEFAULTS): je Wert gespeichert und geprüft; dieselben Werte gehen in Projektdatei und Verlauf
+  const [designValues, set, applyDesign] = usePersistentRecord(D, (key, value) => checkDesignValue(key, value).value);
+  const {
+    hornShape, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
+  } = designValues;
   const round = hornShape === "round";                     // Bauform rund: Rotationskörper (kein Höhenprofil, keine Raumecke)
   const oval = hornShape === "oval";                       // Bauform oval: Ellipsen aus zwei Profilkurven (oval.js)
   const radial = hornShape === "radial";
-  const [throatDiam,      setThroatDiam]      = usePersistentState("throatDiam", D.throatDiam);
   // Eigene Halsgröße: gewählt oder ein gespeicherter Durchmesser, den es als Knopf nicht (mehr) gibt (z. B. früher 3")
-  const [throatCustomOn,  setThroatCustomOn]  = usePersistentState("throatCustom", D.throatCustom);
   const throatCustom = throatCustomOn || !THROAT_SIZES.some(th => th.diameter === throatDiam);
   const selectThroat = v => {
-    setThroatCustomOn(v === THROAT_CUSTOM);
-    if (v !== THROAT_CUSTOM) setThroatDiam(v);
+    set.throatCustom(v === THROAT_CUSTOM);
+    if (v !== THROAT_CUSTOM) set.throatDiam(v);
   };
-  const [morphOn,         setMorphOn]         = usePersistentState("morphOn", D.morphOn);
-  const [morphLength,     setMorphLength]     = usePersistentState("morphLength", D.morphLength);
-  const [mouthRoundOn,    setMouthRoundOn]    = usePersistentState("mouthRoundOn", D.mouthRoundOn);
-  const [mouthRoundR,     setMouthRoundR]     = usePersistentState("mouthRoundR", D.mouthRoundR);
-  const [openingAngle,    setOpeningAngle]    = usePersistentState("openingAngle", D.openingAngle);
-  const [L,               setL]               = usePersistentState("L", D.L);
-  const [Lt,              setLt]              = usePersistentState("Lt", D.Lt);
   // Rundes Horn: eigene Werte für Winkel, Länge und Traktrix-Länge (andere Bedeutung als beim Radialhorn: kein Winkelsektor in
   // der Raumecke, L ab dem Throat); beim Umschalten der Bauform bleiben beide Sätze erhalten
-  const [roundAngle,      setRoundAngle]      = usePersistentState("roundAngle", D.roundAngle);
-  const [roundL,          setRoundL]          = usePersistentState("roundL", D.roundL);
-  const [roundLt,         setRoundLt]         = usePersistentState("roundLt", D.roundLt);
-  const [ovalL, setOvalL] = usePersistentState("ovalL", D.ovalL);
-  const [ovalHFamily, setOvalHFamily] = usePersistentState("ovalHFamily", D.ovalHFamily);
-  const [ovalHMouth, setOvalHMouth] = usePersistentState("ovalHMouth", D.ovalHMouth);
-  const [ovalHAngle, setOvalHAngle] = usePersistentState("ovalHAngle", D.ovalHAngle);
-  const [ovalHLt, setOvalHLt] = usePersistentState("ovalHLt", D.ovalHLt);
-  const [ovalHT, setOvalHT] = usePersistentState("ovalHT", D.ovalHT);
-  const [ovalVFamily, setOvalVFamily] = usePersistentState("ovalVFamily", D.ovalVFamily);
-  const [ovalVMouth, setOvalVMouth] = usePersistentState("ovalVMouth", D.ovalVMouth);
-  const [ovalVAngle, setOvalVAngle] = usePersistentState("ovalVAngle", D.ovalVAngle);
-  const [ovalVLt, setOvalVLt] = usePersistentState("ovalVLt", D.ovalVLt);
-  const [ovalVT, setOvalVT] = usePersistentState("ovalVT", D.ovalVT);
-  const [ovalRimMode, setOvalRimMode] = usePersistentState("ovalRimMode", D.ovalRimMode);
-  const [ovalRimAngle, setOvalRimAngle] = usePersistentState("ovalRimAngle", D.ovalRimAngle);
-  const [rimMode, setRimMode] = usePersistentState("rimMode", D.rimMode);
-  const [rimAngle, setRimAngle] = usePersistentState("rimAngle", D.rimAngle);
-  const [crossShape, setCrossShape] = usePersistentState("crossShape", D.crossShape);
-  const [flareMode, setFlareMode] = usePersistentState("flareMode", D.flareMode);
-  const [flareZ, setFlareZ] = usePersistentState("flareZ", D.flareZ);
   const ellipse = radial && crossShape === "ellipse";   // Radialhorn mit elliptischem Querschnitt (in der Wellenfront)
   const box = radial && !ellipse;                        // Radialhorn mit Rechteckquerschnitt: Eckverrundungen, Kanten, Lamellen
   // Mundabschluss der Wand: die ovale Form hat eigene Werte (Standard: Mundebene), Radialhorn und rundes Horn teilen sich einen Satz (Standard: senkrecht zur Wand)
-  const rimSel = oval ? { mode: ovalRimMode, setMode: setOvalRimMode, angle: ovalRimAngle, setAngle: setOvalRimAngle } : { mode: rimMode, setMode: setRimMode, angle: rimAngle, setAngle: setRimAngle };
-  const [dw,              setDw]              = usePersistentState("dw", D.dw);
-  const [dh,              setDh]              = usePersistentState("dh", D.dh);
-  const [hMouth,          setHMouth]          = usePersistentState("hMouth", D.hMouth);
-  const [curve,           setCurve]           = usePersistentState("curve", D.curve);
-  const [hypexT,          setHypexT]          = usePersistentState("hypexT", D.hypexT);
-  const [showRaumecke,    setShowRaumecke]    = usePersistentState("showRaumecke", D.showRaumecke);
-  const [showWandstaerke, setShowWandstaerke] = usePersistentState("showWandstaerke", D.showWandstaerke);
-  const [wandstaerke,     setWandstaerke]     = usePersistentState("wandstaerke", D.wandstaerke);
-  const [filletOn,        setFilletOn]        = usePersistentState("filletOn", D.filletOn);
-  const [filletR,         setFilletR]         = usePersistentState("filletR", D.filletR);
-  const [clothoidOn,      setClothoidOn]      = usePersistentState("clothoidOn", D.clothoidOn);
-  const [clothoidLength,  setClothoidLength]  = usePersistentState("clothoidLength", D.clothoidLength);
-  const [arcOn,           setArcOn]           = usePersistentState("arcOn", D.arcOn);
-  const [arcRadius,       setArcRadius]       = usePersistentState("arcRadius", D.arcRadius);
-  const [filletClothoidOn,     setFilletClothoidOn]     = usePersistentState("filletClothoidOn", D.filletClothoidOn);
-  const [filletClothoidLength, setFilletClothoidLength] = usePersistentState("filletClothoidLength", D.filletClothoidLength);
-  const [edgeOn,          setEdgeOn]          = usePersistentState("edgeOn", D.edgeOn);
-  const [edgeR,           setEdgeR]           = usePersistentState("edgeR", D.edgeR);
-  const [flangeOn,        setFlangeOn]        = usePersistentState("flangeOn", D.flangeOn);
-  const [flangeD,         setFlangeD]         = usePersistentState("flangeD", D.flangeD);
-  const [flangeT,         setFlangeT]         = usePersistentState("flangeT", D.flangeT);
-  const [holeCount,       setHoleCount]       = usePersistentState("holeCount", D.holeCount);
-  const [holeCircle,      setHoleCircle]      = usePersistentState("holeCircle", D.holeCircle);
-  const [holeD,           setHoleD]           = usePersistentState("holeD", D.holeD);
-  const [holeAngle,       setHoleAngle]       = usePersistentState("holeAngle", D.holeAngle);
-  const [ribsOn,          setRibsOn]          = usePersistentState("ribsOn", D.ribsOn);
-  const [ribThickness,    setRibThickness]    = usePersistentState("ribThickness", D.ribThickness);
-  const [ribLength,       setRibLength]       = usePersistentState("ribLength", D.ribLength);
-  const [vanesOn,         setVanesOn]         = usePersistentState("vanesOn", D.vanesOn);
-  const [vaneCount,       setVaneCount]       = usePersistentState("vaneCount", D.vaneCount);
-  const [vaneThickness,   setVaneThickness]   = usePersistentState("vaneThickness", D.vaneThickness);
-  const [vaneStartMode,   setVaneStartMode]   = usePersistentState("vaneStartMode", D.vaneStartMode);
-  const [vaneStart,       setVaneStart]       = usePersistentState("vaneStart", D.vaneStart);
-  const [vaneEndMode,     setVaneEndMode]     = usePersistentState("vaneEndMode", D.vaneEndMode);
-  const [vaneEnd,         setVaneEnd]         = usePersistentState("vaneEnd", D.vaneEnd);
-  const [vaneTipStart,    setVaneTipStart]    = usePersistentState("vaneTipStart", D.vaneTipStart);
-  const [vaneTipEnd,      setVaneTipEnd]      = usePersistentState("vaneTipEnd", D.vaneTipEnd);
-  const [vaneTipLength,   setVaneTipLength]   = usePersistentState("vaneTipLength", D.vaneTipLength);
-  const [vaneStagger,      setVaneStagger]     = usePersistentState("vaneStagger", D.vaneStagger);
-  const [vaneStages,       setVaneStages]      = usePersistentState("vaneStages", D.vaneStages);
-  const [vaneStagesAuto,   setVaneStagesAuto]  = usePersistentState("vaneStagesAuto", D.vaneStagesAuto);
-  const [vaneStageMode,    setVaneStageMode]   = usePersistentState("vaneStageMode", D.vaneStageMode);
-  const [vaneStageChannel, setVaneStageChannel] = usePersistentState("vaneStageChannel", D.vaneStageChannel);
-  const [vaneStageZ1,      setVaneStageZ1]     = usePersistentState("vaneStageZ1", D.vaneStageZ1);
-  const [vaneStageZ2,      setVaneStageZ2]     = usePersistentState("vaneStageZ2", D.vaneStageZ2);
-  const [vaneStageZ3,      setVaneStageZ3]     = usePersistentState("vaneStageZ3", D.vaneStageZ3);
-  const [roundOn,         setRoundOn]         = usePersistentState("roundOn", D.roundOn);
-  const [roundR,          setRoundR]          = usePersistentState("roundR", D.roundR);
-  const [wallMaterial,    setWallMaterial]    = usePersistentState("wallMaterial", D.wallMaterial);
-  const [wallE,           setWallE]           = usePersistentState("wallE", D.wallE);
-  const [wallRho,         setWallRho]         = usePersistentState("wallRho", D.wallRho);
-  const [wallLimit,       setWallLimit]       = usePersistentState("wallLimit", D.wallLimit);
-  const [stepFuse,        setStepFuse]        = usePersistentState("stepFuse", D.stepFuse);
+  const rimSel = oval ? { mode: ovalRimMode, setMode: set.ovalRimMode, angle: ovalRimAngle, setAngle: set.ovalRimAngle } : { mode: rimMode, setMode: set.rimMode, angle: rimAngle, setAngle: set.rimAngle };
   const [pdfDimensions,   setPdfDimensions]   = usePersistentState("pdfBemassung", true);
   const [simOn,           setSimOn]           = usePersistentState("simOn", false);
   // Abstrahlung: "auto" = π in der Raumecke (zwei Wände; Boden/Decke bei Ohrhöhe im Arbeitsbereich
   // zu weit weg), sonst 2π
-  const [simMouth,        setSimMouth]        = usePersistentState("abstrahlung", D.abstrahlung);
   const mouth = simMouth === "auto" ? (showRaumecke ? "pi" : "2pi") : simMouth;
-  const [simTemp,         setSimTemp]         = usePersistentState("simTemp", D.simTemp);
   const [simPhase,        setSimPhase]        = usePersistentState("simPhase", false);
   const [simNoDelay,      setSimNoDelay]      = usePersistentState("simNoDelay", false);
-  const [driver,          setDriver]          = usePersistentState("driver", D.driver);
-  const setDriverValue = key => v => setDriver(d => ({ ...d, [key]: v }));
+  const setDriverValue = key => v => set.driver(d => ({ ...d, [key]: v }));
   // L beginnt mit Raumecke an der Hut-Spitze, ohne am Flansch (dh + dw/2 davor): beim
   // Umschalten wird L mit umgerechnet, das Horn bleibt dasselbe
   const toggleRaumecke = on => {
-    setL(l => l + lengthOffset(dw, dh, !on) - lengthOffset(dw, dh, on));
-    setShowRaumecke(on);
+    set.L(l => l + lengthOffset(dw, dh, !on) - lengthOffset(dw, dh, on));
+    set.showRaumecke(on);
   };
 
-  // Projektdatei (project.js): der Entwurf als Ganzes, Schlüssel wie die gespeicherten Einstellungen
-  const designValues = {
-    hornShape, throatDiam, throatCustom: throatCustomOn, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke,
-    showWandstaerke, wandstaerke, filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, edgeOn, edgeR, flangeOn, flangeD,
-    flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3,
-    roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
-  };
-  const designSetters = {
-    hornShape: setHornShape, throatDiam: setThroatDiam, throatCustom: setThroatCustomOn, morphOn: setMorphOn, morphLength: setMorphLength, mouthRoundOn: setMouthRoundOn, mouthRoundR: setMouthRoundR,
-    openingAngle: setOpeningAngle, L: setL, Lt: setLt, roundAngle: setRoundAngle, roundL: setRoundL, roundLt: setRoundLt, ovalL: setOvalL, ovalHFamily: setOvalHFamily, ovalHMouth: setOvalHMouth, ovalHAngle: setOvalHAngle, ovalHLt: setOvalHLt, ovalHT: setOvalHT, ovalVFamily: setOvalVFamily, ovalVMouth: setOvalVMouth, ovalVAngle: setOvalVAngle, ovalVLt: setOvalVLt, ovalVT: setOvalVT, ovalRimMode: setOvalRimMode, ovalRimAngle: setOvalRimAngle, rimMode: setRimMode, rimAngle: setRimAngle, crossShape: setCrossShape, flareMode: setFlareMode, flareZ: setFlareZ,
-    dw: setDw, dh: setDh, hMouth: setHMouth, curve: setCurve, hypexT: setHypexT, showRaumecke: setShowRaumecke,
-    showWandstaerke: setShowWandstaerke, wandstaerke: setWandstaerke, filletOn: setFilletOn, filletR: setFilletR, filletClothoidOn: setFilletClothoidOn, filletClothoidLength: setFilletClothoidLength,
-    clothoidOn: setClothoidOn, clothoidLength: setClothoidLength, arcOn: setArcOn, arcRadius: setArcRadius, edgeOn: setEdgeOn, edgeR: setEdgeR,
-    flangeOn: setFlangeOn, flangeD: setFlangeD, flangeT: setFlangeT, holeCount: setHoleCount,
-    holeCircle: setHoleCircle, holeD: setHoleD, holeAngle: setHoleAngle, ribsOn: setRibsOn, ribThickness: setRibThickness,
-    ribLength: setRibLength, vanesOn: setVanesOn, vaneCount: setVaneCount, vaneThickness: setVaneThickness, vaneStartMode: setVaneStartMode,
-    vaneStart: setVaneStart, vaneEndMode: setVaneEndMode, vaneEnd: setVaneEnd, vaneTipStart: setVaneTipStart, vaneTipEnd: setVaneTipEnd, vaneTipLength: setVaneTipLength, vaneStagger: setVaneStagger, vaneStages: setVaneStages, vaneStagesAuto: setVaneStagesAuto, vaneStageMode: setVaneStageMode, vaneStageChannel: setVaneStageChannel, vaneStageZ1: setVaneStageZ1, vaneStageZ2: setVaneStageZ2, vaneStageZ3: setVaneStageZ3, roundOn: setRoundOn, roundR: setRoundR, wallMaterial: setWallMaterial, wallE: setWallE, wallRho: setWallRho,
-    wallLimit: setWallLimit, stepFuse: setStepFuse, abstrahlung: setSimMouth,
-    simTemp: setSimTemp, driver: setDriver,
-  };
-  const applyDesign = design => { for (const [key, value] of Object.entries(design)) designSetters[key](value); };
   // Rückgängig/Wiederherstellen über alle Entwurfswerte (wie die Projektdatei; Ansichten und
   // Anzeige-Schalter nicht). Öffnen einer Projektdatei ist ein Schritt.
   const history = useUndo(designValues, applyDesign);
-  const [projectStatus, setProjectStatus] = useState(null);   // { kind: "ok" | "warn" | "error", text }
-  useEffect(() => {   // Erfolgsmeldung verschwindet nach ein paar Sekunden, Hinweise und Fehler bleiben
-    if (projectStatus?.kind !== "ok") return;
-    const timer = setTimeout(() => setProjectStatus(null), 5000);
-    return () => clearTimeout(timer);
-  }, [projectStatus]);
-  // Rückmeldung nach jedem Speichern/Export (sonst merkt man nicht, ob es geklappt hat)
-  const [notice, setNotice] = useState(null);   // { kind: "ok" | "info" | "warn" | "error", text }
-  useEffect(() => {
-    if (!notice || notice.kind === "error" || notice.kind === "warn") return;   // Warnung und Fehler bleiben stehen
-    const timer = setTimeout(() => setNotice(null), 6000);
-    return () => clearTimeout(timer);
-  }, [notice]);
+  const [projectStatus, setProjectStatus] = useNotice(5000);   // Meldung zum Öffnen einer Projektdatei
+  const [notice, setNotice] = useNotice(6000);                 // Rückmeldung nach jedem Speichern/Export (sonst merkt man nicht, ob es geklappt hat)
   // conflictNote: Export mit Flansch – Hinweis auf Bohrungen im Konflikt mit der Schale ("3d" | "dxf" | "pdf")
   const reportSave = async (run, conflictNote = null) => {
     try {
@@ -250,12 +137,8 @@ export default function App() {
   // Abgeleitete hängt deshalb an p, nicht am Live-Zustand; die Ansichten sind memo und rendern
   // nur, wenn sich p auswirkt.
   const live = useMemo(() => ({
-    hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle: round ? roundAngle : openingAngle, L: round ? roundL : L, Lt: round ? roundLt : Lt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
-    filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, flangeOn, flangeD, flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, roundOn, roundR,
-    edgeOn, edgeR, simOn, mouth, simTemp, driver, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3,
-  }), [round, hornShape, throatDiam, morphOn, morphLength, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke,
-    filletOn, filletR, filletClothoidOn, filletClothoidLength, clothoidOn, clothoidLength, arcOn, arcRadius, flangeOn, flangeD, flangeT, holeCount, holeCircle, holeD, holeAngle, ribsOn, ribThickness, ribLength, roundOn, roundR,
-    edgeOn, edgeR, simOn, mouth, simTemp, driver, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3]);
+    ...designValues, openingAngle: round ? roundAngle : openingAngle, L: round ? roundL : L, Lt: round ? roundLt : Lt, simOn, mouth,
+  }), [designValues, round, roundAngle, openingAngle, roundL, L, roundLt, Lt, simOn, mouth]);
   const p = useThrottledValue(live);
   // Abgeleitete Geometrie im Web Worker (geometry.js, useGeometry): beim Ziehen rechnet der
   // Haupt-Thread nicht, er zeichnet nur. Jede Stufe rechnet dort nur neu, was der Regler betrifft;
@@ -302,11 +185,9 @@ export default function App() {
   // Lamellen: Maße für die Regler. Beim Wechsel der Betriebsart bleibt die Lamelle dieselbe – der Wert wird umgerechnet.
   const vaneLimits = s && radial ? vaneRanges(s, vaneCount, vaneThickness) : null;
   const vaneModeValue = (mode, r) => Math.round(vaneValue(s, vaneCount, vaneThickness, mode, r));
-  const changeVaneStartMode = mode => { if (vanes) setVaneStart(vaneModeValue(mode, vanes.zStart)); setVaneStartMode(mode); };
-  const changeVaneEndMode = mode => { if (vanes && mode !== "mouth") setVaneEnd(mode === "channel" ? Math.round(vanes.channelEnd) : vaneModeValue(mode, vanes.zEnd)); setVaneEndMode(mode); };
-  // Gespeicherte Betriebsart „Hornbreite“ gibt es nicht mehr: Beginn gleich, nur als z
-  useEffect(() => { if (!VANE_START_MODES.includes(vaneStartMode)) changeVaneStartMode("z"); });
-  const applyWallAdvice = () => { if (advice) { setShowWandstaerke(true); setWandstaerke(advice.tRecommended); } };
+  const changeVaneStartMode = mode => { if (vanes) set.vaneStart(vaneModeValue(mode, vanes.zStart)); set.vaneStartMode(mode); };
+  const changeVaneEndMode = mode => { if (vanes && mode !== "mouth") set.vaneEnd(mode === "channel" ? Math.round(vanes.channelEnd) : vaneModeValue(mode, vanes.zEnd)); set.vaneEndMode(mode); };
+  const applyWallAdvice = () => { if (advice) { set.showWandstaerke(true); set.wandstaerke(advice.tRecommended); } };
 
   const flangeOverRaumecke = flange && g.showRaumecke && flange.diameter / 2 > g.dw / 2 + g.dh;
   const design = {
@@ -333,7 +214,7 @@ export default function App() {
         <ProjectButtons onOpen={openProject} onSave={saveProject} status={projectStatus} history={history} t={t} />
 
         <Card title={t("card.shape")} id="bauform">
-          <SegmentedButtons options={["radial", "round", "oval"]} labels={{ radial: t("shape.radial"), round: t("shape.round"), oval: t("shape.oval") }} value={hornShape} onChange={setHornShape} />
+          <SegmentedButtons options={["radial", "round", "oval"]} labels={{ radial: t("shape.radial"), round: t("shape.round"), oval: t("shape.oval") }} value={hornShape} onChange={set.hornShape} />
           <Note>{t(oval ? "shape.ovalHint" : round ? "shape.roundHint" : "shape.radialHint")}</Note>
         </Card>
 
@@ -342,140 +223,129 @@ export default function App() {
             options={[...THROAT_SIZES.map(th => th.diameter), THROAT_CUSTOM]}
             labels={{ ...Object.fromEntries(THROAT_SIZES.map(th => [th.diameter, th.labelKey ? t(th.labelKey) : th.label])), [THROAT_CUSTOM]: t("throat.custom") }}
             value={throatCustom ? THROAT_CUSTOM : throatDiam} onChange={selectThroat} />
-          {throatCustom && <Slider label={t("throat.diameter")} value={throatDiam} min={THROAT_RANGE.min} max={THROAT_RANGE.max} step={0.1} unit="mm" onChange={setThroatDiam} />}
-          {box && <Toggle label={t("throat.morph")} checked={morphOn} onChange={setMorphOn} hint={morphOn ? t("throat.morphHint") : null} />}
-          {box && morphOn && morph?.r > 0 && !mouthRoundOn && <Slider label={t("throat.morphLength")} value={shown("morphLength", morph.length)} min={1} max={Math.max(1, Math.floor(morph.max))} step={1} unit="mm" onChange={setMorphLength} />}
+          {throatCustom && <Slider label={t("throat.diameter")} value={throatDiam} min={THROAT_RANGE.min} max={THROAT_RANGE.max} step={0.1} unit="mm" onChange={set.throatDiam} />}
+          {box && <Toggle label={t("throat.morph")} checked={morphOn} onChange={set.morphOn} hint={morphOn ? t("throat.morphHint") : null} />}
+          {box && morphOn && morph?.r > 0 && !mouthRoundOn && <Slider label={t("throat.morphLength")} value={shown("morphLength", morph.length)} min={1} max={Math.max(1, Math.floor(morph.max))} step={1} unit="mm" onChange={set.morphLength} />}
           {box && morphOn && !mouthRoundOn && morph?.limited && <Warn>{t("warn.morphLimited", { mm: morph.length.toFixed(0) })}</Warn>}
         </Card>
 
         {!oval && <Card title={t("card.geometry")} id="geometrie">
-          <Slider label={t("geometry.openingAngle")} value={round ? roundAngle : openingAngle} min={round ? 10 : 60} max={160} step={1} unit="°" onChange={round ? setRoundAngle : setOpeningAngle} />
-          <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={round ? setRoundL : setL} />
+          <Slider label={t("geometry.openingAngle")} value={round ? roundAngle : openingAngle} min={round ? 10 : 60} max={160} step={1} unit="°" onChange={round ? set.roundAngle : set.openingAngle} />
+          <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={round ? set.roundL : set.L} />
           <Note>{t(round ? "geometry.lengthFromThroat" : g.showRaumecke ? "geometry.lengthFromCorner" : "geometry.lengthFromFlange")}</Note>
           {warnings.raumecke && <Warn>{t("warn.cornerLimit", { mm: LMaxRaumecke.toFixed(0) })}</Warn>}
-          <Slider label={t("geometry.tractrixLength")} value={shown("Lt", LtClamped)} min={LtMin} max={LtMax} step={1} unit="mm" onChange={round ? setRoundLt : setLt} />
+          <Slider label={t("geometry.tractrixLength")} value={shown("Lt", LtClamped)} min={LtMin} max={LtMax} step={1} unit="mm" onChange={round ? set.roundLt : set.Lt} />
           {warnings.ltMax && <Warn>{t("warn.ltMax", { mm: LtMax.toFixed(0) })}</Warn>}
           {warnings.ltFollows && <Note>{t("note.ltFollows", { mm: LtClamped.toFixed(0) })}</Note>}
           <Group title={t("geometry.blend")}>
             <SegmentedButtons options={["off", "arc", "clothoid"]} labels={{ off: t("blend.off"), arc: t("blend.arc"), clothoid: t("blend.clothoid") }}
-              value={clothoidOn ? "clothoid" : arcOn ? "arc" : "off"} onChange={v => { setClothoidOn(v === "clothoid"); setArcOn(v === "arc"); }} />
-            {clothoidOn && <Slider label={t("geometry.clothoidLength")} value={clothoidLength} min={1} max={150} step={1} unit="mm" onChange={setClothoidLength} />}
-            {arcOn && <Slider label={t("geometry.arcRadius")} value={arcRadius} min={10} max={1000} step={1} unit="mm" onChange={setArcRadius} />}
+              value={clothoidOn ? "clothoid" : arcOn ? "arc" : "off"} onChange={v => { set.clothoidOn(v === "clothoid"); set.arcOn(v === "arc"); }} />
+            {clothoidOn && <Slider label={t("geometry.clothoidLength")} value={clothoidLength} min={1} max={150} step={1} unit="mm" onChange={set.clothoidLength} />}
+            {arcOn && <Slider label={t("geometry.arcRadius")} value={arcRadius} min={10} max={1000} step={1} unit="mm" onChange={set.arcRadius} />}
           </Group>
           {(clothoidOn || arcOn) && warnings.clothoid === "Lt" && <Warn>{t(clothoidOn ? "warn.clothoidLt" : "warn.arcLt", { mm: LtMinClothoid.toFixed(0) })}</Warn>}
-          {(clothoidOn || arcOn) && warnings.clothoid === "zu lang" && <Warn>{t(clothoidOn ? "warn.clothoidTooLong" : "warn.arcTooLong")}</Warn>}
+          {(clothoidOn || arcOn) && warnings.clothoid === "tooLong" && <Warn>{t(clothoidOn ? "warn.clothoidTooLong" : "warn.arcTooLong")}</Warn>}
           {arcOn && !clothoidOn && warnings.arcNone && <Warn>{t("warn.arcNone")}</Warn>}
         </Card>}
 
         {oval && <Card title={t("card.oval")} id="oval">
-          <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={setOvalL} />
+          <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={set.ovalL} />
           <Note>{t("oval.lengthNote")}</Note>
           {(warnings.ovalProblems ?? []).map(pr => <Warn key={pr.axis}>{t("oval.axisProblem", { axis: t(pr.axis === "h" ? "oval.horizontal" : "oval.vertical"), reason: t("oval.problem." + pr.reason, { mm: Math.ceil(pr.minLength ?? 0) }) })}</Warn>)}
           <Group title={t("oval.horizontal")} first>
-            <OvalAxisControls t={t} width family={ovalHFamily} setFamily={setOvalHFamily} mouth={ovalHMouth} setMouth={setOvalHMouth} angle={ovalHAngle} setAngle={setOvalHAngle}
-              Lt={ovalHLt} setLt={setOvalHLt} T={ovalHT} setT={setOvalHT} rt={rt} L={ovalL} />
+            <OvalAxisControls t={t} width family={ovalHFamily} setFamily={set.ovalHFamily} mouth={ovalHMouth} setMouth={set.ovalHMouth} angle={ovalHAngle} setAngle={set.ovalHAngle}
+              Lt={ovalHLt} setLt={set.ovalHLt} T={ovalHT} setT={set.ovalHT} rt={rt} L={ovalL} />
           </Group>
           <Group title={t("oval.vertical")}>
-            <OvalAxisControls t={t} family={ovalVFamily} setFamily={setOvalVFamily} mouth={ovalVMouth} setMouth={setOvalVMouth} angle={ovalVAngle} setAngle={setOvalVAngle}
-              Lt={ovalVLt} setLt={setOvalVLt} T={ovalVT} setT={setOvalVT} rt={rt} L={ovalL} />
+            <OvalAxisControls t={t} family={ovalVFamily} setFamily={set.ovalVFamily} mouth={ovalVMouth} setMouth={set.ovalVMouth} angle={ovalVAngle} setAngle={set.ovalVAngle}
+              Lt={ovalVLt} setLt={set.ovalVLt} T={ovalVT} setT={set.ovalVT} rt={rt} L={ovalL} />
           </Group>
           <Note>{t("oval.later")}</Note>
         </Card>}
 
-        {radial && <>
-        <Card title={t("card.profile")} id="profil">
+        {radial && <Card title={t("card.profile")} id="profil">
           <Group title={t("profile.crossShape")} first>
-            <SegmentedButtons options={["rect", "ellipse"]} labels={{ rect: t("profile.cross.rect"), ellipse: t("profile.cross.ellipse") }} value={crossShape} onChange={setCrossShape} />
+            <SegmentedButtons options={["rect", "ellipse"]} labels={{ rect: t("profile.cross.rect"), ellipse: t("profile.cross.ellipse") }} value={crossShape} onChange={set.crossShape} />
             <Note>{t(crossShape === "ellipse" ? "profile.cross.ellipseHint" : "profile.cross.rectHint")}</Note>
           </Group>
-          <Slider label={t("profile.mouthHeight")} value={hMouth} min={Math.ceil(rt * 2)} max={600} step={1} unit="mm" onChange={setHMouth} />
+          <Slider label={t("profile.mouthHeight")} value={hMouth} min={Math.ceil(rt * 2)} max={600} step={1} unit="mm" onChange={set.hMouth} />
           <Group title={t("profile.flareStart")}>
-            <SegmentedButtons options={["tractrix", "z"]} labels={{ tractrix: t("profile.flare.tractrix"), z: t("profile.flare.z") }} value={flareMode} onChange={setFlareMode} />
-            {flareMode === "z" && s && <Slider label={t("profile.flareZ")} value={shown("flareZ", s.zFlare ?? flareZ)} min={Math.ceil(rt)} max={Math.max(Math.ceil(rt), Math.floor(s.zApex - FLARE_MIN_SPAN))} step={1} unit="mm" onChange={setFlareZ} />}
+            <SegmentedButtons options={["tractrix", "z"]} labels={{ tractrix: t("profile.flare.tractrix"), z: t("profile.flare.z") }} value={flareMode} onChange={set.flareMode} />
+            {flareMode === "z" && s && <Slider label={t("profile.flareZ")} value={shown("flareZ", s.zFlare ?? flareZ)} min={Math.ceil(rt)} max={Math.max(Math.ceil(rt), Math.floor(s.zApex - FLARE_MIN_SPAN))} step={1} unit="mm" onChange={set.flareZ} />}
             <Note>{t("profile.flareHint")}</Note>
           </Group>
           <Group title={t("profile.flareCurve")}>
-            <SegmentedButtons options={CURVES} labels={Object.fromEntries(CURVES.map(c => [c, t("profile." + c)]))} value={curve} onChange={setCurve} />
-            {curve === "hypex" && <Slider label={t("profile.hypexT")} value={hypexT} min={0} max={2} step={0.05} unit="" onChange={setHypexT} />}
+            <SegmentedButtons options={CURVES} labels={Object.fromEntries(CURVES.map(c => [c, t("profile." + c)]))} value={curve} onChange={set.curve} />
+            {curve === "hypex" && <Slider label={t("profile.hypexT")} value={hypexT} min={0} max={2} step={0.05} unit="" onChange={set.hypexT} />}
           </Group>
           <Group title={t("profile.fillet")}>
             <SegmentedButtons options={["off", "arc", "clothoid"]} labels={{ off: t("blend.off"), arc: t("blend.arc"), clothoid: t("blend.clothoid") }}
-              value={filletOn ? "arc" : filletClothoidOn ? "clothoid" : "off"} onChange={v => { setFilletOn(v === "arc"); setFilletClothoidOn(v === "clothoid"); }} />
-            {filletOn && <Slider label={t("profile.filletRadius")} value={filletR} min={1} max={1000} step={1} unit="mm" onChange={setFilletR} />}
-            {filletClothoidOn && <Slider label={t("profile.filletClothoidLength")} value={filletClothoidLength} min={1} max={600} step={1} unit="mm" onChange={setFilletClothoidLength} />}
+              value={filletOn ? "arc" : filletClothoidOn ? "clothoid" : "off"} onChange={v => { set.filletOn(v === "arc"); set.filletClothoidOn(v === "clothoid"); }} />
+            {filletOn && <Slider label={t("profile.filletRadius")} value={filletR} min={1} max={1000} step={1} unit="mm" onChange={set.filletR} />}
+            {filletClothoidOn && <Slider label={t("profile.filletClothoidLength")} value={filletClothoidLength} min={1} max={600} step={1} unit="mm" onChange={set.filletClothoidLength} />}
           </Group>
           {(filletOn || filletClothoidOn) && s && !hasThroatSection(s) && <Warn>{t("warn.filletNeedsTractrix")}</Warn>}
           {warnings.rimLimited && <Warn>{t("warn.rimLimited", { deg: (s.rimLimited * 180 / Math.PI).toFixed(0) })}</Warn>}
           {warnings.flareShifted && <Warn>{t("warn.flareShifted", { mm: s.zFlare.toFixed(0) })}</Warn>}
           {fillet?.limited && <Warn>{fillet.kind === "clothoid" ? t("warn.filletClothoidLimited", { mm: fillet.length.toFixed(1) }) : t("warn.filletLimited", { mm: fillet.R.toFixed(1) })}</Warn>}
-          {box && <Toggle label={t("profile.mouthRound")} checked={mouthRoundOn} onChange={setMouthRoundOn} info={t("profile.mouthRoundHint")} />}
-          {box && mouthRoundOn && <Slider label={t("profile.mouthRoundRadius")} value={mouthRoundR} min={1} max={Math.max(1, Math.floor(maxMouthRound(hMouth / 2, s?.arcR)))} step={1} unit="mm" onChange={setMouthRoundR} />}
+          {box && <Toggle label={t("profile.mouthRound")} checked={mouthRoundOn} onChange={set.mouthRoundOn} info={t("profile.mouthRoundHint")} />}
+          {box && mouthRoundOn && <Slider label={t("profile.mouthRoundRadius")} value={mouthRoundR} min={1} max={Math.max(1, Math.floor(maxMouthRound(hMouth / 2, s?.arcR)))} step={1} unit="mm" onChange={set.mouthRoundR} />}
           {box && mouthRoundOn && morph?.mouth && morph.mouth.R < mouthRoundR && <Warn>{t("warn.mouthRoundLimited", { mm: morph.mouth.R.toFixed(0) })}</Warn>}
-        </Card>
-        </>}
+        </Card>}
 
-        {radial && <>
-        <Card title={t("card.driver")} id="treiber">
-          <Slider label={t("driver.width")} value={dw} min={10} max={300} step={1} unit="mm" onChange={setDw} />
-          <Slider label={t("driver.depth")} value={dh} min={10} max={250} step={1} unit="mm" onChange={setDh} />
-        </Card>
-        </>}
+        {radial && <Card title={t("card.driver")} id="treiber">
+          <Slider label={t("driver.width")} value={dw} min={10} max={300} step={1} unit="mm" onChange={set.dw} />
+          <Slider label={t("driver.depth")} value={dh} min={10} max={250} step={1} unit="mm" onChange={set.dh} />
+        </Card>}
 
-        {radial && <>
-        <Card title={t("card.placement")} id="aufstellung">
+        {radial && <Card title={t("card.placement")} id="aufstellung">
           <Toggle label={t("placement.corner")} checked={showRaumecke} onChange={toggleRaumecke}
             hint={showRaumecke ? t("placement.cornerHint") : null} />
-        </Card>
-        </>}
+        </Card>}
 
         <Card title={t("card.construction")} id="ausfuehrung">
-          <Toggle label={t("construction.wall")} checked={showWandstaerke} onChange={setShowWandstaerke}
+          <Toggle label={t("construction.wall")} checked={showWandstaerke} onChange={set.showWandstaerke}
             hint={showWandstaerke ? null : t("construction.wallHint")} />
           {showWandstaerke && <>
-            <Slider label={t("construction.wallThickness")} value={wandstaerke} min={1} max={100} step={1} unit="mm" onChange={setWandstaerke} />
-            {box && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={setEdgeOn} />}
-            {box && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={setEdgeR} />}
+            <Slider label={t("construction.wallThickness")} value={wandstaerke} min={1} max={100} step={1} unit="mm" onChange={set.wandstaerke} />
+            {box && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={set.edgeOn} />}
+            {box && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={set.edgeR} />}
             <Group title={t("oval.rim.title")}>
               <SegmentedButtons options={oval ? OVAL_RIM_MODES : ["wall", "angle"]} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={!oval && rimSel.mode === "plane" ? "wall" : rimSel.mode} onChange={rimSel.setMode} />
               {rimSel.mode === "angle" && <Slider label={t(oval ? "oval.rim.angleLabel" : "oval.rim.angleLabelMouth")} value={rimSel.angle} min={0} max={80} step={1} unit="°" onChange={rimSel.setAngle} />}
               <Note>{t("oval.rim.hint." + (oval ? rimSel.mode : rimSel.mode === "angle" ? "angleMouth" : "wall"))}</Note>
             </Group>
-            <Toggle label={t("construction.flange")} checked={flangeOn} onChange={setFlangeOn} />
+            <Toggle label={t("construction.flange")} checked={flangeOn} onChange={set.flangeOn} />
           </>}
           {/* Lamellen: auch ohne Wandstärke zu sehen (wie das Horn selbst); Export (STL, STEP) nur mit Wand */}
-          {box && <Toggle label={t("construction.vanes")} checked={vanesOn} onChange={setVanesOn} info={t("construction.vanesInfo")} />}
+          {box && <Toggle label={t("construction.vanes")} checked={vanesOn} onChange={set.vanesOn} info={t("construction.vanesInfo")} />}
           {box && vanesOn && vaneLimits && <Group title={t("vanes.title")}>
-            <Slider label={t("vanes.count")} value={vaneCount} min={1} max={8} step={1} unit="" onChange={setVaneCount} />
-            <Slider label={t("vanes.thickness")} value={vaneThickness} min={0.5} max={10} step={0.5} unit="mm" onChange={setVaneThickness} />
+            <Slider label={t("vanes.count")} value={vaneCount} min={1} max={8} step={1} unit="" onChange={set.vaneCount} />
+            <Slider label={t("vanes.thickness")} value={vaneThickness} min={0.5} max={10} step={0.5} unit="mm" onChange={set.vaneThickness} />
             <SegmentedButtons options={VANE_START_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }}
               value={vaneStartMode} onChange={changeVaneStartMode} />
-            <Slider label={t("vanes.start." + vaneStartMode)} value={Math.min(Math.max(vaneStart, Math.floor(vaneLimits[vaneStartMode][0])), Math.ceil(vaneLimits[vaneStartMode][1]))}
-              min={Math.floor(vaneLimits[vaneStartMode][0])} max={Math.ceil(vaneLimits[vaneStartMode][1])} step={1} unit="mm" onChange={setVaneStart} />
+            <MmRangeSlider label={t("vanes.start." + vaneStartMode)} value={vaneStart} range={vaneLimits[vaneStartMode]} onChange={set.vaneStart} />
             <SegmentedButtons options={VANE_END_MODES} labels={{ mouth: t("vanes.mode.mouth"), z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }}
               value={vaneEndMode} onChange={changeVaneEndMode} />
-            {vaneEndMode !== "mouth" && (() => {
-              // Ende nach Kanalbreite: Bereich des Kanals zwischen den Lamellen, die dort laufen (mit Staffelung nach den Stufen)
-              const [lo, hi] = vaneEndMode === "channel" && vanes?.endChannelRange ? vanes.endChannelRange : vaneLimits[vaneEndMode];
-              return <Slider label={t("vanes.end." + vaneEndMode)} value={Math.min(Math.max(vaneEnd, Math.floor(lo)), Math.ceil(hi))}
-                min={Math.floor(lo)} max={Math.ceil(hi)} step={1} unit="mm" onChange={setVaneEnd} />;
-            })()}
-            <Toggle label={t("vanes.tipStart")} checked={vaneTipStart} onChange={setVaneTipStart} info={t("vanes.tipInfo")} />
-            <Toggle label={t("vanes.tipEnd")} checked={vaneTipEnd} onChange={setVaneTipEnd} />
-            {(vaneTipStart || vaneTipEnd) && <Slider label={t("vanes.tipLength")} value={vaneTipLength} min={2} max={40} step={1} unit="mm" onChange={setVaneTipLength} />}
-            <Toggle label={t("vanes.stagger")} checked={vaneStagger} onChange={setVaneStagger} info={t("vanes.staggerInfo")} />
+            {/* Ende nach Kanalbreite: Bereich des Kanals zwischen den Lamellen, die dort laufen (mit Staffelung nach den Stufen) */}
+            {vaneEndMode !== "mouth" && <MmRangeSlider label={t("vanes.end." + vaneEndMode)} value={vaneEnd} onChange={set.vaneEnd}
+              range={vaneEndMode === "channel" && vanes?.endChannelRange ? vanes.endChannelRange : vaneLimits[vaneEndMode]} />}
+            <Toggle label={t("vanes.tipStart")} checked={vaneTipStart} onChange={set.vaneTipStart} info={t("vanes.tipInfo")} />
+            <Toggle label={t("vanes.tipEnd")} checked={vaneTipEnd} onChange={set.vaneTipEnd} />
+            {(vaneTipStart || vaneTipEnd) && <Slider label={t("vanes.tipLength")} value={vaneTipLength} min={2} max={40} step={1} unit="mm" onChange={set.vaneTipLength} />}
+            <Toggle label={t("vanes.stagger")} checked={vaneStagger} onChange={set.vaneStagger} info={t("vanes.staggerInfo")} />
             {vaneStagger && (() => {
               // Beginn nach Kanalbreite gilt auch für die Stufen (ein Wert für alle): eigene Betriebsart und Breite der Stufen entfallen
               const shared = vaneStartMode === "channel", byChannel = shared || vaneStageMode === "channel";
               return <>
               {shared ? <Note>{t("vanes.stageShared")}</Note>
-                : <SegmentedButtons options={VANE_STAGE_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }} value={vaneStageMode} onChange={setVaneStageMode} />}
-              {byChannel && <Toggle label={t("vanes.stagesAuto")} checked={vaneStagesAuto} onChange={setVaneStagesAuto} info={t("vanes.stagesAutoInfo")} />}
-              {!(byChannel && vaneStagesAuto) && <Slider label={t("vanes.stages")} value={vaneStages} min={1} max={3} step={1} unit="" onChange={setVaneStages} />}
+                : <SegmentedButtons options={VANE_STAGE_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }} value={vaneStageMode} onChange={set.vaneStageMode} />}
+              {byChannel && <Toggle label={t("vanes.stagesAuto")} checked={vaneStagesAuto} onChange={set.vaneStagesAuto} info={t("vanes.stagesAutoInfo")} />}
+              {!(byChannel && vaneStagesAuto) && <Slider label={t("vanes.stages")} value={vaneStages} min={1} max={3} step={1} unit="" onChange={set.vaneStages} />}
               {shared ? null : byChannel
-                ? <Slider label={t("vanes.stageChannel")} value={vaneStageChannel} min={5} max={120} step={1} unit="mm" onChange={setVaneStageChannel} />
-                : [[vaneStageZ1, setVaneStageZ1], [vaneStageZ2, setVaneStageZ2], [vaneStageZ3, setVaneStageZ3]].slice(0, vaneStages).map(([value, set], i) =>
-                  <Slider key={i} label={t("vanes.stageZ", { n: i + 1 })} value={Math.min(Math.max(value, Math.floor(vaneLimits.z[0])), Math.ceil(vaneLimits.z[1]))}
-                    min={Math.floor(vaneLimits.z[0])} max={Math.ceil(vaneLimits.z[1])} step={1} unit="mm" onChange={set} />)}
+                ? <Slider label={t("vanes.stageChannel")} value={vaneStageChannel} min={5} max={120} step={1} unit="mm" onChange={set.vaneStageChannel} />
+                : [[vaneStageZ1, set.vaneStageZ1], [vaneStageZ2, set.vaneStageZ2], [vaneStageZ3, set.vaneStageZ3]].slice(0, vaneStages).map(([value, onChange], i) =>
+                  <MmRangeSlider key={i} label={t("vanes.stageZ", { n: i + 1 })} value={value} range={vaneLimits.z} onChange={onChange} />)}
             </>; })()}
             {vanes?.ok && vanes.stageStarts.length > 0 && <Note>{t("vanes.staggerSummary", { total: vanes.count, base: vanes.baseCount, zs: vanes.stageStarts.map(z => z.toFixed(0)).join(" / ") })}</Note>}
             {vanes?.ok && vanes.staggerLimited && <Warn>{t("warn.vanesStaggerLimited")}</Warn>}
@@ -487,24 +357,24 @@ export default function App() {
             {vanes?.ok && (vanes.startLimited || vanes.endLimited) && <Warn>{t("warn.vanesLimited")}</Warn>}
           </Group>}
           {flange && <Group title={t("flange.title")}>
-            <Slider label={t("flange.diameter")} value={shown("flangeD", Math.round(flange.diameter))} min={Math.ceil(flange.minDiameter)} max={400} step={1} unit="mm" onChange={setFlangeD} />
+            <Slider label={t("flange.diameter")} value={shown("flangeD", Math.round(flange.diameter))} min={Math.ceil(flange.minDiameter)} max={400} step={1} unit="mm" onChange={set.flangeD} />
             {flange.limited && <Note>{t("flange.minDiameter", { mm: Math.ceil(flange.minDiameter) })}</Note>}
             {flangeOverRaumecke && <Warn>{t("warn.flangeOverCorner")}</Warn>}
-            <Slider label={t("flange.thickness")} value={flangeT} min={2} max={40} step={1} unit="mm" onChange={setFlangeT} />
-            <Slider label={t("flange.holes")} value={holeCount} min={0} max={12} step={1} unit="" onChange={setHoleCount} />
+            <Slider label={t("flange.thickness")} value={flangeT} min={2} max={40} step={1} unit="mm" onChange={set.flangeT} />
+            <Slider label={t("flange.holes")} value={holeCount} min={0} max={12} step={1} unit="" onChange={set.holeCount} />
             {holeCount > 0 && <>
-              <Slider label={t("flange.boltCircle")} value={shown("holeCircle", flange.holes.circle)} min={Math.ceil(flange.minDiameter / 2)} max={Math.floor(flange.diameter)} step={0.1} unit="mm" onChange={setHoleCircle} />
-              <Slider label={t("flange.holeDiameter")} value={holeD} min={2} max={20} step={0.1} unit="mm" onChange={setHoleD} />
-              <Slider label={t("flange.angle")} value={holeAngle} min={0} max={Math.round(360 / holeCount)} step={1} unit="°" onChange={setHoleAngle} />
+              <Slider label={t("flange.boltCircle")} value={shown("holeCircle", flange.holes.circle)} min={Math.ceil(flange.minDiameter / 2)} max={Math.floor(flange.diameter)} step={0.1} unit="mm" onChange={set.holeCircle} />
+              <Slider label={t("flange.holeDiameter")} value={holeD} min={2} max={20} step={0.1} unit="mm" onChange={set.holeD} />
+              <Slider label={t("flange.angle")} value={holeAngle} min={0} max={Math.round(360 / holeCount)} step={1} unit="°" onChange={set.holeAngle} />
               {flange.invalidHoles > 0 && <Warn>{flange.invalidHoles === 1 ? t("warn.holeConflictOne") : t("warn.holeConflictMany", { n: flange.invalidHoles })}</Warn>}
-              <Toggle label={t("flange.ribs")} checked={ribsOn} onChange={setRibsOn} hint={ribsOn ? t("flange.ribsHint", { n: holeCount }) : null} />
+              <Toggle label={t("flange.ribs")} checked={ribsOn} onChange={set.ribsOn} hint={ribsOn ? t("flange.ribsHint", { n: holeCount }) : null} />
               {ribsOn && <>
-                <Slider label={t("flange.ribThickness")} value={ribThickness} min={1} max={20} step={0.5} unit="mm" onChange={setRibThickness} />
-                <Slider label={t("flange.ribLength")} value={ribLength} min={5} max={150} step={1} unit="mm" onChange={setRibLength} />
+                <Slider label={t("flange.ribThickness")} value={ribThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.ribThickness} />
+                <Slider label={t("flange.ribLength")} value={ribLength} min={5} max={150} step={1} unit="mm" onChange={set.ribLength} />
               </>}
             </>}
-            <Toggle label={t("flange.round")} checked={roundOn} onChange={setRoundOn} hint={roundOn ? t("flange.roundHint") : null} />
-            {roundOn && <Slider label={t("flange.roundRadius")} value={roundR} min={0.5} max={10} step={0.5} unit="mm" onChange={setRoundR} />}
+            <Toggle label={t("flange.round")} checked={roundOn} onChange={set.roundOn} hint={roundOn ? t("flange.roundHint") : null} />
+            {roundOn && <Slider label={t("flange.roundRadius")} value={roundR} min={0.5} max={10} step={0.5} unit="mm" onChange={set.roundR} />}
           </Group>}
         </Card>
 
@@ -513,13 +383,13 @@ export default function App() {
             hint={simOn ? null : t("sim.hint")} />
           {simOn && <>
             <Group title={t("sim.radiation")}>
-              <SegmentedButtons options={MOUTH_OPTIONS} labels={{ ...MOUTH_LABELS, auto: t("sim.auto") }} value={simMouth} onChange={setSimMouth} />
+              <SegmentedButtons options={MOUTH_OPTIONS} labels={{ ...MOUTH_LABELS, auto: t("sim.auto") }} value={simMouth} onChange={set.abstrahlung} />
               {(simMouth === "auto" || mouth !== "2pi") && <Note>
                 {simMouth === "auto" && (showRaumecke ? t("sim.autoCorner") : t("sim.autoBaffle")) + " "}
                 {mouth !== "2pi" && t("sim.approximation")}
               </Note>}
             </Group>
-            <Slider label={t("sim.temperature")} value={simTemp} min={-10} max={40} step={1} unit="°C" onChange={setSimTemp} />
+            <Slider label={t("sim.temperature")} value={simTemp} min={-10} max={40} step={1} unit="°C" onChange={set.simTemp} />
             <Toggle label={t("sim.showPhase")} checked={simPhase} onChange={setSimPhase} />
             {simPhase && <Toggle label={t("sim.removeDelay")} checked={simNoDelay} onChange={setSimNoDelay}
               hint={sim && t("sim.delayHint", {
@@ -541,7 +411,7 @@ export default function App() {
               {driver.Vtc > 0 && <Slider label={t("sim.atc")} value={driver.Atc} min={0} max={200} step={0.5} unit="cm²" onChange={setDriverValue("Atc")} />}
               <Slider label={t("sim.vrc")} value={driver.Vrc} min={0} max={2000} step={1}   unit="cm³" onChange={setDriverValue("Vrc")} />
               <Note>{t("sim.chamberNote")}{driver.Vtc > 0 && driver.Atc === 0 ? t("sim.atcNote") : ""}</Note>
-              {!isPlaceholder(driver) && <Button onClick={() => setDriver(PLACEHOLDER_DRIVER)}>{t("sim.resetDriver")}</Button>}
+              {!isPlaceholder(driver) && <Button onClick={() => set.driver(PLACEHOLDER_DRIVER)}>{t("sim.resetDriver")}</Button>}
             </Group>
             {sim && <Button onClick={() => reportSave(() => exportCSV(simResult))}>{t("sim.csv")}</Button>}
           </>}
@@ -552,8 +422,8 @@ export default function App() {
             outerHeight={oval && shellOuter?.v ? 2 * Math.max(...shellOuter.v.map(p => p[0])) : null} />
           <Volumes volumes={volumes} wall={wall} t={t} />
           {!oval && !ellipse && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
-            material={wallMaterial} onMaterial={setWallMaterial} customE={wallE} onCustomE={setWallE}
-            customRho={wallRho} onCustomRho={setWallRho} limit={wallLimit} onLimit={setWallLimit} />}
+            material={wallMaterial} onMaterial={set.wallMaterial} customE={wallE} onCustomE={set.wallE}
+            customRho={wallRho} onCustomRho={set.wallRho} limit={wallLimit} onLimit={set.wallLimit} />}
           <Card title={t("card.crossSection")} id="querschnitt">
             <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} />
           </Card>
@@ -561,7 +431,7 @@ export default function App() {
             <Note>{t(oval ? "oval.dxfHint" : "export.dxfHint")}</Note>
             <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
-            {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={setStepFuse} info={t("export.stepFuseInfo")} />}
+            {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
               <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
               <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
@@ -616,6 +486,23 @@ function OvalAxisControls({ t, width = false, family, setFamily, mouth, setMouth
   </>;
 }
 
+/** Meldung { kind: "ok" | "info" | "warn" | "error", text }: Erfolg und Info verschwinden nach ms, Warnung und Fehler bleiben stehen. */
+function useNotice(ms) {
+  const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    if (!notice || notice.kind === "error" || notice.kind === "warn") return;
+    const timer = setTimeout(() => setNotice(null), ms);
+    return () => clearTimeout(timer);
+  }, [notice, ms]);
+  return [notice, setNotice];
+}
+
+/** Regler in ganzen mm über einen gerechneten Bereich [lo, hi]; der gespeicherte Wert wird nur für die Anzeige begrenzt. */
+function MmRangeSlider({ label, value, range: [lo, hi], onChange }) {
+  const min = Math.floor(lo), max = Math.ceil(hi);
+  return <Slider label={label} value={clamp(value, min, max)} min={min} max={max} step={1} unit="mm" onChange={onChange} />;
+}
+
 function ViewPanel({ flex, children }) {
   return (
     <div style={{ flex, background: UI.panel, borderRadius: 8, border: `1px solid ${UI.border}`, overflow: "hidden", minHeight: 0, minWidth: 0 }}>
@@ -645,7 +532,7 @@ const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroa
           <Stat label={t("key.mouthArea")} value={(mouthArea(s, hMouth, morph) / 1e6).toFixed(4) + " m²"} />
           <Stat label={t("key.openingAngle")} value={s.openingAngle + "°"} />
           <Stat label={t("key.throatAngle")} value={(2 * throatAngle(s) * 180 / Math.PI).toFixed(1) + "°"} />
-          <Stat label={t("key.length")} value={(s.round ? s.zMouth : s.zApex).toFixed(1) + " mm"} />
+          <Stat label={t("key.length")} value={s.zMouth.toFixed(1) + " mm"} />
         </> : <>
           <Stat label={t("key.mouthWidth")} value={(2 * s.xMouth).toFixed(1) + " mm"} />
           {outerWidth && <Stat label={t("key.outerWidth")} value={outerWidth.toFixed(1) + " mm"} />}

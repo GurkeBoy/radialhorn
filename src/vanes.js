@@ -7,8 +7,7 @@
 // gekrümmt vom Throat dorthin. n Lamellen teilen jede Wellenfront in n + 1 gleiche Winkel: fᵢ = −1 + 2·i/(n + 1).
 //
 // Die Wellenfronten werden durch ihre Achsenstelle z (der Bogen schneidet die Hornachse bei z) gekennzeichnet – das Maß
-// „z“ der Regler. Die Hornbreite an der Wellenfront ist 2·xWall (Sehne zwischen den Wänden), die lichte Kanalbreite
-// zwischen zwei Lamellen 2·R·sin(θ/(n + 1)) − Dicke.
+// „z“ der Regler. Die lichte Kanalbreite zwischen zwei Lamellen ist 2·R·sin(θ/(n + 1)) − Dicke.
 //
 // Die Höhe jeder Lamelle (Boden und Deckel des Luftkanals an ihrer Stelle) wird aus dem Netz des Luftvolumens gelesen
 // (senkrechter Strahl durch die Mittellinie): Verrundungen, runder Throat, Klothoide und gerundete Mundecken gelten ohne
@@ -19,7 +18,7 @@
 import { surfaceTriangles } from "./flange-ribs.js";
 import { wavefrontAtAxis } from "./horn-math.js";
 
-export const VANE_START_MODES = ["z", "channel"];   // „Hornbreite“ gibt es nur noch intern (vaneValue): mit gestaffelten Lamellen zählt die Kanalbreite
+export const VANE_START_MODES = ["z", "channel"];
 export const VANE_END_MODES = ["mouth", "z", "channel"];
 export const VANE_STAGE_MODES = ["channel", "z"];
 
@@ -39,14 +38,14 @@ const LIMIT_TOLERANCE = 0.5;   // so weit darf ein Maß außerhalb des Bereichs 
 /** Anteile fᵢ der Lamellen am Halbwinkel der Wellenfront, symmetrisch zur Achse. */
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 
-/** Maße der Wellenfront bei der Achsenstelle zAxis: Hornbreite und lichte Kanalbreite zwischen zwei Lamellen. */
+/** Maße der Wellenfront bei der Achsenstelle zAxis: lichte Kanalbreite zwischen zwei Lamellen. */
 function measures(s, n, thickness, zAxis) {
   const w = wavefrontAtAxis(s, zAxis);
-  return { w, width: 2 * w.xWall, channel: 2 * w.radius * Math.sin(w.halfAngle / (n + 1)) - thickness };
+  return { w, channel: 2 * w.radius * Math.sin(w.halfAngle / (n + 1)) - thickness };
 }
 
 /**
- * Achsenstelle zu einem Maß (alle wachsen mit z): z selbst, Hornbreite oder lichte Kanalbreite – gesucht per Halbieren,
+ * Achsenstelle zu einem Maß (beide wachsen mit z): z selbst oder lichte Kanalbreite – gesucht per Halbieren,
  * auf den Bereich [lo0, hi0] begrenzt. limited: das Maß lag merklich außerhalb.
  */
 function axisOf(s, n, thickness, mode, value, [lo0, hi0, floor]) {
@@ -86,21 +85,19 @@ function axisRange(s, n, thickness) {
   return [zMin, zMouth, zMin === zThroat ? Math.min(0, zThroat) : zMin];
 }
 
-const MODE_VALUE = { z: (_, z) => z, width: m => m.width, channel: m => m.channel };
-
 /**
  * Das Maß mode zur Achsenstelle zAxis (Umkehrung von resolveVanes' Eingabe, z. B. beim Wechsel der Betriebsart,
  * ohne dass sich die Lamelle ändert).
  */
 export function vaneValue(s, count, thickness, mode, zAxis) {
-  return MODE_VALUE[mode](measures(s, Math.round(count), thickness, zAxis), zAxis);
+  return mode === "z" ? zAxis : measures(s, Math.round(count), thickness, zAxis).channel;
 }
 
 /** Zulässiger Bereich je Maß [von, bis] (Regler): vom Throat bis zum Mund. */
 export function vaneRanges(s, count, thickness) {
   const n = Math.round(count), [zMin, zMax, zFloor] = axisRange(s, n, thickness);
   const range = mode => [vaneValue(s, n, thickness, mode, zMin), vaneValue(s, n, thickness, mode, zMax)];
-  return { z: [zFloor, zMax], width: range("width"), channel: range("channel") };
+  return { z: [zFloor, zMax], channel: range("channel") };
 }
 
 /** Zweierpotenz im Teiler: wie oft 2 in j aufgeht. */
@@ -190,8 +187,8 @@ function endByChannel(s, n, t, value, zStart, zMouth, starts) {
  *              Kanalbreite gilt dessen Wert auch für die Stufen, mode/channel sind dann ohne Wirkung): count Lamellen
  *              laufen ab start; jede Stufe setzt in jeden Kanal eine weitere Lamelle in die Mitte (Sektoren verdoppeln sich)
  * @returns {object | null}  null ohne Lamellen (rundes Horn, Anzahl 0, Dicke 0); sonst
- *   { count, baseCount, thickness, fractions, stages, stageStarts, starts (Achsenstelle des Beginns je Lamelle), staggerLimited, delta, zStart, zEnd, atThroat, widthStart,
- *     widthEnd, channelStart, channelEnd, startLimited, endLimited, endChannelRange, ok, paths, widths, tip } – Winkel im Bogenmaß, Längen
+ *   { count, baseCount, thickness, fractions, stages, stageStarts, starts (Achsenstelle des Beginns je Lamelle), staggerLimited, delta, zStart, zEnd, atThroat,
+ *     channelStart, channelEnd, startLimited, endLimited, endChannelRange, ok, paths, widths, tip } – Winkel im Bogenmaß, Längen
  *   in mm; count = tatsächliche Zahl der Lamellen (mit Staffelung (count + 1)·2^Stufen − 1, zu kurze entfallen); baseCount =
  *   Lamellen ab dem Beginn; stages = je Lamelle die Stufe (0 = ab dem Beginn); delta = Sektorwinkel am Mund; endAngle =
  *   Winkel, in dem sich ein Kanal am Ende der Lamellen öffnet (2θ/(count + 1) mit dem Halbwinkel θ der Wellenfront bei zEnd;
@@ -259,7 +256,7 @@ export function resolveVanes(s, spec) {
     count, baseCount: n, thickness: t, fractions: list.map(v => v.f), stages: list.map(v => v.stage), stageStarts: stagger.starts, starts: list.map(v => v.z),
     staggerLimited: stagger.limited, delta: 2 * s.alpha2 / (count + 1),
     endAngle: 2 * b.w.halfAngle / (count + 1), endWave: { zCenter: b.w.zCenter, radius: b.w.radius, halfAngle: b.w.halfAngle },
-    zStart, zEnd, atThroat, widthStart: a.width, widthEnd: b.width, channelStart: a.channel, channelEnd: b.channel,
+    zStart, zEnd, atThroat, channelStart: a.channel, channelEnd: b.channel,
     startLimited: start.limited, endLimited: end.limited, endChannelRange: byChannel.range,
     ok, paths, widths, tip,
   };
