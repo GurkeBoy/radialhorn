@@ -28,13 +28,21 @@ Installer für **Windows**, **macOS** (Apple Silicon und Intel) und **Linux** (.
 - **Rundes Horn:** ein Schalter ganz oben macht aus dem Horn einen Rotationskörper – das Draufsicht-Profil (Traktrix-Eingang,
   gerade Wand) um die Achse gedreht, mit rundem Mund. Auch für kleine Hochtonhörner. Von Wand und Flansch über Rippen und
   Simulation bis zu allen Exporten funktioniert es ebenfalls.
+- **Ovale und rechteckige Hörner:** zwei unabhängige Profile, horizontal und vertikal (exponentiell, Hypex, Konus,
+  Hyperbel, Traktrix oder Traktrix + gerade Wand), ergeben einen elliptischen oder rechteckigen Querschnitt mit ebenem
+  Mund; beim Rechteck wächst der Eckradius vom runden Hals bis zum Mund. Mit Wand, Throat-Flansch, Rippen und allen
+  Exporten; noch ohne Lamellen und Klothoide. Das Radialhorn kann auch einen elliptischen Querschnitt haben.
+- **Mundflansch** (runde, ovale und rechteckige Hörner): ebene Platte um den Mund zum Einbau in eine Box, mit Dicke,
+  Breite, Eckradius, Schraubenlöchern und wahlweise Senkungen. Die Wand kann auch senkrecht zu sich selbst oder unter
+  einem Winkel enden.
 - **Vertikales Profil:** Aufweitung linear, exponentiell oder Hypex; optionale Verrundung des Übergangs Throat →
   Aufweitung; optional gerundete Mundecken, der Eckradius wächst gleichmäßig vom Throat bis zum Mund.
 - **Raumecke:** begrenzt die Hornbreite auf die 45°-Diagonale einer Raumecke, optional mit Wandstärke.
-- **Ansichten:** Draufsicht und Seitenriss mit Bemaßung, Zoom (Mausrad), Verschieben (Ziehen) und Vollbild;
+- **Ansichten:** Draufsicht und Seitenriss (bzw. horizontales und vertikales Profil) mit Bemaßung, Zoom (Mausrad), Verschieben (Ziehen) und Vollbild;
   Querschnittsfläche A(z) als Diagramm.
 - **3D-Ansicht:** das Luftvolumen oder – mit Wandstärke – die Schale des Horns zum Drehen und Zoomen, als Fläche oder
-  Gitter, mit Treiber und Raumecke als Bezug.
+  Gitter, mit Treiber und Raumecke als Bezug; wahlweise parallele (technische) Projektion und Schnittebenen für alle
+  drei Achsen.
 - **Ausführung:** Wandstärke, gerundete Außenkanten und ein runder Flansch am Throat mit Bohrbild zum Anschrauben des
   Treibers – optional mit Stützrippen zwischen den Bohrungen (so viele wie Bohrungen, auf der Hornseite) und
   gerundetem Flanschrand. Optional Lamellen (Radialhorn): dünne senkrechte Platten, die den Wellenfronten vom Throat bis
@@ -46,7 +54,7 @@ Installer für **Windows**, **macOS** (Apple Silicon und Intel) und **Linux** (.
   SPL bei 1 m / 2,83 V und elektrische Impedanz als Diagramm, Export als CSV.
 - **Kennwerte:** Mundfläche, vertikaler Öffnungswinkel, Grenzfrequenzen (Näherung).
 - **Volumen:** Luftvolumen, Wandmaterial (mit Flansch und Rippen) und Außenkörper in Litern, aus denselben
-  geschlossenen 3D-Netzen wie die Exporte. Dazu der Schwerpunkt des gezeigten Körpers (Schale oder Luft), auch als Markierung in der 3D-Ansicht.
+  geschlossenen 3D-Netzen wie die Exporte. Dazu der Schwerpunkt der Schale, auch als Markierung in der 3D-Ansicht.
 - **Wandstärke-Empfehlung:** empfohlene Mindestwandstärke für deinen Werkstoff (PLA, PETG, ABS, Harz, Sperrholz, MDF,
   Alu oder eigene Werte), damit die Wand unter dem Schalldruck kaum nachgibt, mit Ampel für die aktuelle Wand und der
   tiefsten Wandmode als Information. Eine Faustregel, keine Messung.
