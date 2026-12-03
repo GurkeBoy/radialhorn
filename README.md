@@ -28,13 +28,21 @@ each [release](https://github.com/GurkeBoy/radialhorn/releases). They are not co
 - **Round horn:** a switch at the top turns the horn into a body of revolution – the top-view profile (tractrix
   entrance, straight wall) revolved around the axis, with a round mouth. Also for small high-frequency horns. Everything
   from wall and flange to ribs, simulation and all exports works for it as well.
+- **Oval and rectangular horns:** two independent profiles, horizontal and vertical (exponential, hypex, conical,
+  hyperbolic, tractrix or tractrix + straight wall), give an elliptical or rectangular cross-section with a flat mouth;
+  the rectangle's corner radius grows from the round throat to the mouth. With wall, throat flange, ribs and all
+  exports; no vanes or clothoid yet. The radial horn can also have an elliptical cross-section.
+- **Mouth flange** (round, oval and rectangular horns): a flat plate around the mouth to mount the horn in a box, with
+  thickness, width, corner radius, screw holes and optional countersinks. The wall can also end square to the wall or at
+  an angle.
 - **Vertical profile:** linear, exponential or hypex flare; optional fillet at the transition throat → flare; optional
   rounded mouth corners, with the corner radius growing evenly from the throat to the mouth.
 - **Room corner:** limits the horn width to the 45° diagonal of a room corner, optionally including wall thickness.
-- **Views:** top view and side view with dimensions, zoom (mouse wheel), pan (drag) and fullscreen; cross-section
+- **Views:** top view and side view (or the horizontal and vertical profile) with dimensions, zoom (mouse wheel), pan (drag) and fullscreen; cross-section
   area A(z) as a chart.
 - **3D view:** the air volume or – with wall thickness – the horn shell, to rotate and zoom, as surfaces or wireframe,
-  with driver and room corner as reference.
+  with driver and room corner as reference; optional parallel (technical) projection and section planes along all three
+  axes.
 - **Construction:** wall thickness, rounded outer edges, and a round throat flange with a bolt pattern for mounting
   the driver – optionally with support ribs between the bolt holes (as many as holes, on the horn side) and a rounded
   flange rim. Optional vanes (radial horn): thin vertical plates that follow the wavefronts from the throat to the mouth and
@@ -45,7 +53,7 @@ each [release](https://github.com/GurkeBoy/radialhorn/releases). They are not co
   π/2 (approximation). SPL at 1 m / 2.83 V and electrical impedance as a chart, export as CSV.
 - **Key figures:** mouth area, vertical opening angle, approximate cutoff frequencies.
 - **Volume:** air volume, wall material (including flange and ribs) and outer body in litres, computed from the same
-  closed 3D meshes as the exports, plus the centre of mass of the shown body (shell or air), also as a marker in the 3D view.
+  closed 3D meshes as the exports, plus the centre of mass of the shell, also as a marker in the 3D view.
 - **Wall thickness advice:** a recommended minimum wall thickness for your material (PLA, PETG, ABS, resin, plywood,
   MDF, aluminium or your own values), so the wall barely yields under sound pressure, with a traffic light for the
   current wall and the lowest wall mode as information. A rule of thumb, not a measurement.
