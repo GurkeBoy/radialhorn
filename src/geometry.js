@@ -54,6 +54,16 @@ export const GEOMETRY_KEYS = [
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
 ];
 
+/** Reglerwerte des Flanschs (Schlüssel der Stufe) und die Vorgabe daraus; fallback: Ø ohne eigene Vorgabe. */
+const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR"];
+const flangeKey = p => FLANGE_KEYS.map(k => p[k]);
+const flangeSpec = (p, fallback) => ({
+  diameter: p.flangeD, fallback, thickness: p.flangeT,
+  holes: { count: p.holeCount, circle: p.holeCircle, diameter: p.holeD, angle: p.holeAngle },
+  ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength } : null,
+  round: p.roundOn ? p.roundR : 0,
+});
+
 /** Teilergebnisse mit Version (Objekte, deren Gleichheit nachgelagert zählt). */
 const VERSIONED = ["s", "fillet", "morph", "flange", "vanes", "shellOuter", "shellCut"];
 
@@ -61,7 +71,7 @@ const VERSIONED = ["s", "fillet", "morph", "flange", "vanes", "shellOuter", "she
  * Rechenkern mit Zwischenspeichern. compute(params) → { params, values, versions }.
  * values: s, fillet, morph, flange, vanes (Lamellen, aufgelöst), shellOuter (Draufsicht), shellCut (Seitenriss), Grenzen
  * (LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped – Längen wie angezeigt,
- * ohne Raumecke ab der Treiberrückseite; s rechnet intern ab der Hut-Spitze), warnings, wall, edge.
+ * mit Raumecke ab der Hut-Spitze, ohne ab dem Flansch; s rechnet intern immer ab der Hut-Spitze), warnings, wall, edge.
  * versions: je Eintrag aus VERSIONED, eindeutig über Kerne hinweg.
  */
 export function createGeometryEngine() {
@@ -90,13 +100,8 @@ export function createGeometryEngine() {
     const none = name => stage(name, ["oval"], () => null);
     const sv = s.value, wall = input.showWandstaerke ? input.wandstaerke : 0;
     // Flansch nur an der Schale; Ø und Lochkreis gegen die Außenfläche aufgelöst (ohne Treiberbreite: kein Ersatz-Ø)
-    const flange = stage("flange", [s.version, wall, input.flangeOn, input.flangeD, input.flangeT, input.holeCount, input.holeCircle, input.holeD, input.holeAngle,
-      input.ribsOn, input.ribThickness, input.ribLength, input.roundOn, input.roundR], () => sv && wall > 0 && input.flangeOn ? layoutFlange(sv, rt, null, null, wall, {
-      diameter: input.flangeD, fallback: 0, thickness: input.flangeT,
-      holes: { count: input.holeCount, circle: input.holeCircle, diameter: input.holeD, angle: input.holeAngle },
-      ribs: input.ribsOn ? { thickness: input.ribThickness, length: input.ribLength } : null,
-      round: input.roundOn ? input.roundR : 0,
-    }, 0, null) : null);
+    const flange = stage("flange", [s.version, wall, ...flangeKey(input)],
+      () => sv && wall > 0 && input.flangeOn ? layoutFlange(sv, rt, null, null, wall, flangeSpec(input, 0), 0, null) : null);
     // Schalen-Umriss der beiden Profilansichten (Schnitt durch die Wand), ab der Flanschebene
     const zShell = flange.value ? flange.value.thickness : 0;
     const shellOuter = stage("shellOuter", [s.version, wall, zShell], () => sv && wall > 0 ? ovalShellOutline(sv, wall, zShell) : null);
@@ -217,13 +222,8 @@ export function createGeometryEngine() {
     // gerundete Längskanten außen: Radius höchstens die Wandstärke (sonst würde die Wand an der Ecke dünner)
     const edge = wall > 0 && p.edgeOn ? Math.min(p.edgeR ?? wall, wall) : 0;
     // Flansch nur an der Schale; Ø und Lochkreis werden gegen den Außenkörper aufgelöst
-    const flange = stage("flange", [profile.version, morph.version, wall, edge, p.flangeOn, p.flangeD, p.dw, p.flangeT,
-      p.holeCount, p.holeCircle, p.holeD, p.holeAngle, p.ribsOn, p.ribThickness, p.ribLength, p.roundOn, p.roundR], () => sv && wall > 0 && p.flangeOn ? layoutFlange(sv, rt, profile.value, fillet.value, wall, {
-      diameter: p.flangeD, fallback: p.dw, thickness: p.flangeT,
-      holes: { count: p.holeCount, circle: p.holeCircle, diameter: p.holeD, angle: p.holeAngle },
-      ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength } : null,
-      round: p.roundOn ? p.roundR : 0,
-    }, edge, morph.value) : null);
+    const flange = stage("flange", [profile.version, morph.version, wall, edge, p.dw, ...flangeKey(p)],
+      () => sv && wall > 0 && p.flangeOn ? layoutFlange(sv, rt, profile.value, fillet.value, wall, flangeSpec(p, p.dw), edge, morph.value) : null);
 
     // Lamellen nur an der Schale des Radialhorns; Beginn und Ende werden gegen die Lösung aufgelöst und begrenzt
     const vanes = stage("vanes", [s.version, wall, round, p.vanesOn, p.vaneCount, p.vaneThickness, p.vaneStartMode, p.vaneStart, p.vaneEndMode, p.vaneEnd, p.vaneTipStart, p.vaneTipEnd, p.vaneTipLength,
@@ -249,7 +249,7 @@ export function createGeometryEngine() {
       params: input,
       values: {
         ...Object.fromEntries(VERSIONED.map(k => [k, stages[k].value])),
-        // Längen angezeigt (ohne Raumecke ab der Treiberrückseite); LMaxRaumecke nur mit Raumecke, dort ist off = 0
+        // Längen angezeigt (mit Raumecke ab der Hut-Spitze, ohne ab dem Flansch); LMaxRaumecke nur mit Raumecke, dort ist off = 0
         LtMin, LtMax: LtMaxAll, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin: round ? mouthOf(Lmin) ?? Lmin : Lmin - off, Lmax: LMaxRaumecke ?? (round ? mouthOf(L_MAX) ?? L_MAX : L_MAX),
         LClamped: round ? sv?.zMouth ?? LClamped : LClamped - off, wall, edge,
         warnings: {
@@ -258,7 +258,7 @@ export function createGeometryEngine() {
           flareShifted: !round && flareZ === null && sv?.zFlare != null,
           rimLimited: !ellipse && sv?.rimLimited != null,
           ltFollows: LtMinRaumecke !== null && LtMinRaumecke >= LtMinClothoid && p.Lt < LtMinRaumecke - 1e-6,
-          clothoid:  LtMinClothoid > LtMaxAll ? "zu lang" : p.Lt < LtMinClothoid ? "Lt" : null,
+          clothoid:  LtMinClothoid > LtMaxAll ? "tooLong" : p.Lt < LtMinClothoid ? "Lt" : null,
           // Kreisbogen ohne zulässige Traktrix-Länge (Radius zu klein für den Winkel): keine Traktrix
           arcNone:   blendArc > 0 && blendLimits.max <= 0,
         },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ovalSolution, ovalAxisSpec, curvesOf, ovalWavefront, crossSectionOval, ovalMouthArea, ovalMouthEllipse } from "./oval.js";
+import { ovalSolution, ovalAxisSpec, curvesOf, ovalWavefront, crossSectionOval, ovalMouthArea } from "./oval.js";
 import { buildOvalHornGeometry, buildOvalShellGeometry, ovalShellOutline, ovalStations } from "./oval-mesh.js";
 import { createHornMath, crossSectionRound, crossSection } from "./horn-math.js";
 import { triangulate, DEFAULT_RES, DRAFT_RES, EXPORT_RES } from "./horn-mesh.js";
@@ -7,6 +7,8 @@ import { edgeCheck, signedVolume } from "./test-helpers.js";
 import { layoutFlange, buildShell } from "./bodies.js";
 import { hornStep } from "./export/step.js";
 import { hornGeometry } from "./export/stl.js";
+
+const ovalMouthEllipse = s => Math.PI * s.xMouth * s.yMouth;   // ebene Mundellipse
 
 const RT = 25.4;
 const axis = (family, mouth, over = {}) => ovalAxisSpec({ family, mouth, angle: 100, Lt: 60, T: 0.5, ...over });

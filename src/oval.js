@@ -83,6 +83,3 @@ export function crossSectionOval(s, n = 100, zWallList = null) {
 
 /** Mundfläche [mm²]: Wellenfront am Mund (dieselbe Fläche wie am Ende von crossSectionOval und der Simulation). */
 export const ovalMouthArea = s => ovalWavefront(s, s.L).A;
-
-/** Ebene Mundfläche (Ellipse a_m × b_m) [mm²]. */
-export const ovalMouthEllipse = s => Math.PI * s.xMouth * s.yMouth;

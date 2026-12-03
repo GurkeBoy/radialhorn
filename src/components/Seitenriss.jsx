@@ -37,7 +37,7 @@ export const Seitenriss = memo(function Seitenriss({ s, rt, dw, dh, L, hMouth, p
   // Ränder [px]: oben Titel + zwei Maßlagen, unten mit Flansch zwei; brauchen die Maße mehr (mehr
   // Lagen, dim-layout.js), wachsen sie um genau so viel – ermittelt ohne Zoom
   const mapping = ({ mL, mR, mT, mB }, { k, tx, ty }) => {
-    const scale0 = Math.min((VW - mL - mR) / (zMax - zMin), (VH - mT - mB) / (2 * halfMax));
+    const scale0 = Math.max(1e-3, Math.min((VW - mL - mR) / (zMax - zMin), (VH - mT - mB) / (2 * halfMax)));   // > 0 auch im noch winzigen Fenster
     const left = mL + (VW - mL - mR - (zMax - zMin) * scale0) / 2, cy = mT + (VH - mT - mB) / 2;
     return { scale: scale0 * k, toX: z => tx + k * (left + (z - zMin) * scale0), toY: h => ty + k * (cy - h * scale0) };
   };

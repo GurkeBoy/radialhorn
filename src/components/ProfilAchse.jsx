@@ -30,7 +30,7 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color, sh
   const curve = curvesOf(s)[axis], L = s.L, rt = s.rt, rm = curve.rm;
   const mL = 62, mR = 78, mT = 46, mB = 50;
   const rMax = Math.max(rm, rt, flange ? flange.diameter / 2 : 0, ...(shell ?? []).map(p => p[0])) * 1.04;
-  const scale = Math.min((VW - mL - mR) / L, (VH - mT - mB) / (2 * rMax));
+  const scale = Math.max(1e-3, Math.min((VW - mL - mR) / L, (VH - mT - mB) / (2 * rMax)));   // > 0 auch im noch winzigen Fenster
   const x0 = mL + (VW - mL - mR - L * scale) / 2, cy = mT + (VH - mT - mB) / 2;
   const toX = z => x0 + z * scale, toY = r => cy - r * scale;
 

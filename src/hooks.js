@@ -99,97 +99,73 @@ export function useThrottledValue(value, gap = 8) {
 }
 
 /**
- * Abgeleitete Geometrie zu den Reglerwerten params, gerechnet im Web Worker (geometry.worker.js).
- * Der erste Stand wird direkt gerechnet (kein leerer Start). Es läuft höchstens eine Berechnung;
- * Werte, die währenddessen kommen, ersetzen einander, nur die neuesten werden danach gerechnet.
- * Liefert das zuletzt fertige Ergebnis { params, values, versions } – params sind die Werte,
- * zu denen es gehört; unveränderte Teile behalten ihr Objekt (adoptGeometry).
+ * Web Worker, der immer nur die neueste Eingabe rechnet: Es läuft höchstens eine Berechnung; Eingaben,
+ * die währenddessen kommen, ersetzen einander, nur die neueste wird danach gerechnet. Der Worker lebt
+ * so lange wie die Komponente (sein Zustand, z. B. Zwischenspeicher, bleibt erhalten).
+ * @param create    () ⇒ new Worker(new URL(…, import.meta.url)) – so an der Aufrufstelle, sonst bündelt Vite den Worker nicht
+ * @param message   Eingabe ⇒ Nachricht an den Worker
+ * @param onResult  Antwort des Workers (ohne Fehler) ⇒ void; wanted = die zuletzt gesendete Eingabe (null: keine mehr gewollt)
+ * @param skip      Eingabe ⇒ true, wenn nichts zu senden ist
  */
-export function useGeometry(params) {
-  const [state, setState] = useState(() => createGeometryEngine()(params));
+function useLatestWorker(create, input, message, onResult, label, skip = inp => !inp) {
   const ref = useRef(null);
+  const handle = useRef(onResult);
+  useEffect(() => { handle.current = onResult; });
   useEffect(() => {
-    const worker = new Worker(new URL("./geometry.worker.js", import.meta.url), { type: "module" });
-    const st = { busy: false, pending: null };
-    st.send = prm => { st.busy = true; worker.postMessage({ params: prm }); };
+    const worker = create();
+    const st = { busy: false, pending: null, wanted: null };
+    st.send = inp => { st.busy = true; worker.postMessage(message(inp)); };
     worker.onmessage = ({ data }) => {
       st.busy = false;
       if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (data.error) { console.error("Geometrie:", data.error); return; }
-      setState(prev => adoptGeometry(prev, data));
+      if (data.error) { console.error(label + ":", data.error); return; }
+      handle.current(data, st.wanted);
     };
     ref.current = st;
     return () => { worker.terminate(); ref.current = null; };
-  }, []);
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps -- ein Worker je Komponente
   useEffect(() => {
     const st = ref.current;
-    if (!st || params === state.params) return;   // erster Stand ist schon gerechnet
-    if (st.busy) st.pending = params;
-    else st.send(params);
-  }, [params]);   // eslint-disable-line react-hooks/exhaustive-deps -- nur bei neuen Werten senden
+    if (!st) return;
+    st.wanted = input;
+    if (skip(input)) { st.pending = null; return; }
+    if (st.busy) st.pending = input;
+    else st.send(input);
+  }, [input]);   // eslint-disable-line react-hooks/exhaustive-deps -- nur bei neuen Eingaben senden
+}
+
+/**
+ * Abgeleitete Geometrie zu den Reglerwerten params, gerechnet im Web Worker (geometry.worker.js).
+ * Der erste Stand wird direkt gerechnet (kein leerer Start). Liefert das zuletzt fertige Ergebnis
+ * { params, values, versions } – params sind die Werte, zu denen es gehört; unveränderte Teile
+ * behalten ihr Objekt (adoptGeometry).
+ */
+export function useGeometry(params) {
+  const [state, setState] = useState(() => createGeometryEngine()(params));
+  const first = useRef(state.params);
+  useLatestWorker(() => new Worker(new URL("./geometry.worker.js", import.meta.url), { type: "module" }), params, prm => ({ params: prm }),
+    data => setState(prev => adoptGeometry(prev, data)), "Geometrie",
+    prm => prm === first.current);   // erster Stand ist schon gerechnet
   return state;
 }
 
 /**
  * Frequenzgang zu input (createSimulationEngine), gerechnet im Web Worker (simulation.worker.js) –
- * beim Ziehen folgt die Kurve laufend, ohne den Haupt-Thread zu belasten. Es läuft höchstens eine
- * Berechnung; Eingaben, die währenddessen kommen, ersetzen einander, nur die neueste wird danach
- * gerechnet. Liefert das zuletzt fertige Ergebnis, null ohne Eingabe (und bis das erste da ist).
+ * beim Ziehen folgt die Kurve laufend. Liefert das zuletzt fertige Ergebnis, null ohne Eingabe
+ * (und bis das erste da ist).
  */
 export function useSimulation(input) {
   const [output, setOutput] = useState(null);
-  const ref = useRef(null);
-  useEffect(() => {
-    const worker = new Worker(new URL("./simulation.worker.js", import.meta.url), { type: "module" });
-    const st = { busy: false, pending: null, wanted: null };
-    st.send = inp => { st.busy = true; worker.postMessage({ input: inp }); };
-    worker.onmessage = ({ data }) => {
-      st.busy = false;
-      if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (data.error) { console.error("Simulation:", data.error); return; }
-      setOutput(st.wanted ? data.output : null);   // ausgeschaltet, während noch gerechnet wurde: verwerfen
-    };
-    ref.current = st;
-    return () => { worker.terminate(); ref.current = null; };
-  }, []);
-  useEffect(() => {
-    const st = ref.current;
-    if (!st) return;
-    st.wanted = input;
-    if (!input) { st.pending = null; return; }
-    if (st.busy) st.pending = input;
-    else st.send(input);
-  }, [input]);
+  useLatestWorker(() => new Worker(new URL("./simulation.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
+    (data, wanted) => setOutput(wanted ? data.output : null), "Simulation");   // ausgeschaltet, während noch gerechnet wurde: verwerfen
   return input ? output : null;
 }
 
-/**
- * Volumen zu input (computeVolumes), gerechnet im Web Worker (volume.worker.js). Es läuft höchstens
- * eine Berechnung; Eingaben, die währenddessen kommen, ersetzen einander, nur die neueste wird
- * danach gerechnet. Liefert das zuletzt fertige Ergebnis, null bis das erste da ist.
- */
+/** Volumen zu input (computeVolumes), gerechnet im Web Worker (volume.worker.js); null bis das erste Ergebnis da ist. */
 export function useVolumes(input) {
   const [output, setOutput] = useState(null);
-  const ref = useRef(null);
-  useEffect(() => {
-    const worker = new Worker(new URL("./volume.worker.js", import.meta.url), { type: "module" });
-    const st = { busy: false, pending: null };
-    st.send = inp => { st.busy = true; worker.postMessage({ input: inp }); };
-    worker.onmessage = ({ data }) => {
-      st.busy = false;
-      if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (data.error) { console.error("Volumen:", data.error); return; }
-      setOutput(data.output);
-    };
-    ref.current = st;
-    return () => { worker.terminate(); ref.current = null; };
-  }, []);
-  useEffect(() => {
-    const st = ref.current;
-    if (!st || !input) return;
-    if (st.busy) st.pending = input;
-    else st.send(input);
-  }, [input]);
+  useLatestWorker(() => new Worker(new URL("./volume.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
+    data => setOutput(data.output), "Volumen");
   return output;
 }
 
@@ -198,6 +174,30 @@ export function usePersistentState(key, initial) {
   const [value, setValue] = useState(() => readSetting(key, initial));
   useEffect(() => writeSetting(key, value), [key, value]);
   return [value, setValue];
+}
+
+/**
+ * Ein Satz gespeicherter Werte (jeder unter eigenem Schlüssel, wie usePersistentState) als ein Objekt.
+ * @param defaults  Schlüssel → Standardwert
+ * @param check     (Schlüssel, gelesener Wert) ⇒ geprüfter Wert
+ * @returns {[values, set, assign]}  set[Schlüssel](Wert | alt ⇒ neu); assign(Teilobjekt) setzt mehrere auf einmal
+ */
+export function usePersistentRecord(defaults, check = (_, v) => v) {
+  const [values, setValues] = useState(() =>
+    Object.fromEntries(Object.entries(defaults).map(([k, d]) => [k, check(k, readSetting(k, d))])));
+  const written = useRef({});
+  useEffect(() => {
+    for (const [k, v] of Object.entries(values)) if (written.current[k] !== v) writeSetting(k, v);
+    written.current = values;
+  }, [values]);
+  const [setters] = useState(() => {
+    const set = Object.fromEntries(Object.keys(defaults).map(k => [k, v => setValues(prev => {
+      const next = typeof v === "function" ? v(prev[k]) : v;
+      return Object.is(next, prev[k]) ? prev : { ...prev, [k]: next };
+    })]));
+    return [set, patch => setValues(prev => ({ ...prev, ...patch }))];
+  });
+  return [values, ...setters];
 }
 
 /** Tastenfokus in einem Textfeld? Dort gehören Strg+Z/Y dem Feld selbst. */

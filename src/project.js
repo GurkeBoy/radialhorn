@@ -12,7 +12,7 @@ import { PROFILE_FAMILIES } from "./profiles.js";
 import { OVAL_RIM_MODES } from "./oval.js";
 
 export const PROJECT_FORMAT = "radialhorn-project";
-/** 2: L ohne Raumecke ab der Treiberrückseite (in Version 1 ab der Hut-Spitze, dw/2 dahinter). */
+/** L mit Raumecke ab der Hut-Spitze, ohne ab dem Flansch. Ohne Raumecke zählte L in Version 1 ab der Hut-Spitze, in 2 ab der Treiberrückseite (legacyLength, legacyLength2). */
 export const PROJECT_VERSION = 3;
 export const PROJECT_EXTENSION = ".radialhorn.json";
 
@@ -110,10 +110,10 @@ export const DESIGN_DEFAULTS = {
   holeAngle: 0,            // 0°: Bohrungen auf 3, 12, 9, 6 Uhr
   ribsOn: false,           // Stützrippen am Flansch, mittig zwischen den Bohrungen (so viele wie Bohrungen)
   ribThickness: 4,
-  vanesOn: false,          // Lamellen: senkrechte Platten durch den Fokus, teilen die Wellenfront in Sektoren (vanes.js)
+  vanesOn: false,          // Lamellen: senkrechte Platten entlang der Wellenfronten, teilen sie in Sektoren (vanes.js)
   vaneCount: 2,
   vaneThickness: 2,
-  vaneStartMode: "z",      // Beginn: z (Abstand vom Throat) | width (Hornbreite) | channel (lichte Kanalbreite)
+  vaneStartMode: "z",      // Beginn: z (Abstand vom Throat) | channel (lichte Kanalbreite)
   vaneStart: 150,
   vaneEndMode: "mouth",    // Ende: mouth | z | channel (Kanalbreite, ab der die Lamellen enden dürfen)
   vaneEnd: 250,
@@ -168,6 +168,28 @@ const CHOICES = {
   wallMaterial: MATERIAL_KEYS,
 };
 
+/**
+ * Entwurfswert prüfen – für Projektdateien und gespeicherte Einstellungen (beide können von überall kommen):
+ * Typ wie der Standard (checkSetting), null nur bei automatischen Werten, feste Auswahlen, Objekte (Treiber) je Feld.
+ * @returns {{ value, invalid: string[] }}  value: der Wert oder (je Feld) der Standard; invalid: ersetzte Schlüssel
+ */
+export function checkDesignValue(key, value) {
+  const initial = DESIGN_DEFAULTS[key];
+  const choice = (k, v) => !CHOICES[k] || CHOICES[k].includes(v);
+  if (value === null) return NULLABLE.has(key) ? { value, invalid: [] } : { value: initial, invalid: [key] };
+  if (initial !== null && typeof initial === "object") {
+    if (typeof value !== "object" || Array.isArray(value)) return { value: initial, invalid: [key] };
+    const out = { ...initial }, invalid = [];
+    for (const k of Object.keys(initial)) {
+      const v = value[k];
+      if (checkSetting(v, initial[k]) === v && v !== null && choice(`${key}.${k}`, v)) out[k] = v;
+      else invalid.push(`${key}.${k}`);
+    }
+    return { value: out, invalid };
+  }
+  return checkSetting(value, initial) === value && choice(key, value) ? { value, invalid: [] } : { value: initial, invalid: [key] };
+}
+
 /** Projektdatei (Text) aus dem aktuellen Entwurf. */
 export function buildProject(design, { appVersion = "", date = new Date() } = {}) {
   const out = {};
@@ -204,26 +226,9 @@ export function parseProject(text) {
   for (const [key, initial] of Object.entries(DESIGN_DEFAULTS)) {
     const value = data.design[key];
     if (value === undefined) { design[key] = initial; if (!ADDED_LATER.has(key)) missing.push(key); continue; }
-    let checked = value === null && NULLABLE.has(key) ? null : checkSetting(value, initial);
-    if (value === null && !NULLABLE.has(key)) {
-      // eine Datei kann von überall kommen: null nur bei automatischen Werten
-      checked = initial;
-      invalid.push(key);
-    } else if (initial !== null && typeof initial === "object" && (typeof value !== "object" || value === null || Array.isArray(value))) {
-      checked = initial;
-      invalid.push(key);
-    } else if (initial !== null && typeof initial === "object") {
-      // Objekte (Treiber): je Feld prüfen, ungültige Felder einzeln melden
-      for (const k of Object.keys(initial)) {
-        const ok = typeof value?.[k] === typeof initial[k] && (typeof value[k] !== "number" || Number.isFinite(value[k]))
-          && (!CHOICES[`${key}.${k}`] || CHOICES[`${key}.${k}`].includes(value[k]));
-        if (!ok) { checked = { ...checked, [k]: initial[k] }; invalid.push(`${key}.${k}`); }
-      }
-    } else if (checked !== value || (CHOICES[key] && !CHOICES[key].includes(value))) {
-      checked = initial;
-      invalid.push(key);
-    }
-    design[key] = checked;
+    const checked = checkDesignValue(key, value);
+    design[key] = checked.value;
+    invalid.push(...checked.invalid);
   }
   // vor Version 2 zählte L ohne Raumecke ab der Hut-Spitze, vor Version 3 ab der Treiberrückseite (fehlende Version: die erste)
   const version = Number(data.version) >= 1 ? Number(data.version) : 1;

@@ -764,7 +764,7 @@ function wavefrontAt(s, zWall, clothoid) {
 }
 
 // Dichte Klothoiden-Tabelle je Klothoide nur einmal: wallArcLength wird für den runden Throat
-// tausendfach mit derselben Lösung gerufen (vorher jedes Mal neu, ≈ 3 ms je Reglerschritt)
+// tausendfach mit derselben Lösung gerufen (≈ 3 ms je Reglerschritt, wenn jedes Mal neu)
 const denseClothoids = new WeakMap();
 const denseClothoid = s => {
   if (!hasClothoid(s)) return null;
@@ -953,6 +953,15 @@ export function throatMorph(s, rt, length) {
 
 const ARC_SAMPLES = 64;   // Simpson-Intervalle je Halbbogen (gerade Zahl)
 
+/** Wandpunkte der Querschnitte: n + 1 gleichmäßig bis zum Mund (oder list), dazu die Sektionsgrenzen und extra, aufsteigend. */
+function wallStations(s, n, list, clothoid, extra = []) {
+  const zWalls = list ? [...list] : Array.from({ length: n + 1 }, (_, i) => s.zMouth * i / n);
+  if (hasTraktrix(s)) zWalls.push(s.zTrans);
+  if (clothoid) zWalls.push(clothoid[0].z);
+  zWalls.push(...extra);
+  return zWalls.sort((a, b) => a - b);
+}
+
 /**
  * Querschnittsfläche der Wellenfront = ∫ 2·h ds über den Wellenfront-Bogen, mit der Höhe
  * aus derselben Regel wie beim 3D-Körper: h = Profil(zFocus + focusRadius). Im
@@ -982,11 +991,7 @@ export function crossSection(s, profile, n = 100, zWallList = null, morph = null
   if (s.round) return crossSectionRound(s, n, zWallList);
   if (s.oval) return crossSectionOval(s, n, zWallList);
   const clothoid = denseClothoid(s);
-  const zWalls = zWallList ? [...zWallList] : Array.from({ length: n + 1 }, (_, i) => s.zMouth * i / n);
-  if (hasTraktrix(s)) zWalls.push(s.zTrans);
-  if (clothoid) zWalls.push(clothoid[0].z);
-  if (morph) zWalls.push(morphEndZ(s, morph, clothoid));
-  zWalls.sort((a, b) => a - b);
+  const zWalls = wallStations(s, n, zWallList, clothoid, morph ? [morphEndZ(s, morph, clothoid)] : []);
 
   const areaOf = ({ zCenter, radius, halfAngle, zAxis }) => {
     // gerader Bereich, oder gewählter Beginn der Aufweitung (Höhe je Wellenfront gleich): Bogenlänge × Höhe
@@ -1033,10 +1038,7 @@ export const capArea = (R, theta) => 2 * Math.PI * R * R * Math.sin(theta) ** 2 
  */
 export function crossSectionRound(s, n = 100, zWallList = null) {
   const clothoid = denseClothoid(s);
-  const zWalls = zWallList ? [...zWallList] : Array.from({ length: n + 1 }, (_, i) => s.zMouth * i / n);
-  if (hasTraktrix(s)) zWalls.push(s.zTrans);
-  if (clothoid) zWalls.push(clothoid[0].z);
-  zWalls.sort((a, b) => a - b);
+  const zWalls = wallStations(s, n, zWallList, clothoid);
   const pts = zWalls.map(zWall => {
     const wf = wavefrontAt(s, zWall, clothoid);
     return { z: wf.zAxis, A: capArea(wf.radius, wf.halfAngle), part: wf.part, zWall, cornerR: 0, xWall: wf.xWall, theta: wf.halfAngle };

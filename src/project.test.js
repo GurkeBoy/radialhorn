@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
-  ADDED_LATER, DESIGN_DEFAULTS, PROJECT_FORMAT, PROJECT_VERSION, ProjectError, buildProject, parseProject, projectFileName, migrateSettings,
+  ADDED_LATER, DESIGN_DEFAULTS, PROJECT_FORMAT, PROJECT_VERSION, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName, migrateSettings,
 } from "./project.js";
 import { PLACEHOLDER_DRIVER } from "./simulation.js";
+import { GEOMETRY_KEYS } from "./geometry.js";
 
 const sample = {
   ...DESIGN_DEFAULTS,
@@ -167,5 +168,27 @@ describe("Gesamtlänge ab dem Flansch (Formatversion 3)", () => {
     const st2 = { ...st, getItem: k => fresh.get(k) ?? null, setItem: (k, v) => fresh.set(k, String(v)) };
     migrateSettings(st2);                                         // neue Installation: nur die Kennung
     expect([...fresh.keys()]).toEqual(["radialhorn.v1.schema"]);
+  });
+});
+
+describe("Entwurfswerte", () => {
+  // Entwurfswerte, die nicht zur Geometrie gehören (Bedienung bzw. Simulation)
+  const NOT_GEOMETRY = ["abstrahlung", "driver", "roundAngle", "roundL", "roundLt", "simTemp", "stepFuse", "throatCustom", "wallE", "wallLimit", "wallMaterial", "wallRho"];
+
+  it("Geometriewerte sind Entwurfswerte; die übrigen Entwurfswerte sind bewusst keine Geometrie", () => {
+    const keys = Object.keys(DESIGN_DEFAULTS);
+    for (const key of GEOMETRY_KEYS) expect(keys, key).toContain(key);
+    // Wer einen neuen Entwurfswert einführt, entscheidet hier: Geometrie (GEOMETRY_KEYS in geometry.js) oder nicht
+    expect(keys.filter(k => !GEOMETRY_KEYS.includes(k)).sort()).toEqual(NOT_GEOMETRY);
+  });
+
+  it("gespeicherte Einstellungen werden wie Projektdateien geprüft: feste Auswahl, null, Treiberfelder", () => {
+    expect(checkDesignValue("vaneStartMode", "width")).toEqual({ value: "z", invalid: ["vaneStartMode"] });
+    expect(checkDesignValue("L", null)).toEqual({ value: DESIGN_DEFAULTS.L, invalid: ["L"] });
+    expect(checkDesignValue("flangeD", null)).toEqual({ value: null, invalid: [] });
+    expect(checkDesignValue("L", 640)).toEqual({ value: 640, invalid: [] });
+    const driver = checkDesignValue("driver", { ...PLACEHOLDER_DRIVER, Re: "x", massIs: "kg" });
+    expect(driver.value).toEqual(PLACEHOLDER_DRIVER);
+    expect(driver.invalid.sort()).toEqual(["driver.Re", "driver.massIs"]);
   });
 });
