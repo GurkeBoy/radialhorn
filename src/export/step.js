@@ -68,6 +68,25 @@ function cylinderOf(grid) {
   return { center: c0.center, axis: c0.normal, ref: unit(radial), r: c0.r, sameSense: dot(n, radial) > 0 };
 }
 
+/**
+ * Kegel durch ein Gitter aus zwei verschieden großen Kreisbögen auf gemeinsamer Achse (Senkungen) oder null. Die Achse zeigt zum größeren
+ * Kreis, center und r gehören zum kleineren, angle ist der halbe Öffnungswinkel.
+ */
+function coneOf(grid) {
+  const arcs = grid.length === 2 ? [grid[0], grid[1]] : grid[0].length === 2 ? [grid.map(r => r[0]), grid.map(r => r[1])] : null;
+  if (!arcs) return null;
+  const circles = arcs.map(circleOf);
+  if (!circles[0] || !circles[1] || Math.abs(circles[0].r - circles[1].r) <= ON_CIRCLE) return null;
+  const [small, large] = circles[0].r < circles[1].r ? circles : [circles[1], circles[0]];
+  if (Math.abs(Math.abs(dot(small.normal, large.normal)) - 1) > 1e-9) return null;
+  const d = sub(large.center, small.center), height = Math.hypot(...d);
+  if (!(height > ON_CIRCLE) || Math.hypot(...cross(d, small.normal)) > ON_CIRCLE) return null;
+  const axis = unit(d);
+  const p = grid[0][0], n = cross(sub(grid[0][1], grid[1][0]), sub(grid[1][1], p));
+  const radial = sub(p, small.center).map((x, k) => x - dot(sub(p, small.center), axis) * axis[k]);
+  return { center: small.center, axis, ref: unit(radial), r: small.r, angle: Math.atan2(large.r - small.r, height), sameSense: dot(n, radial) > 0 };
+}
+
 const transpose = grid => grid[0].map((_, j) => grid.map(row => row[j]));
 const dedupe = pts => pts.filter((p, k) => k === 0 || !same(p, pts[k - 1]));
 
@@ -268,7 +287,10 @@ export function buildBrep(patches) {
   }
 
   for (const e of edges.values()) e.circle = circleOf(e.points);
-  for (const f of faces) f.cylinder = !f.planar && f.grid ? cylinderOf(f.grid) : null;
+  for (const f of faces) {
+    f.cylinder = !f.planar && f.grid ? cylinderOf(f.grid) : null;
+    f.cone = !f.planar && !f.cylinder && f.grid ? coneOf(f.grid) : null;
+  }
 
   const problems = [];
   for (const e of edges.values()) {
@@ -387,7 +409,11 @@ export function stepFile(model, { name = "Radialhorn", fileName = "radialhorn.st
 
     const faceRefs = brep.faces.map(face => {
       let surface, sense = true;
-      if (face.cylinder) {
+      if (face.cone) {
+        const { center, axis, ref, r, angle, sameSense } = face.cone;
+        surface = add(`CONICAL_SURFACE('',${placement3(center, axis, ref)},${real(r)},${real(angle)})`);
+        sense = sameSense;
+      } else if (face.cylinder) {
         const { center, axis, ref, r, sameSense } = face.cylinder;
         surface = add(`CYLINDRICAL_SURFACE('',${placement3(center, axis, ref)},${real(r)})`);
         sense = sameSense;
@@ -475,7 +501,7 @@ export function hornStep(design, meta) {
 export async function exportSTEP(design, { fuse = false } = {}) {
   const { s, rt, wall = 0 } = design;
   const kind = wall > 0 ? `schale_${wall}mm${design.flange ? "_flansch" : ""}` : "luftvolumen";
-  const fname = `radialhorn_${s.round ? "rund_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.step`;
+  const fname = `radialhorn_${s.round ? "rund_" : s.box ? "rechteck_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.step`;
   let warning = null;
   const result = await downloadFile(async () => {
     const step = hornStep(design, { fileName: fname });

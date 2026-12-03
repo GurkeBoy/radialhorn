@@ -59,6 +59,8 @@ export const frameCompliance = (B, H) => (B ** 5 + H ** 5) / 120 - (B ** 3 + H *
  * @param profile  z ↦ halbe Höhe (makeProfile)
  */
 export function wallStations(s, profile, morph = null, n = 120) {
+  // rechteckige Form: der Kasten 2a × 2b aus den beiden Profilen (die gerundeten Ecken versteifen zusätzlich, bleiben außer Ansatz)
+  if (s.box) return crossSection(s, null, n).map(({ z, A, a, b }) => ({ z, A, B: 2 * a, H: 2 * b }));
   return crossSection(s, profile, n, null, morph).map(({ z, A }) => {
     const H = 2 * profile(z);
     return { z, A, H, B: A / H };
@@ -131,7 +133,7 @@ export const ringMode = (xMM, mat) => Math.sqrt(mat.E / (mat.rho * (1 - mat.nu *
  *   des breitesten Streifens bei tMM (bzw. der Empfehlung ohne Wand) [Hz]
  */
 export function wallAdvice({ s, profile, morph = null, material, K, tMM = null, nuMax = NU_MAX_DEFAULT }) {
-  if (!s || s.oval || s.ellipse || (!profile && !s.round)) return null;   // oval und elliptischer Querschnitt: das Kastenmodell gilt nicht
+  if (!s || (s.oval && !s.box) || s.ellipse || (!profile && !s.round && !s.box)) return null;   // oval und elliptischer Querschnitt: das Kastenmodell gilt nicht
   if (s.round) return wallAdviceRound({ s, material, K, tMM, nuMax });
   const stations = wallStations(s, profile, morph);
   const zone = pressureZone(stations);

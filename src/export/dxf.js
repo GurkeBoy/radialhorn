@@ -41,9 +41,9 @@ export function dxfLine(p1, p2, layer) {
  * verwendet: nach dem Arbitrary-Axis-Algorithmus ist dann OCS-x = Welt-X und
  * OCS-y = Welt-Z, Mittelpunkt und Winkel also direkt in (z, h) angebbar.
  */
-export function dxfArc(cx, cy, r, startDeg, endDeg, layer, normal = null) {
+export function dxfArc(cx, cy, r, startDeg, endDeg, layer, normal = null, elevation = 0) {
   const ext = normal ? `210\n${normal[0]}\n220\n${normal[1]}\n230\n${normal[2]}\n` : "";
-  return `0\nARC\n8\n${layer}\n100\nAcDbCircle\n10\n${num(cx)}\n20\n${num(cy)}\n30\n0\n40\n${num(r)}\n${ext}100\nAcDbArc\n50\n${num(startDeg)}\n51\n${num(endDeg)}\n`;
+  return `0\nARC\n8\n${layer}\n100\nAcDbCircle\n10\n${num(cx)}\n20\n${num(cy)}\n30\n${num(elevation)}\n40\n${num(r)}\n${ext}100\nAcDbArc\n50\n${num(startDeg)}\n51\n${num(endDeg)}\n`;
 }
 
 /**
@@ -127,7 +127,7 @@ function flangeEntities({ s, rt, flange, morph = null, wall = 0, profile = null,
  *                nur für die Stützrippen am Flansch; vanes: aufgelöste Lamellen)
  * @param opts    Layer-Auswahl { draufsicht, mundbogen, fokus, seitenprofil, uebergang, flansch }
  */
-function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null }, opts) {
+function buildRadialDXF({ mouthFlange = null, s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null }, opts) {
   const out = [];
   const mirrored = fn => [1, -1].forEach(fn);
 
@@ -203,16 +203,44 @@ function buildRadialDXF({ s, rt, hMouth, curve, hypexT, fillet, flange = null, m
     for (const [x, y, z] of points) mirrored(sign => out.push(dxfPoint(x, sign * y, sign * z, "Uebergang")));
   }
   if (opts.flansch && flange) out.push(...flangeEntities({ s, rt, flange, morph, wall, profile, fillet, edgeR }));
+  if (opts.flansch && mouthFlange) out.push(...mouthFlangeEntities(mouthFlange));   // rundes Horn
   return dxfDocument(out);
 }
 
 
+/** Rechteck mit gerundeten Ecken in der Ebene X = x: halbe Breite a (Y), halbe Höhe b (Z), Eckradius r; Geraden als LINE, Ecken als ARC. */
+function roundedRectangle(a, b, r, x, layer) {
+  const line = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-9 ? [dxfLine([x, ...p], [x, ...q], layer)] : [];
+  const corners = r > 1e-9 ? [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]]
+    .map(([sy, sz, start]) => dxfArc(sy * (a - r), sz * (b - r), r, start, start + 90, layer, [1, 0, 0], x)) : [];
+  return [
+    ...[1, -1].flatMap(sign => line([sign * a, -(b - r)], [sign * a, b - r])),
+    ...[1, -1].flatMap(sign => line([-(a - r), sign * b], [a - r, sign * b])),
+    ...corners,
+  ];
+}
+
 /**
- * DXF der ovalen Form: beide Profile (Halbachse a(z) in der XY-Ebene, b(z) in der XZ-Ebene, je beide Seiten), Mundfläche als Ellipse in der
+ * Mundflansch: Umriss an Vorder- und Rückseite (X = const), Löcher an beiden Seiten, Senkungen an der Vorderseite; Löcher, die nicht in den
+ * Ring passen, auf eigenem Layer.
+ */
+function mouthFlangeEntities(m) {
+  const X = [1, 0, 0], layer = "Mundflansch";
+  const out = [...roundedRectangle(m.halfW, m.halfH, m.radius, m.z0, layer), ...roundedRectangle(m.halfW, m.halfH, m.radius, m.z1, layer)];
+  for (const [y, z] of m.holes) {
+    out.push(dxfCircle(y, z, m.holeD / 2, layer, X, m.z0), dxfCircle(y, z, m.holeD / 2, layer, X, m.z1 - m.sinkDepth));
+    if (m.sinkD) out.push(dxfCircle(y, z, m.sinkD / 2, layer, X, m.z1));
+  }
+  for (const [y, z] of m.conflicts) out.push(dxfCircle(y, z, Math.max(m.holeD, m.sinkD) / 2, "Mundflansch_Konflikt", X, m.z1));
+  return out;
+}
+
+/**
+ * DXF der ovalen und der rechteckigen Form: beide Profile (Halbachse a(z) in der XY-Ebene, b(z) in der XZ-Ebene, je beide Seiten), Mundfläche als Ellipse in der
  * Ebene X = L, Throat-Kreis, Schalen-Umrisse samt Stirnflächen, Flansch (wie die anderen Bauformen) und Konstruktionspunkte. Layer:
  * Profil_Horizontal, Profil_Vertikal, Mund, Hals, Schale_Horizontal, Schale_Vertikal, Schale_Stirn, Flansch, Flansch_Konflikt, Flansch_Rippen, Punkte.
  */
-function buildOvalDXF({ s, rt, flange = null, wall = 0, edgeR = 0, morph = null, profile = null, fillet = null }, opts = ALL_LAYERS) {
+function buildOvalDXF({ s, rt, mouthFlange = null, flange = null, wall = 0, edgeR = 0, morph = null, profile = null, fillet = null }, opts = ALL_LAYERS) {
   const out = [], mirrored = fn => [1, -1].forEach(fn);
   const { h: ch, v: cv } = curvesOf(s), L = s.L;
   // Profilkurve als Spline (Gerade für Konus; bei Traktrix + gerade Wand Spline bis zum Ende der Traktrix, dann Gerade)
@@ -229,8 +257,11 @@ function buildOvalDXF({ s, rt, flange = null, wall = 0, edgeR = 0, morph = null,
   if (opts.draufsicht) mirrored(sign => out.push(...curveEntities(ch, s.h.family, "Profil_Horizontal", (z, r) => [z, sign * r, 0])));
   if (opts.seitenprofil) mirrored(sign => out.push(...curveEntities(cv, s.v.family, "Profil_Vertikal", (z, r) => [z, 0, sign * r])));
   if (opts.mundbogen) {
-    const wide = s.xMouth >= s.yMouth;
-    out.push(dxfEllipse([L, 0, 0], wide ? [0, s.xMouth, 0] : [0, 0, s.yMouth], wide ? s.yMouth / s.xMouth : s.xMouth / s.yMouth, "Mund", [1, 0, 0]));
+    if (s.box) out.push(...roundedRectangle(s.xMouth, s.yMouth, s.box.r, L, "Mund"));
+    else {
+      const wide = s.xMouth >= s.yMouth;
+      out.push(dxfEllipse([L, 0, 0], wide ? [0, s.xMouth, 0] : [0, 0, s.yMouth], wide ? s.yMouth / s.xMouth : s.xMouth / s.yMouth, "Mund", [1, 0, 0]));
+    }
     out.push(dxfCircle(0, 0, rt, "Hals", [1, 0, 0], 0));
   }
   // Schale: Außenumrisse der beiden Hauptschnitte ab der Flanschebene bis zur Stirnfläche, dazu die Linien der Stirnflächen am Throat und am Mund
@@ -246,6 +277,7 @@ function buildOvalDXF({ s, rt, flange = null, wall = 0, edgeR = 0, morph = null,
     });
   }
   if (opts.flansch && flange) out.push(...flangeEntities({ s, rt, flange, morph, wall, profile, fillet, edgeR }));
+  if (opts.flansch && mouthFlange) out.push(...mouthFlangeEntities(mouthFlange));
   if (opts.uebergang) {
     const pt = (x, y, z) => out.push(dxfPoint(x, y, z, "Punkte"));
     mirrored(sign => {
@@ -266,7 +298,7 @@ export const ALL_LAYERS = { draufsicht: true, mundbogen: true, fokus: true, seit
 
 export function exportDXF(design) {
   const { s, rt } = design;
-  const fname = s.oval ? `radialhorn_oval_L${Math.round(s.L)}_T${(rt * 2).toFixed(0)}mm.dxf`
+  const fname = s.oval ? `radialhorn_${s.box ? "rechteck" : "oval"}_L${Math.round(s.L)}_T${(rt * 2).toFixed(0)}mm.dxf`
     : `radialhorn_${s.round ? "rund_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm.dxf`;
   return downloadFile(() => buildDXF(design, ALL_LAYERS), fname, "application/dxf");
 }

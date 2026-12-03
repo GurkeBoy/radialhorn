@@ -40,3 +40,22 @@ export function rimEnd(M, alpha, t, delta, S = null) {
   }
   return E;
 }
+
+/** Außenkontur [[x, z]] bei z = zEnd abschneiden; endet sie davor, wird sie in Richtung der geraden Wand (Winkel alpha) dorthin verlängert. */
+export function clipAt(points, zEnd, alpha) {
+  const i = points.findIndex(p => p[1] >= zEnd - 1e-9);
+  if (i < 0) {
+    const [x, z] = points[points.length - 1];
+    return [...points, [x + (zEnd - z) * Math.tan(alpha), zEnd]];
+  }
+  if (i === 0) return [[points[0][0], zEnd]];
+  const [x0, z0] = points[i - 1], [x1, z1] = points[i];
+  const end = [x0 + (x1 - x0) * (zEnd - z0) / (z1 - z0), zEnd];
+  const head = points.slice(0, i);
+  return Math.hypot(end[0] - x0, end[1] - z0) > 1e-3 ? [...head, end] : [...head.slice(0, -1), end];
+}
+
+const BEHIND = 5;   // so viel Horn bleibt zwischen Throat bzw. Throat-Flansch und Mundflansch [mm]
+
+/** Dicke der Mundflansch-Platte (mouth-flange.js), begrenzt auf den Platz zwischen zStart (Throat bzw. Throat-Flansch) und Mund. */
+export const mouthFlangeThickness = (spec, zMouth, zStart = 0) => Math.max(1, Math.min(spec.thickness, zMouth - zStart - BEHIND));

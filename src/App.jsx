@@ -14,6 +14,7 @@ import { Querschnitt } from "./components/Querschnitt.jsx";
 import { ProfilAchse } from "./components/ProfilAchse.jsx";
 import { PROFILE_FAMILIES, PROFILE_INPUTS } from "./profiles.js";
 import { OVAL_RIM_MODES } from "./oval.js";
+import { MOUTH_HOLE_MODES } from "./mouth-flange.js";
 import { Ansicht3D } from "./components/Ansicht3D.jsx";
 import { Frequenzgang } from "./components/Frequenzgang.jsx";
 import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes } from "./hooks.js";
@@ -56,10 +57,11 @@ export default function App() {
   // Entwurfswerte (project.js: DESIGN_DEFAULTS): je Wert gespeichert und geprüft; dieselben Werte gehen in Projektdatei und Verlauf
   const [designValues, set, applyDesign] = usePersistentRecord(D, (key, value) => checkDesignValue(key, value).value);
   const {
-    hornShape, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
+    hornShape, boxCorner, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, mouthFlangeOn, mouthFlangeT, mouthFlangeW, mouthFlangeR, mouthHoleMode, mouthHolesX, mouthHolesY, mouthHoles, mouthHoleAngle, mouthHoleD, mouthHoleEdge, mouthSinkOn, mouthSinkD, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
   } = designValues;
   const round = hornShape === "round";                     // Bauform rund: Rotationskörper (kein Höhenprofil, keine Raumecke)
-  const oval = hornShape === "oval";                       // Bauform oval: Ellipsen aus zwei Profilkurven (oval.js)
+  const boxShape = hornShape === "box";                    // Bauform rechteckig: Rechteck mit gerundeten Ecken aus denselben zwei Profilen
+  const oval = hornShape === "oval" || boxShape;           // Formen aus zwei Profilkurven (oval.js): oval und rechteckig
   const radial = hornShape === "radial";
   // Eigene Halsgröße: gewählt oder ein gespeicherter Durchmesser, den es als Knopf nicht (mehr) gibt (z. B. früher 3")
   const throatCustom = throatCustomOn || !THROAT_SIZES.some(th => th.diameter === throatDiam);
@@ -151,7 +153,7 @@ export default function App() {
   const g = geo.params;
   const rt = g.throatDiam / 2;
   const {
-    s, fillet, morph, flange, vanes, shellOuter, shellCut, wall, edge,
+    s, fillet, morph, flange, mouthFlange, vanes, shellOuter, shellCut, wall, edge,
     LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped, warnings,
   } = geo.values;
   // Profil als Funktion (nicht übertragbar): hier aus s und Verrundung, billig
@@ -191,7 +193,7 @@ export default function App() {
 
   const flangeOverRaumecke = flange && g.showRaumecke && flange.diameter / 2 > g.dw / 2 + g.dh;
   const design = {
-    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, vanes,
+    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes,
     showRaumecke: g.showRaumecke, showWandstaerke: g.showWandstaerke, wandstaerke: g.wandstaerke, edgeR: edge, morph,
   };
   // Während eines Zugs zeigt der Regler den Live-Wert, sonst den (ggf. begrenzten) gerechneten
@@ -213,9 +215,8 @@ export default function App() {
         </div>
         <ProjectButtons onOpen={openProject} onSave={saveProject} status={projectStatus} history={history} t={t} />
 
-        <Card title={t("card.shape")} id="bauform">
-          <SegmentedButtons options={["radial", "round", "oval"]} labels={{ radial: t("shape.radial"), round: t("shape.round"), oval: t("shape.oval") }} value={hornShape} onChange={set.hornShape} />
-          <Note>{t(oval ? "shape.ovalHint" : round ? "shape.roundHint" : "shape.radialHint")}</Note>
+        <Card title={t("card.shape")} id="bauform" info={t(boxShape ? "shape.boxHint" : oval ? "shape.ovalHint" : round ? "shape.roundHint" : "shape.radialHint")}>
+          <SegmentedButtons options={["radial", "round", "oval", "box"]} labels={{ radial: t("shape.radial"), round: t("shape.round"), oval: t("shape.oval"), box: t("shape.box") }} value={hornShape} onChange={set.hornShape} />
         </Card>
 
         <Card title={t("card.throat")} id="throat">
@@ -224,15 +225,14 @@ export default function App() {
             labels={{ ...Object.fromEntries(THROAT_SIZES.map(th => [th.diameter, th.labelKey ? t(th.labelKey) : th.label])), [THROAT_CUSTOM]: t("throat.custom") }}
             value={throatCustom ? THROAT_CUSTOM : throatDiam} onChange={selectThroat} />
           {throatCustom && <Slider label={t("throat.diameter")} value={throatDiam} min={THROAT_RANGE.min} max={THROAT_RANGE.max} step={0.1} unit="mm" onChange={set.throatDiam} />}
-          {box && <Toggle label={t("throat.morph")} checked={morphOn} onChange={set.morphOn} hint={morphOn ? t("throat.morphHint") : null} />}
+          {box && <Toggle label={t("throat.morph")} checked={morphOn} onChange={set.morphOn} info={t("throat.morphHint")} />}
           {box && morphOn && morph?.r > 0 && !mouthRoundOn && <Slider label={t("throat.morphLength")} value={shown("morphLength", morph.length)} min={1} max={Math.max(1, Math.floor(morph.max))} step={1} unit="mm" onChange={set.morphLength} />}
           {box && morphOn && !mouthRoundOn && morph?.limited && <Warn>{t("warn.morphLimited", { mm: morph.length.toFixed(0) })}</Warn>}
         </Card>
 
-        {!oval && <Card title={t("card.geometry")} id="geometrie">
+        {!oval && <Card title={t("card.geometry")} id="geometrie" info={t(round ? "geometry.lengthFromThroat" : g.showRaumecke ? "geometry.lengthFromCorner" : "geometry.lengthFromFlange")}>
           <Slider label={t("geometry.openingAngle")} value={round ? roundAngle : openingAngle} min={round ? 10 : 60} max={160} step={1} unit="°" onChange={round ? set.roundAngle : set.openingAngle} />
           <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={round ? set.roundL : set.L} />
-          <Note>{t(round ? "geometry.lengthFromThroat" : g.showRaumecke ? "geometry.lengthFromCorner" : "geometry.lengthFromFlange")}</Note>
           {warnings.raumecke && <Warn>{t("warn.cornerLimit", { mm: LMaxRaumecke.toFixed(0) })}</Warn>}
           <Slider label={t("geometry.tractrixLength")} value={shown("Lt", LtClamped)} min={LtMin} max={LtMax} step={1} unit="mm" onChange={round ? set.roundLt : set.Lt} />
           {warnings.ltMax && <Warn>{t("warn.ltMax", { mm: LtMax.toFixed(0) })}</Warn>}
@@ -248,9 +248,8 @@ export default function App() {
           {arcOn && !clothoidOn && warnings.arcNone && <Warn>{t("warn.arcNone")}</Warn>}
         </Card>}
 
-        {oval && <Card title={t("card.oval")} id="oval">
+        {oval && <Card title={t(boxShape ? "card.box" : "card.oval")} id="oval" info={<>{t("oval.lengthNote")}<br />{t(boxShape ? "box.later" : "oval.later")}</>}>
           <Slider label={t("geometry.length")} value={shown("L", LClamped)} min={Lmin} max={Lmax} step={5} unit="mm" onChange={set.ovalL} />
-          <Note>{t("oval.lengthNote")}</Note>
           {(warnings.ovalProblems ?? []).map(pr => <Warn key={pr.axis}>{t("oval.axisProblem", { axis: t(pr.axis === "h" ? "oval.horizontal" : "oval.vertical"), reason: t("oval.problem." + pr.reason, { mm: Math.ceil(pr.minLength ?? 0) }) })}</Warn>)}
           <Group title={t("oval.horizontal")} first>
             <OvalAxisControls t={t} width family={ovalHFamily} setFamily={set.ovalHFamily} mouth={ovalHMouth} setMouth={set.ovalHMouth} angle={ovalHAngle} setAngle={set.ovalHAngle}
@@ -260,19 +259,19 @@ export default function App() {
             <OvalAxisControls t={t} family={ovalVFamily} setFamily={set.ovalVFamily} mouth={ovalVMouth} setMouth={set.ovalVMouth} angle={ovalVAngle} setAngle={set.ovalVAngle}
               Lt={ovalVLt} setLt={set.ovalVLt} T={ovalVT} setT={set.ovalVT} rt={rt} L={ovalL} />
           </Group>
-          <Note>{t("oval.later")}</Note>
+          {boxShape && <Group title={t("box.corners")} info={t("box.cornerHint")}>
+            <Slider label={t("box.corner")} value={shown("boxCorner", s?.box?.r ?? boxCorner)} min={0} max={s?.box ? Math.floor(Math.min(s.xMouth, s.yMouth)) : 400} step={1} unit="mm" onChange={set.boxCorner} />
+          </Group>}
         </Card>}
 
         {radial && <Card title={t("card.profile")} id="profil">
-          <Group title={t("profile.crossShape")} first>
+          <Group title={t("profile.crossShape")} first info={t(crossShape === "ellipse" ? "profile.cross.ellipseHint" : "profile.cross.rectHint")}>
             <SegmentedButtons options={["rect", "ellipse"]} labels={{ rect: t("profile.cross.rect"), ellipse: t("profile.cross.ellipse") }} value={crossShape} onChange={set.crossShape} />
-            <Note>{t(crossShape === "ellipse" ? "profile.cross.ellipseHint" : "profile.cross.rectHint")}</Note>
           </Group>
           <Slider label={t("profile.mouthHeight")} value={hMouth} min={Math.ceil(rt * 2)} max={600} step={1} unit="mm" onChange={set.hMouth} />
-          <Group title={t("profile.flareStart")}>
+          <Group title={t("profile.flareStart")} info={t("profile.flareHint")}>
             <SegmentedButtons options={["tractrix", "z"]} labels={{ tractrix: t("profile.flare.tractrix"), z: t("profile.flare.z") }} value={flareMode} onChange={set.flareMode} />
             {flareMode === "z" && s && <Slider label={t("profile.flareZ")} value={shown("flareZ", s.zFlare ?? flareZ)} min={Math.ceil(rt)} max={Math.max(Math.ceil(rt), Math.floor(s.zApex - FLARE_MIN_SPAN))} step={1} unit="mm" onChange={set.flareZ} />}
-            <Note>{t("profile.flareHint")}</Note>
           </Group>
           <Group title={t("profile.flareCurve")}>
             <SegmentedButtons options={CURVES} labels={Object.fromEntries(CURVES.map(c => [c, t("profile." + c)]))} value={curve} onChange={set.curve} />
@@ -300,21 +299,49 @@ export default function App() {
 
         {radial && <Card title={t("card.placement")} id="aufstellung">
           <Toggle label={t("placement.corner")} checked={showRaumecke} onChange={toggleRaumecke}
-            hint={showRaumecke ? t("placement.cornerHint") : null} />
+            info={t("placement.cornerHint")} />
         </Card>}
 
         <Card title={t("card.construction")} id="ausfuehrung">
           <Toggle label={t("construction.wall")} checked={showWandstaerke} onChange={set.showWandstaerke}
-            hint={showWandstaerke ? null : t("construction.wallHint")} />
+            info={t("construction.wallHint")} />
           {showWandstaerke && <>
             <Slider label={t("construction.wallThickness")} value={wandstaerke} min={1} max={100} step={1} unit="mm" onChange={set.wandstaerke} />
             {box && <Toggle label={t("construction.roundEdges")} checked={edgeOn} onChange={set.edgeOn} />}
             {box && edgeOn && <Slider label={t("construction.edgeRadius")} value={Math.min(edgeR ?? wandstaerke, wandstaerke)} min={1} max={wandstaerke} step={1} unit="mm" onChange={set.edgeR} />}
-            <Group title={t("oval.rim.title")}>
+            {/* Mundflansch (ebene Mundkante) ersetzt den Mundabschluss */}
+            {!radial && <Toggle label={t("construction.mouthFlange")} checked={mouthFlangeOn} onChange={set.mouthFlangeOn} info={t("construction.mouthFlangeInfo")} />}
+            {!radial && mouthFlangeOn && <Group title={t("mouthFlange.title")}>
+              <Slider label={t("mouthFlange.thickness")} value={mouthFlangeT} min={2} max={40} step={1} unit="mm" onChange={set.mouthFlangeT} />
+              <Slider label={t("mouthFlange.width")} value={mouthFlangeW} min={3} max={100} step={1} unit="mm" onChange={set.mouthFlangeW} />
+              <Slider label={t("mouthFlange.radius")} value={shown("mouthFlangeR", mouthFlange ? Math.round(mouthFlange.radius) : mouthFlangeR)} min={0} max={mouthFlange ? Math.floor(Math.min(mouthFlange.halfW, mouthFlange.halfH)) : 500} step={1} unit="mm" onChange={set.mouthFlangeR} />
+              <Group title={t("mouthFlange.pattern")} info={t("mouthFlange." + mouthHoleMode + "Hint")}>
+              <SegmentedButtons options={MOUTH_HOLE_MODES} labels={{ sides: t("mouthFlange.sides"), even: t("mouthFlange.even") }} value={mouthHoleMode} onChange={set.mouthHoleMode} />
+              {mouthHoleMode === "sides" ? <>
+                <Slider label={t("mouthFlange.holesX")} value={mouthHolesX} min={2} max={10} step={1} unit="" onChange={set.mouthHolesX} />
+                <Slider label={t("mouthFlange.holesY")} value={mouthHolesY} min={2} max={10} step={1} unit="" onChange={set.mouthHolesY} />
+              </> : <>
+                <Slider label={t("mouthFlange.holes")} value={mouthHoles} min={0} max={24} step={1} unit="" onChange={set.mouthHoles} />
+                <Slider label={t("mouthFlange.angle")} value={mouthHoleAngle} min={0} max={180} step={1} unit="°" onChange={set.mouthHoleAngle} />
+              </>}
+              <Slider label={t("mouthFlange.holeD")} value={mouthHoleD} min={2} max={12} step={0.1} unit="mm" onChange={set.mouthHoleD} />
+              <Toggle label={t("mouthFlange.centred")} checked={mouthHoleEdge === null} onChange={on => set.mouthHoleEdge(on ? null : Math.round((mouthFlange?.edges[1] ?? mouthFlangeW / 2) * 2) / 2)} />
+              {mouthHoleEdge !== null && <Slider label={t("mouthFlange.edge")} value={mouthHoleEdge} min={2} max={80} step={0.5} unit="mm" onChange={set.mouthHoleEdge} />}
+              <Toggle label={t("mouthFlange.sink")} checked={mouthSinkOn} onChange={set.mouthSinkOn} info={t("mouthFlange.sinkHint")} />
+              {mouthSinkOn && <Slider label={t("mouthFlange.sinkD")} value={mouthSinkD} min={3} max={25} step={0.5} unit="mm" onChange={set.mouthSinkD} />}
+              </Group>
+              {mouthFlange?.radiusLimited && <Note>{t("mouthFlange.radiusLimited", { mm: mouthFlange.radius.toFixed(0) })}</Note>}
+              {mouthFlange?.sinkD > 0 && mouthFlange.sinkD < mouthSinkD - 1e-6 && <Warn>{t("warn.sinkLimited", { mm: mouthFlange.sinkD.toFixed(1) })}</Warn>}
+              {mouthFlange?.conflicts.length > 0 && <Warn>{t("warn.mouthHoles", { n: mouthFlange.conflicts.length })}</Warn>}
+              {mouthFlange && <Note>{t("mouthFlange.summary", {
+                n: mouthFlange.holes.length, w: (2 * mouthFlange.halfW).toFixed(0), h: (2 * mouthFlange.halfH).toFixed(0),
+                cw: Math.ceil(2 * Math.max(mouthFlange.backHalfW, (flange?.diameter ?? 0) / 2)), ch: Math.ceil(2 * Math.max(mouthFlange.backHalfH, (flange?.diameter ?? 0) / 2)),
+              })}</Note>}
+            </Group>}
+            {(radial || !mouthFlangeOn) && <Group title={t("oval.rim.title")} info={t("oval.rim.hint." + (oval ? rimSel.mode : rimSel.mode === "angle" ? "angleMouth" : "wall"))}>
               <SegmentedButtons options={oval ? OVAL_RIM_MODES : ["wall", "angle"]} labels={{ plane: t("oval.rim.plane"), wall: t("oval.rim.wall"), angle: t("oval.rim.angle") }} value={!oval && rimSel.mode === "plane" ? "wall" : rimSel.mode} onChange={rimSel.setMode} />
               {rimSel.mode === "angle" && <Slider label={t(oval ? "oval.rim.angleLabel" : "oval.rim.angleLabelMouth")} value={rimSel.angle} min={0} max={80} step={1} unit="°" onChange={rimSel.setAngle} />}
-              <Note>{t("oval.rim.hint." + (oval ? rimSel.mode : rimSel.mode === "angle" ? "angleMouth" : "wall"))}</Note>
-            </Group>
+            </Group>}
             <Toggle label={t("construction.flange")} checked={flangeOn} onChange={set.flangeOn} />
           </>}
           {/* Lamellen: auch ohne Wandstärke zu sehen (wie das Horn selbst); Export (STL, STEP) nur mit Wand */}
@@ -333,13 +360,12 @@ export default function App() {
             <Toggle label={t("vanes.tipStart")} checked={vaneTipStart} onChange={set.vaneTipStart} info={t("vanes.tipInfo")} />
             <Toggle label={t("vanes.tipEnd")} checked={vaneTipEnd} onChange={set.vaneTipEnd} />
             {(vaneTipStart || vaneTipEnd) && <Slider label={t("vanes.tipLength")} value={vaneTipLength} min={2} max={40} step={1} unit="mm" onChange={set.vaneTipLength} />}
-            <Toggle label={t("vanes.stagger")} checked={vaneStagger} onChange={set.vaneStagger} info={t("vanes.staggerInfo")} />
+            <Toggle label={t("vanes.stagger")} checked={vaneStagger} onChange={set.vaneStagger} info={vaneStartMode === "channel" ? <>{t("vanes.staggerInfo")}<br />{t("vanes.stageShared")}</> : t("vanes.staggerInfo")} />
             {vaneStagger && (() => {
               // Beginn nach Kanalbreite gilt auch für die Stufen (ein Wert für alle): eigene Betriebsart und Breite der Stufen entfallen
               const shared = vaneStartMode === "channel", byChannel = shared || vaneStageMode === "channel";
               return <>
-              {shared ? <Note>{t("vanes.stageShared")}</Note>
-                : <SegmentedButtons options={VANE_STAGE_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }} value={vaneStageMode} onChange={set.vaneStageMode} />}
+              {!shared && <SegmentedButtons options={VANE_STAGE_MODES} labels={{ z: t("vanes.mode.z"), channel: t("vanes.mode.channel") }} value={vaneStageMode} onChange={set.vaneStageMode} />}
               {byChannel && <Toggle label={t("vanes.stagesAuto")} checked={vaneStagesAuto} onChange={set.vaneStagesAuto} info={t("vanes.stagesAutoInfo")} />}
               {!(byChannel && vaneStagesAuto) && <Slider label={t("vanes.stages")} value={vaneStages} min={1} max={3} step={1} unit="" onChange={set.vaneStages} />}
               {shared ? null : byChannel
@@ -367,50 +393,49 @@ export default function App() {
               <Slider label={t("flange.holeDiameter")} value={holeD} min={2} max={20} step={0.1} unit="mm" onChange={set.holeD} />
               <Slider label={t("flange.angle")} value={holeAngle} min={0} max={Math.round(360 / holeCount)} step={1} unit="°" onChange={set.holeAngle} />
               {flange.invalidHoles > 0 && <Warn>{flange.invalidHoles === 1 ? t("warn.holeConflictOne") : t("warn.holeConflictMany", { n: flange.invalidHoles })}</Warn>}
-              <Toggle label={t("flange.ribs")} checked={ribsOn} onChange={set.ribsOn} hint={ribsOn ? t("flange.ribsHint", { n: holeCount }) : null} />
+              <Toggle label={t("flange.ribs")} checked={ribsOn} onChange={set.ribsOn} info={t("flange.ribsHint", { n: holeCount })} />
               {ribsOn && <>
                 <Slider label={t("flange.ribThickness")} value={ribThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.ribThickness} />
                 <Slider label={t("flange.ribLength")} value={ribLength} min={5} max={150} step={1} unit="mm" onChange={set.ribLength} />
               </>}
             </>}
-            <Toggle label={t("flange.round")} checked={roundOn} onChange={set.roundOn} hint={roundOn ? t("flange.roundHint") : null} />
+            <Toggle label={t("flange.round")} checked={roundOn} onChange={set.roundOn} info={t("flange.roundHint")} />
             {roundOn && <Slider label={t("flange.roundRadius")} value={roundR} min={0.5} max={10} step={0.5} unit="mm" onChange={set.roundR} />}
           </Group>}
         </Card>
 
         <Card title={t("card.simulation")} id="simulation">
           <Toggle label={t("sim.frequencyResponse")} checked={simOn} onChange={setSimOn}
-            hint={simOn ? null : t("sim.hint")} />
+            info={t("sim.hint")} />
           {simOn && <>
-            <Group title={t("sim.radiation")}>
+            <Group title={t("sim.radiation")} info={simMouth === "auto" || mouth !== "2pi"
+              ? [simMouth === "auto" && t(showRaumecke ? "sim.autoCorner" : "sim.autoBaffle"), mouth !== "2pi" && t("sim.approximation")].filter(Boolean).join(" ")
+              : null}>
               <SegmentedButtons options={MOUTH_OPTIONS} labels={{ ...MOUTH_LABELS, auto: t("sim.auto") }} value={simMouth} onChange={set.abstrahlung} />
-              {(simMouth === "auto" || mouth !== "2pi") && <Note>
-                {simMouth === "auto" && (showRaumecke ? t("sim.autoCorner") : t("sim.autoBaffle")) + " "}
-                {mouth !== "2pi" && t("sim.approximation")}
-              </Note>}
             </Group>
             <Slider label={t("sim.temperature")} value={simTemp} min={-10} max={40} step={1} unit="°C" onChange={set.simTemp} />
             <Toggle label={t("sim.showPhase")} checked={simPhase} onChange={setSimPhase} />
             {simPhase && <Toggle label={t("sim.removeDelay")} checked={simNoDelay} onChange={setSimNoDelay}
-              hint={sim && t("sim.delayHint", {
+              info={sim && t("sim.delayHint", {
                 ms: (sim.delay * 1e3).toLocaleString(LANGUAGES[lang].locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
                 mm: (sim.delayPath * 1e3).toLocaleString(LANGUAGES[lang].locale, { maximumFractionDigits: 1 }),
               })} />}
-            <Group title={t("sim.driverData")} id="simulation.treiber">
+            <Group title={t("sim.driverData")} id="simulation.treiber" info={<>
+              {driver.massIs === "Mms" && <>{t("sim.mmsNote")}<br /></>}
+              {t("sim.chamberNote")}{driver.Vtc > 0 && driver.Atc === 0 ? t("sim.atcNote") : ""}
+            </>}>
               {isPlaceholder(driver) && <Warn>{t("sim.placeholder")}</Warn>}
               <Slider label="Re"  value={driver.Re}  min={1}    max={16}   step={0.1}  unit="Ω"    onChange={setDriverValue("Re")} />
               <Slider label="Le"  value={driver.Le}  min={0}    max={1}    step={0.01} unit="mH"   onChange={setDriverValue("Le")} />
               <Slider label="Bl"  value={driver.Bl}  min={1}    max={40}   step={0.1}  unit="T·m"  onChange={setDriverValue("Bl")} />
               <SegmentedButtons options={["Mmd", "Mms"]} labels={{ Mmd: t("sim.massIsMmd"), Mms: t("sim.massIsMms") }} value={driver.massIs} onChange={setDriverValue("massIs")} />
               <Slider label={driver.massIs} value={driver.mass} min={0.1} max={50} step={0.1} unit="g" onChange={setDriverValue("mass")} />
-              {driver.massIs === "Mms" && <Note>{t("sim.mmsNote")}</Note>}
               <Slider label="Cms" value={driver.Cms} min={1}    max={1000} step={1}    unit="µm/N" onChange={setDriverValue("Cms")} />
               <Slider label="Rms" value={driver.Rms} min={0.01} max={20}   step={0.01} unit="Ns/m" onChange={setDriverValue("Rms")} />
               <Slider label="Sd"  value={driver.Sd}  min={1}    max={500}  step={0.5}  unit="cm²"  onChange={setDriverValue("Sd")} />
               <Slider label={t("sim.vtc")} value={driver.Vtc} min={0} max={50}   step={0.1} unit="cm³" onChange={setDriverValue("Vtc")} />
               {driver.Vtc > 0 && <Slider label={t("sim.atc")} value={driver.Atc} min={0} max={200} step={0.5} unit="cm²" onChange={setDriverValue("Atc")} />}
               <Slider label={t("sim.vrc")} value={driver.Vrc} min={0} max={2000} step={1}   unit="cm³" onChange={setDriverValue("Vrc")} />
-              <Note>{t("sim.chamberNote")}{driver.Vtc > 0 && driver.Atc === 0 ? t("sim.atcNote") : ""}</Note>
               {!isPlaceholder(driver) && <Button onClick={() => set.driver(PLACEHOLDER_DRIVER)}>{t("sim.resetDriver")}</Button>}
             </Group>
             {sim && <Button onClick={() => reportSave(() => exportCSV(simResult))}>{t("sim.csv")}</Button>}
@@ -421,15 +446,14 @@ export default function App() {
           <KeyFigures s={s} rt={rt} hMouth={g.hMouth} profile={profile} roundThroat={morph?.r > 0} morph={morph} vanes={vanes} t={t} outerWidth={oval ? (shellOuter?.h ? 2 * Math.max(...shellOuter.h.map(p => p[0])) : null) : shellOuter?.length ? 2 * Math.max(...shellOuter.map(p => p[0])) : null}
             outerHeight={oval && shellOuter?.v ? 2 * Math.max(...shellOuter.v.map(p => p[0])) : null} />
           <Volumes volumes={volumes} wall={wall} t={t} />
-          {!oval && !ellipse && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
+          {(!oval || boxShape) && !ellipse && <WallAdvice advice={advice} wall={wall} t={t} onApply={applyWallAdvice}
             material={wallMaterial} onMaterial={set.wallMaterial} customE={wallE} onCustomE={set.wallE}
             customRho={wallRho} onCustomRho={set.wallRho} limit={wallLimit} onLimit={set.wallLimit} />}
           <Card title={t("card.crossSection")} id="querschnitt">
             <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} />
           </Card>
-          <Card title={t("card.export")} id="export">
-            <Note>{t(oval ? "oval.dxfHint" : "export.dxfHint")}</Note>
-            <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} hint={t("export.dimensionsHint")} />
+          <Card title={t("card.export")} id="export" info={t(oval ? "oval.dxfHint" : "export.dxfHint")}>
+            <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} info={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
             {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
@@ -446,11 +470,11 @@ export default function App() {
       <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: 10, gap: 8, overflow: "hidden", minWidth: 0 }}>
         <div style={{ flex: 6, display: "flex", gap: 8, minHeight: 0 }}>
           <ViewPanel flex={1}>
-            {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} shell={shellOuter?.h} flange={flange} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
-              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} />}
+            {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} shell={shellOuter?.h} flange={flange} mouthFlange={mouthFlange} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
+              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} mouthFlange={mouthFlange} />}
           </ViewPanel>
           <ViewPanel flex={1}>
-            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round} vanes={vanes}
+            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round && !s?.oval} vanes={vanes}
               centroid={volumes?.shellCentroid} />
           </ViewPanel>
         </div>
@@ -459,7 +483,7 @@ export default function App() {
             <Seitenriss s={s} rt={rt} dw={g.dw} dh={g.dh} L={LClamped} hMouth={g.hMouth} profile={profile} fillet={fillet} flange={flange} wall={wall} shellCut={shellCut} showRaumecke={g.showRaumecke} />
           </ViewPanel>}
           {oval && <ViewPanel flex={1}>
-            <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} shell={shellOuter?.v} flange={flange} />
+            <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} shell={shellOuter?.v} flange={flange} mouthFlange={mouthFlange} />
           </ViewPanel>}
           {sim && <ViewPanel flex={1}>
             <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={p.mouth} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} />
@@ -558,14 +582,14 @@ const KeyFigures = memo(function KeyFigures({ s, rt, hMouth, profile, roundThroa
 const Volumes = memo(function Volumes({ volumes, wall, t }) {
   const litres = v => v === null || v === undefined ? "–" : (v / 1e6).toFixed(2) + " L";
   return (
-    <Card title={t("card.volume")} id="volumen">
+    <Card title={t("card.volume")} id="volumen" info={t("volume.hint")}>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
         <Stat label={t("volume.air")} value={litres(volumes?.air)} />
         <Stat label={t("volume.shell")} value={litres(volumes?.shell)} />
         <Stat label={t("volume.outer")} value={litres(volumes?.outer)} />
         {wall > 0 && volumes?.shellCentroid && <Stat label={t("volume.centroidShell")} value={"z = " + volumes.shellCentroid[2].toFixed(1) + " mm"} />}
       </div>
-      <Note>{volumes?.shell == null ? t("volume.noWall") : t("volume.hint")}</Note>
+      {volumes?.shell == null && <Note>{t("volume.noWall")}</Note>}
     </Card>
   );
 });
@@ -581,7 +605,11 @@ const WallAdvice = memo(function WallAdvice({
   const mm = v => v.toFixed(1);
   const color = { ok: UI.ok, tight: UI.warn, thin: UI.error }[advice?.status];
   return (
-    <Card title={t("card.wallAdvice")} id="wandempfehlung">
+    <Card title={t("card.wallAdvice")} id="wandempfehlung"
+      info={advice && <>
+        {t(advice.round ? "wall.noteRound" : "wall.note", { z: Math.round(advice.zoneEnd), B: Math.round(advice.worst.B) })}
+        {advice.steep && <><br />{t("wall.noteSteep")}</>}
+      </>}>
       <SegmentedButtons options={MATERIAL_KEYS} labels={labels} value={material} onChange={onMaterial} />
       {material === CUSTOM && <>
         <Slider label={t("wall.modulus")} value={customE} min={0.5} max={200} step={0.1} unit="GPa" onChange={onCustomE} />
@@ -601,8 +629,6 @@ const WallAdvice = memo(function WallAdvice({
             </div>
           : <Note>{t("wall.wallOff")}</Note>}
         <Button onClick={onApply}>{t("wall.apply")}</Button>
-        <Note>{t(advice.round ? "wall.noteRound" : "wall.note", { z: Math.round(advice.zoneEnd), B: Math.round(advice.worst.B) })}</Note>
-        {advice.steep && <Note>{t("wall.noteSteep")}</Note>}
       </>}
     </Card>
   );
