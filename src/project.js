@@ -152,6 +152,7 @@ export const DESIGN_DEFAULTS = {
   ribLength: 30,           // entlang des Horns ab der Plattenfläche, soweit die Wand unter dem Flanschrand bleibt
   abstrahlung: "auto",
   areaMethod: "assumed",
+  mouthMount: "baffle",
   simTemp: 20,
   driver: PLACEHOLDER_DRIVER,
 };
@@ -160,7 +161,7 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD", "boxCorner", "flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit", "areaMethod"]);
+export const ADDED_LATER = new Set(["mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD", "boxCorner", "flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit", "areaMethod", "mouthMount"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
 const NULLABLE = new Set(["mouthHoleEdge", "morphLength", "edgeR", "flangeD", "holeCircle"]);
@@ -181,6 +182,7 @@ const CHOICES = {
   vaneStageMode: VANE_STAGE_MODES,
   abstrahlung: ["auto", "4pi", "2pi", "pi", "pi/2"],
   areaMethod: ["assumed", "computed"],
+  mouthMount: ["baffle", "free"],
   "driver.massIs": ["Mmd", "Mms"],
   wallMaterial: MATERIAL_KEYS,
 };

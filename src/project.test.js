@@ -173,7 +173,7 @@ describe("Gesamtlänge ab dem Flansch (Formatversion 3)", () => {
 
 describe("Entwurfswerte", () => {
   // Entwurfswerte, die nicht zur Geometrie gehören (Bedienung bzw. Simulation)
-  const NOT_GEOMETRY = ["abstrahlung", "areaMethod", "driver", "roundAngle", "roundL", "roundLt", "simTemp", "stepFuse", "throatCustom", "wallE", "wallLimit", "wallMaterial", "wallRho"];
+  const NOT_GEOMETRY = ["abstrahlung", "areaMethod", "driver", "mouthMount", "roundAngle", "roundL", "roundLt", "simTemp", "stepFuse", "throatCustom", "wallE", "wallLimit", "wallMaterial", "wallRho"];
 
   it("Geometriewerte sind Entwurfswerte; die übrigen Entwurfswerte sind bewusst keine Geometrie", () => {
     const keys = Object.keys(DESIGN_DEFAULTS);

@@ -1,4 +1,4 @@
-// Alle Bauformen ohne Lamellen, mit und ohne Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, src/wavefront/)
+// Alle Bauformen ohne Lamellen, in der Schallwand, in der Raumecke und frei stehend: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, src/wavefront/)
 // gegen die 3D-Wellenrechnung (fdtd.js).
 //   npm run wellenfront:3d -- <Fall> [Zellgröße in mm] [Rechenzeit in ms]      ohne Fall: Liste der Fälle
 // Grenzen der Referenz: ideales Modell (schallharte verlustfreie Wände, ebener Kolben am Hals, Schallwand bündig an der Mundkante),
@@ -39,6 +39,14 @@ const CASES = {
   "neu-ecke-weit": { showRaumecke: true, openingAngle: 160, L: 600, Lt: 80, hMouth: 150 },
   "neu-ecke-schmal": { showRaumecke: true, openingAngle: 100, L: 900, Lt: 150, hMouth: 250 },
   "neu-ecke-ellipse": { showRaumecke: true, crossShape: "ellipse", L: 450 },
+  // Frei stehend: Kriterien und Hörner vor dem ersten Lauf festgelegt (unter 800 Hz je Horn näher als die App mit 4π, in keinem Band
+  // mehr als 0,1 dB schlechter, Mittel je Band höchstens 0,6 dB)
+  "frei-radial": { mount: "free" },
+  "frei-rund": { mount: "free", hornShape: "round", openingAngle: 90, L: 250, Lt: 50 },
+  "frei-hochton": { mount: "free", hornShape: "round", throatDiam: 25.4, openingAngle: 70, L: 150, Lt: 30 },
+  "frei-oval": { mount: "free", hornShape: "oval" },
+  "frei-flansch": { mount: "free", hornShape: "box", showWandstaerke: true, wandstaerke: 12, mouthFlangeOn: true },
+  "frei-ellipse": { mount: "free", crossShape: "ellipse", L: 450 },
 };
 
 const AIR = airAt(20);
@@ -46,7 +54,7 @@ const DRIVER = driverSI({ ...PLACEHOLDER_DRIVER, Sd: 60 }, AIR.rho);
 const FREQS = logFrequencies(100, 3000, 24);
 const BANDS = [[100, 200], [200, 800], [800, 2000], [2000, 3000]];
 
-// Raumwinkel der Abstrahlung: halber Raum (Schallwand) oder Viertelraum (Raumecke)
+// Raumwinkel der Abstrahlung: halber Raum (Schallwand), Viertelraum (Raumecke) oder ganzer Raum (frei stehend)
 let space = "2pi";
 const splFromThroat = (z, f) => {
   const { uMouth: u } = driverResponse(DRIVER, AIR, f, z, { re: 1, im: 0 }, 2.83);
@@ -81,7 +89,7 @@ if (!CASES[name]) {
 
 const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] };
 const horn = hornOf(input), { s, profile, g } = horn, rt = input.throatDiam / 2;
-if (horn.solidAngle < 2 * Math.PI) space = "pi";
+space = Object.keys(SOLID_ANGLE).find(k => Math.abs(SOLID_ANGLE[k] - horn.solidAngle) < 1e-9);
 console.log(s.oval ? `## ${name}: ${input.hornShape}, L ${s.L}` : `## ${name}: ${s.openingAngle}°, L ${input.L}, Lt ${s.Lt.toFixed(0)}, Mundhöhe ${input.hMouth}`);
 
 const app = areaCurve(s, rt, profile, undefined, g.morph);

@@ -5,7 +5,7 @@ import { wallPoint } from "../../src/horn-math.js";
 import { areaCurve, mouthLoad } from "../../src/simulation.js";
 import { solveLaplace, energyCurve } from "./laplace.js";
 import { solveLaplaceGrid, volumesBelowGrid, gridCurve } from "../../src/wavefront/laplace.js";
-import { gradedEdges } from "../../src/wavefront/grid.js";
+import { gradedEdges, bothSides } from "../../src/wavefront/grid.js";
 import { hornOf } from "./horn.js";
 
 const at = ({ x, S }, pos) => {
@@ -50,7 +50,50 @@ describe("Laplace-Wellenfronten auf dem rechtwinkligen Gitter", () => {
     }
   });
 
+  // bekannt aus der Literatur: mitschwingende Luft vor einem offenen Rohr 0,61·a (dünne Wand, frei) bis 0,85·a (in der Schallwand)
+  it("offenes Rohr: Mündungskorrektur in der Schallwand ≈ 0,8·a, frei stehend mit Wand dazwischen", () => {
+    const a = 0.06, L = 0.08, far = 1.2, wall = 0.018;
+    const circle = (r, x) => x < r ? Math.sqrt(r * r - x * x) : 0;
+    const axis = (core, end) => gradedEdges({ h0: 0.012, h: 0.012, core, hMax: far / 10, end });
+    const correction = (top, outer, solidAngle) => {
+      const ahead = axis(L + 0.04, L + far + 0.012);
+      const sol = solveLaplaceGrid({
+        top, outer, centre: L, far,
+        axes: { x: axis(0.15, far + 0.012), y: axis(0.15, far + 0.012), z: outer ? bothSides(axis(0.09, far + 0.012 - L), ahead) : ahead },
+      });
+      const area = 4 * sol.grid.throat.reduce((s, v) => s + v, 0);
+      return ((1 / sol.Q + 1 / (solidAngle * far)) * area - L) / a;
+    };
+    const baffle = correction((x, z) => z >= L ? Infinity : circle(a, x), undefined, 2 * Math.PI);
+    const free = correction((x, z) => z < 0 ? 0 : z >= L ? (x < a ? Infinity : 0) : circle(a, x),
+      (x, z) => z >= L ? (x < a ? Infinity : 0) : z < -0.05 ? 0 : circle(a + wall, x), 4 * Math.PI);
+    expect(baffle).toBeGreaterThan(0.76);
+    expect(baffle).toBeLessThan(0.86);
+    expect(free).toBeGreaterThan(0.61);
+    expect(free).toBeLessThan(0.74);
+  }, 120000);
+
   const engine = createGeometryEngine();
+
+  it("frei stehend: Luft um den Hornkörper und hinter dem Hals, Treiber fest, Abstrahlung in den ganzen Raum", () => {
+    const input = { ...DESIGN_DEFAULTS, showRaumecke: false, hornShape: "round", openingAngle: 60, L: 300, Lt: 60 };
+    const baffled = hornOf(input, engine), horn = hornOf({ ...input, mount: "free" }, engine), rt = horn.rt;
+    expect(horn.solidAngle).toBe(4 * Math.PI);
+    expect(horn.back).toBeGreaterThan(0);
+    // hinter dem Hals: der Treiber ist fest, darüber Luft
+    expect(horn.top(0, -0.01)).toBe(0);
+    expect(horn.outer(0, -0.01)).toBeGreaterThan(rt);
+    // neben dem Mund ist Luft statt Schallwand
+    const beside = horn.size.x + 0.05, behindMouth = horn.centre + 0.01;
+    expect(baffled.top(beside, behindMouth)).toBe(Infinity);
+    expect(horn.outer(beside, behindMouth)).toBe(0);
+    // dazwischen eine Wand, mindestens 18 mm
+    expect(horn.outer(0, 0.1) - horn.top(0, 0.1)).toBeGreaterThan(0.0179);
+    const free = gridCurve(horn, { h: 0.016 }), wallCurve = gridCurve(baffled, { h: 0.016 });
+    expect(free.S[0] / wallCurve.S[0]).toBeCloseTo(1, 2);
+    // ohne Schallwand wölbt sich die letzte Front weiter vor
+    expect(free.S.at(-1)).toBeGreaterThan(wallCurve.S.at(-1));
+  }, 120000);
 
   it("Raumecke: zwei Wände unter 45° ab der Hut-Spitze, Abstrahlung in den Viertelraum", () => {
     const horn = hornOf({ ...DESIGN_DEFAULTS, showRaumecke: true }, engine), { s } = horn;

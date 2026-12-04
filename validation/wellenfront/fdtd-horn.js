@@ -1,5 +1,6 @@
 // 3D-Referenz für ein Horn aus horn.js: Gitter (fdtd.js) und Lauf.
 import { axisEdges, buildGrid, simulatePulse, impedanceFrom } from "./fdtd.js";
+import { bothSides } from "../../src/wavefront/grid.js";
 
 /**
  * Gitter und Lauf: h = Zellgröße am Horn [m], far = Strecke bis zur absorbierenden Schicht [m].
@@ -7,9 +8,11 @@ import { axisEdges, buildGrid, simulatePulse, impedanceFrom } from "./fdtd.js";
  *   größten Wert – klingt das Horn beim Abbruch noch nach, sind die tiefen Frequenzen falsch
  */
 export function hornImpedance(horn, freqs, { c, rho }, { h = 0.008, margin = 0.1, far = 1, hMax = 0.03, duration = 0.04, fMax = 4000 } = {}) {
-  const axes = Object.fromEntries(Object.entries(horn.size).map(([key, size]) => [key, axisEdges({ core: size + margin, h, far, hMax })]));
+  const axis = size => axisEdges({ core: size + margin, h, far, hMax });
+  const axes = Object.fromEntries(Object.entries(horn.size).map(([key, size]) => [key, axis(size)]));
+  if (horn.back > 0) axes.z = bothSides(axis(horn.back), axes.z);   // frei stehend: auch hinter dem Hals rechnen
   const t = performance.now();
-  const grid = buildGrid({ top: horn.top, axes, c });
+  const grid = buildGrid({ top: horn.top, outer: horn.outer, axes, c });
   const record = simulatePulse(grid, { c, rho, duration, fMax });
   const peak = values => values.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
   return {

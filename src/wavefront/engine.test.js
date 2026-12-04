@@ -14,7 +14,7 @@ const geometry = { s: g.s, rt: input.throatDiam / 2, hMouth: input.hMouth, curve
 describe("berechnete Wellenfronten in der App", () => {
   const run = createWavefrontEngine({ h: 0.016 });
   // die Eingaben gehen an einen Worker: sie müssen übertragbar sein
-  const first = run(structuredClone({ key: "a", geometry, corners: false }));
+  const first = run(structuredClone({ key: "a", geometry, mount: "baffle" }));
 
   it("Flächenkurve mit Abschluss in den halben Raum; derselbe Schlüssel rechnet nicht neu", () => {
     const { x, S, end } = first.curve;
@@ -22,11 +22,11 @@ describe("berechnete Wellenfronten in der App", () => {
     expect(x[0]).toBe(0);
     expect(end.solidAngle).toBe(2 * Math.PI);
     expect(end.radius).toBeGreaterThan(0);
-    expect(run({ key: "a", geometry, corners: false })).toBe(first);
+    expect(run({ key: "a", geometry, mount: "baffle" })).toBe(first);
   }, 120000);
 
   it("ein Fehler kommt als Ergebnis an, nicht als Absturz", () => {
-    const broken = createWavefrontEngine()({ key: "b", geometry: { ...geometry, s: null }, corners: false });
+    const broken = createWavefrontEngine()({ key: "b", geometry: { ...geometry, s: null }, mount: "baffle" });
     expect(broken.key).toBe("b");
     expect(broken.error).toBeTruthy();
     expect(broken.curve).toBeUndefined();

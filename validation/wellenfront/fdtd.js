@@ -29,12 +29,12 @@ export function axisEdges({ core, h, far, hMax, grow = 1.12, pml = 20 }) {
 
 /**
  * Gitter der Zeitbereichsrechnung: cutCellGrid (src/wavefront/grid.js), dazu Zeitschritt und Stabilisierung.
- * @param top   (x, z) ⇒ Lufthöhe [m]
- * @param axes  { x, y, z } je { edges, inner }
+ * @param top, outer  (x, z) ⇒ Höhe [m] (src/wavefront/grid.js)
+ * @param axes  { x, y, z } je { edges, inner }; z darf hinter dem Hals beginnen (bothSides)
  * @param c, rho Luft
  */
-export function buildGrid({ top, axes, c }, cfl = 0.8) {
-  const grid = cutCellGrid({ top, axes });
+export function buildGrid({ top, outer, axes, c }, cfl = 0.8) {
+  const grid = cutCellGrid({ top, outer, axes });
   const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, V } = grid, n = nx * ny * nz;
   const hMin = Math.min(...dx, ...dy, ...dz);
   const dt = cfl / (c * Math.sqrt(1 / dx.reduce((a, b) => Math.min(a, b)) ** 2 + 1 / dy.reduce((a, b) => Math.min(a, b)) ** 2 + 1 / dz.reduce((a, b) => Math.min(a, b)) ** 2));
@@ -62,13 +62,16 @@ export function buildGrid({ top, axes, c }, cfl = 0.8) {
 }
 
 /** Dämpfungsfaktoren je Zelle bzw. Fläche einer Achse: neu = a·alt + b·dt·Änderung. */
-function damping({ edges, inner }, dt, c, faces) {
+function damping({ edges, inner, innerLow }, dt, c, faces) {
   const n = edges.length - 1, width = edges.at(-1) - inner;
+  const widthLow = innerLow === undefined ? 0 : innerLow - edges[0];
   const sigmaMax = width > 0 ? -2 * c * Math.log(1e-4) / width : 0;
+  const sigmaLow = widthLow > 0 ? -2 * c * Math.log(1e-4) / widthLow : 0;
   const a = new Float64Array(n), b = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const pos = faces ? edges[i] : (edges[i] + edges[i + 1]) / 2;
-    const sigma = pos > inner && width > 0 ? sigmaMax * ((pos - inner) / width) ** 2 : 0;
+    const sigma = pos > inner && width > 0 ? sigmaMax * ((pos - inner) / width) ** 2
+      : widthLow > 0 && pos < innerLow ? sigmaLow * ((innerLow - pos) / widthLow) ** 2 : 0;
     a[i] = (1 - sigma * dt / 2) / (1 + sigma * dt / 2);
     b[i] = 1 / (1 + sigma * dt / 2);
   }
@@ -124,7 +127,7 @@ function updatePressures({ nx, ny, nz, Ax, Ay, Az, invV, px, py, pz, p, ux, uy, 
  * @returns {{ dt, p: Float64Array, q: Float64Array, area, dz0 }}  q: Volumenfluss des ganzen Horns zur halben Zeit davor
  */
 export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
-  const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, invV, dt, axes } = grid;
+  const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, invV, dt, axes, k0 } = grid;
   const n = nx * ny * nz;
   const px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n), p = new Float64Array(n);
   const ux = new Float64Array(n), uy = new Float64Array(n), uz = new Float64Array(n);
@@ -138,8 +141,8 @@ export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
   const throat = [];
   let area = 0;
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
-    const m = (i * ny + j) * nz;
-    if (Az[m] > 0) { throat.push(m); area += Az[m]; }
+    const m = (i * ny + j) * nz + k0;
+    if (grid.throat[i * ny + j] > 0) { throat.push(m); area += grid.throat[i * ny + j]; }
   }
 
   // Ableitung eines Gaußpulses, Schwerpunkt bei fMax/3
@@ -169,7 +172,7 @@ export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
     if (!Number.isFinite(sum)) throw new Error(`Rechnung instabil bei Schritt ${step}`);
     if (progress && step % 500 === 0) progress(step, steps);
   }
-  return { dt, p: pRec, q: qRec, area: 4 * area, dz0: dz[0] };
+  return { dt, p: pRec, q: qRec, area: 4 * area, dz0: dz[k0] };
 }
 
 /**
