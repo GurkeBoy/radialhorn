@@ -1,33 +1,5 @@
-// Hörner für die 3D-Referenz (fdtd.js): das runde Horn als Lufthöhe je Säule (x, z) in m, dazu Gitter und Lauf. Alle anderen Formen: shapes.js.
-import { wallPoint } from "../../src/horn-math.js";
+// 3D-Referenz für ein Horn aus horn.js: Gitter (fdtd.js) und Lauf.
 import { axisEdges, buildGrid, simulatePulse, impedanceFrom } from "./fdtd.js";
-
-/** Wandlage X(z) [mm] vom Hals bis zur Mundkante als Tabelle. */
-function wallTable(s, profile, samples = 2000) {
-  const z = [0], x = [wallPoint(s, profile, 0).xWall];
-  for (let i = 1; i <= samples; i++) {
-    const zi = s.zMouth * i / samples;
-    z.push(zi);
-    x.push(wallPoint(s, profile, zi).xWall);
-  }
-  return zi => {
-    if (zi >= s.zMouth) return x.at(-1);
-    const f = Math.max(0, zi) / s.zMouth * samples, i = Math.floor(f);
-    return x[i] + (f - i) * (x[i + 1] - x[i]);
-  };
-}
-
-/** Rundes Horn mit ebener Schallwand in der Mundebene. */
-export function roundHorn(s, rt) {
-  const wall = wallTable(s, () => rt);
-  const mouth = wall(s.zMouth), zEnd = s.zMouth / 1000;
-  const top = (x, z) => {
-    if (z >= zEnd) return Infinity;
-    const r = wall(z * 1000) / 1000;
-    return x < r ? Math.sqrt(r * r - x * x) : 0;
-  };
-  return { top, size: { x: mouth / 1000, y: mouth / 1000, z: zEnd } };
-}
 
 /**
  * Gitter und Lauf: h = Zellgröße am Horn [m], far = Strecke bis zur absorbierenden Schicht [m].

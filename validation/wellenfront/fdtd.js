@@ -92,7 +92,7 @@ export function buildGrid({ top, axes, c }, cfl = 0.8) {
     invV[m] = 1 / Math.max(V[m], needed);
   }
   const total = V.reduce((a, b) => a + b, 0);
-  return { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, invV, dt, hMin, axes, raisedShare: raised / total };
+  return { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, V, invV, dt, hMin, axes, raisedShare: raised / total };
 }
 
 /** Dämpfungsfaktoren je Zelle bzw. Fläche einer Achse: neu = a·alt + b·dt·Änderung. */

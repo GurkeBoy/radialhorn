@@ -1,13 +1,13 @@
-// Alle Bauformen ohne Lamellen und Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (shapes.js, laplace3d.js)
+// Alle Bauformen ohne Lamellen und Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, laplace-grid.js)
 // gegen die 3D-Wellenrechnung (fdtd.js).
 //   npm run wellenfront:3d -- <Fall> [Zellgröße in mm] [Rechenzeit in ms]      ohne Fall: Liste der Fälle
 // Grenzen der Referenz: ideales Modell (schallharte verlustfreie Wände, ebener Kolben am Hals, Schallwand bündig an der Mundkante),
 // SPL aus der abgestrahlten Leistung, nicht der Frequenzgang auf Achse; verglichen von 100 Hz bis 3 kHz. Darunter strahlt ein großes
 // Radialhorn so wenig ab, dass schon schwache Randreflexionen die Referenz um Dezibel verfälschen (±2,5 dB unter 100 Hz).
-import { createGeometryEngine } from "../../src/geometry.js";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { airAt, driverSI, logFrequencies, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
-import { sectionsOf, solveShape, hornFrom } from "./shapes.js";
+import { hornOf } from "./horn.js";
+import { gridCurve } from "./laplace-grid.js";
 import { hornImpedance } from "./fdtd-horn.js";
 
 const CASES = {
@@ -24,6 +24,8 @@ const CASES = {
   oval: { hornShape: "oval" },
   rechteck: { hornShape: "box" },
   ellipse: { crossShape: "ellipse" },
+  "ellipse-schmal": { crossShape: "ellipse", openingAngle: 70, L: 500, Lt: 80 },
+  "ellipse-flach": { crossShape: "ellipse", openingAngle: 160, L: 500, Lt: 100, hMouth: 120 },
   throat: { morphOn: true, Lt: 120 },
   ecken: { mouthRoundOn: true, mouthRoundR: 40, morphOn: true },
 };
@@ -59,19 +61,17 @@ if (!CASES[name]) {
 }
 
 const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] };
-const g = createGeometryEngine()(input).values;
-const { sections, s, profile, rt } = sectionsOf(g, input);
+const horn = hornOf(input), { s, profile, g } = horn, rt = input.throatDiam / 2;
 console.log(s.oval ? `## ${name}: ${input.hornShape}, L ${s.L}` : `## ${name}: ${s.openingAngle}°, L ${input.L}, Lt ${s.Lt.toFixed(0)}, Mundhöhe ${input.hMouth}`);
 
-const toSI = ({ x, S }) => ({ x: x.map(v => v / 1000), S: S.map(v => v / 1e6) });
 const app = areaCurve(s, rt, profile, undefined, g.morph);
-const solved = solveShape(sections), wave = toSI(solved);
+const wave = gridCurve(horn);
 const sphere = curve => Math.sqrt(curve.S.at(-1) / (2 * Math.PI));
-const radius = solved.radius / 1000;
+const { radius } = wave;
 console.log(`  Ende der Kurve: App x = ${(app.x.at(-1) * 1000).toFixed(0)} mm, S = ${(app.S.at(-1) * 1e4).toFixed(0)} cm²  |  3D x = ${(wave.x.at(-1) * 1000).toFixed(0)} mm, S = ${(wave.S.at(-1) * 1e4).toFixed(0)} cm²`);
 
 const h = Number(cell) / 1000;
-const ref = hornImpedance(hornFrom(g, input), FREQS, AIR, { h, duration: Number(ms) / 1000 });
+const ref = hornImpedance(horn, FREQS, AIR, { h, duration: Number(ms) / 1000 });
 console.log(`  Referenz: ${cell} mm Zellen, ${(ref.cells / 1e6).toFixed(1)} Mio, ${ref.steps} Schritte, ${ref.seconds.toFixed(0)} s, Nachklingen ${ref.tail.toExponential(1)}`);
 const negative = FREQS.filter((_, i) => ref.z[i].re <= 0);
 if (negative.length) console.log(`  ACHTUNG: Referenz unbrauchbar bei ${negative.length} Frequenzen (${negative[0].toFixed(0)}–${negative.at(-1).toFixed(0)} Hz, negative abgestrahlte Leistung) – länger rechnen`);

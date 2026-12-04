@@ -13,7 +13,7 @@ import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { wallPoint, crossSectionRound } from "../../src/horn-math.js";
 import { airAt, driverSI, logFrequencies, simulate, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
 import { solveLaplace, frontAt, frontCurve, energyCurve, lastLevel } from "./laplace.js";
-import { endRadius } from "./laplace3d.js";
+import { endRadius } from "./laplace-grid.js";
 import { throatImpedance, meshFor } from "./helmholtz.js";
 
 const SELECTION = {
