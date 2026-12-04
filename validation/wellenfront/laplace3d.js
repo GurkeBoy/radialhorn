@@ -300,3 +300,10 @@ export function energyCurve3d(sol, end, n = 120) {
   // Enden: Fläche der ersten bzw. letzten Front (am Hals die Station 0 selbst, knapp darüber geschnitten)
   return { x: [0, ...x, pos], S: [frontArea(sol, phis[1] * 1e-6), ...S, frontArea(sol, end)] };
 }
+
+/**
+ * Radius für den Abschluss am Ende der Flächenkurve (auslaufende Kugelwelle, Z = ρc/S · jkr/(1 + jkr)): so gewählt, dass die Luftmasse
+ * dahinter bei tiefen Frequenzen genau die der Lösung ist, r = S · (Strömungswiderstand vom Ende bis ins Unendliche). Hinter dem Gitter
+ * (Radius far um den Mund, Raumwinkel solidAngle) geht es als Kugelwelle weiter. Bei einer halben Kugel kommt r = √(S/2π) heraus.
+ */
+export const endRadius = (sol, level, S, { far, solidAngle }) => S * ((1 - level) / sol.Q + 1 / (solidAngle * far));

@@ -3,7 +3,7 @@ import { createGeometryEngine } from "../../src/geometry.js";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { makeProfile, wallPoint } from "../../src/horn-math.js";
 import { solveLaplace, energyCurve } from "./laplace.js";
-import { blockMesh, solveLaplace3d, rimLevel, volumesBelow, frontArea, energyCurve3d } from "./laplace3d.js";
+import { blockMesh, solveLaplace3d, rimLevel, volumesBelow, frontArea, energyCurve3d, endRadius } from "./laplace3d.js";
 import { roundMesh, radialMesh } from "./grids3d.js";
 
 const at = ({ x, S }, pos) => {
@@ -27,7 +27,7 @@ describe("Laplace-Wellenfronten in 3D", () => {
 
   const engine = createGeometryEngine();
 
-  it("rundes Horn: dieselbe Flächenkurve wie die 2D-Rechnung", () => {
+  it("rundes Horn: dieselbe Flächenkurve wie die 2D-Rechnung, Abschlussradius nahe an der halben Kugel", () => {
     const input = { ...DESIGN_DEFAULTS, hornShape: "round", openingAngle: 60, L: 300, Lt: 60 };
     const { s } = engine(input).values;
     const rt = input.throatDiam / 2, wall = [[0, rt]];
@@ -36,8 +36,10 @@ describe("Laplace-Wellenfronten in 3D", () => {
       if (z - wall.at(-1)[0] > 1e-9) wall.push([z, x]);
     }
     const two = energyCurve(solveLaplace({ wall, weight: (x, y) => 2 * Math.PI * y, nx: 120, ny: 17, outside: 8, nOut: 40 }));
-    const { mesh, mouth } = roundMesh({ wall, nx: 80, n: 11, nOut: 35 });
+    const { mesh, mouth, ...outer } = roundMesh({ wall, nx: 80, n: 11, nOut: 35 });
     const sol = solveLaplace3d(mesh), three = energyCurve3d(sol, rimLevel(sol, mouth));
+    const S = three.S.at(-1);
+    expect(Math.abs(endRadius(sol, rimLevel(sol, mouth), S, outer) / Math.sqrt(S / (2 * Math.PI)) - 1)).toBeLessThan(0.05);
     expect(three.x.at(-1) / two.x.at(-1)).toBeCloseTo(1, 1);
     for (const share of [0, 0.1, 0.25, 0.5, 0.75, 0.9]) {
       const pos = share * two.x.at(-1);

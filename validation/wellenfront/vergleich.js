@@ -13,6 +13,7 @@ import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { wallPoint, crossSectionRound } from "../../src/horn-math.js";
 import { airAt, driverSI, logFrequencies, simulate, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
 import { solveLaplace, frontAt, frontCurve, energyCurve, lastLevel } from "./laplace.js";
+import { endRadius } from "./laplace3d.js";
 import { throatImpedance, meshFor } from "./helmholtz.js";
 
 const SELECTION = {
@@ -57,8 +58,8 @@ const referenceSpl = (wall, freqs, perWave) => freqs.map(f =>
  */
 const oneD = (curve, end, freqs) => freqs.map(f => {
   const rhoC = AIR.rho * AIR.c, k = 2 * Math.PI * f / AIR.c, S = curve.S.at(-1);
-  const x = k * Math.sqrt(S / (2 * Math.PI));
-  const load = end === "kugel" ? { re: rhoC / S * x * x / (1 + x * x), im: rhoC / S * x / (1 + x * x) } : radiationImpedance(S, k, rhoC, "2pi");
+  const x = k * (typeof end === "number" ? end : Math.sqrt(S / (2 * Math.PI)));
+  const load = end !== "kolben" ? { re: rhoC / S * x * x / (1 + x * x), im: rhoC / S * x / (1 + x * x) } : radiationImpedance(S, k, rhoC, "2pi");
   const { p, U } = propagate(curve, k, rhoC, load);
   const d = U.re ** 2 + U.im ** 2;
   return splFromThroat({ re: (p.re * U.re + p.im * U.im) / d, im: (p.im * U.re - p.re * U.im) / d }, f);
@@ -154,6 +155,8 @@ for (const [name, design] of Object.entries(DESIGNS)) {
     ["App (Kolben am Mund, heutiger Stand)", "app", "kolben"], ["Fronten, offen + Kolben", "fronts", "kolben"], ["Energie, offen + Kolben", "energy", "kolben"],
     ["App + Kugelwelle", "app", "kugel"], ["Fronten, offen + Kugelwelle", "fronts", "kugel"], ["Energie, offen + Kugelwelle", "energy", "kugel"],
   ]) console.log(`    ${label.padEnd(51)}${against(REF_FREQS, ref, oneD(curves[key], end, REF_FREQS))}`);
+  const radius = endRadius(open, lastLevel(open), curves.energy.S.at(-1) * 1e6, { far: MESH.outside * wall.at(-1)[1], solidAngle: 2 * Math.PI }) / 1000;
+  console.log(`    ${"Energie, offen + Radius aus Laplace".padEnd(51)}${against(REF_FREQS, ref, oneD(curves.energy, radius, REF_FREQS))}`);
 
   // Bild: Fronten an denselben Stellen der Achse, App (oberhalb) und Rechnung (beide auf dieselbe Hälfte gelegt)
   const app = crossSectionRound(s, 400).slice(1);

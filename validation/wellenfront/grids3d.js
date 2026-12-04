@@ -7,7 +7,7 @@ import { blockMesh } from "./laplace3d.js";
 /**
  * Rundes Horn: das Meridiangitter aus laplace.js (dasselbe wie in 2D), um die Achse gedreht. Quer wird das Quadrat (u, v) auf den
  * Viertelkreis abgebildet (Radius max(u, v), Winkel nach dem Verhältnis) – damit läuft der runde Fall durch denselben Code wie der eckige.
- * @returns { mesh, mouth }  mouth: Station der Mundfläche
+ * @returns { mesh, mouth, far, solidAngle }  mouth: Station der Mundfläche; far, solidAngle: Außenrand für endRadius
  */
 export function roundMesh({ wall, nx = 120, n = 17, outside = 8, nOut = 50 }) {
   const { P, cols } = hornGrid({ wall, nx, ny: n, outside, nOut, grading: 3 });
@@ -19,7 +19,7 @@ export function roundMesh({ wall, nx = 120, n = 17, outside = 8, nOut = 50 }) {
       return [P[at], P[at + 1] * Math.cos(phi), P[at + 1] * Math.sin(phi)];
     },
   });
-  return { mesh, mouth: nx - 1 };
+  return { mesh, mouth: nx - 1, far: outside * wall.at(-1)[1], solidAngle: 2 * Math.PI };
 }
 
 /** Punkt bei Anteil f der Bogenlänge eines Polygonzugs. */
@@ -41,10 +41,10 @@ const lengths = points => {
  * Radialhorn mit rechteckigem Querschnitt, freistehend (ohne Raumecke): im Horn die Zeilen des Luftkanals der App (airRows),
  * quer über die Breite nach Bogenlänge, in der Höhe nach der Höhenregel der App. Außen von der Mundfläche zu einer Kugelfläche
  * um die Achse in Höhe der Mundecken; die Ränder der Mundfläche laufen dabei als Schallwand nach außen – ein flacher Kegel mit dem
- * halben Winkel baffle [°]. Eben (90°) geht nicht: die Mundmitte ragt vor die Ecken, die Elemente am Deckelrand würden umklappen.
- * @returns { mesh, mouth }
+ * halben Winkel baffle [°] (86°: fast eben). Eben (90°) geht nicht: die Mundmitte ragt vor die Ecken, die Elemente am Deckelrand würden umklappen.
+ * @returns { mesh, mouth, far, solidAngle }
  */
-export function radialMesh({ s, rt, profile, fillet = null, nx = 120, nu = 25, nv = 11, outside = 8, nOut = 50, grading = 3, baffle = 80 }) {
+export function radialMesh({ s, rt, profile, fillet = null, nx = 120, nu = 25, nv = 11, outside = 8, nOut = 50, grading = 3, baffle = 86 }) {
   // rechte Hälfte jeder Zeile als [seitlich, axial], nu Punkte nach Bogenlänge
   const rows = airRows(s, rt, profile, fillet).map(row => {
     const plan = row.map(([x, , z]) => [x, z]), len = lengths(plan);
@@ -77,5 +77,5 @@ export function radialMesh({ s, rt, profile, fillet = null, nx = 120, nu = 25, n
       return inner.map((p, d) => p + g * (outer[d] - p));
     },
   });
-  return { mesh, mouth: nx - 1 };
+  return { mesh, mouth: nx - 1, far: R, solidAngle: 2 * Math.PI * (1 - Math.cos(baffle * Math.PI / 180)) };
 }
