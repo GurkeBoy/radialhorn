@@ -1,9 +1,11 @@
 // Ein Horn als „Luft oder fest“ je Säule, abgelesen aus dem Luftkörper der App (bodies.js) – für jede Bauform und Option dieselbe
 // Beschreibung, ohne eigene Formeln. Gemeinsam für den Löser (laplace-grid.js) und die 3D-Referenz (fdtd.js). SI-Einheiten.
-// Nicht dabei: Lamellen (senkrechte Platten – eine Säule kann sie nicht beschreiben), Raumecke. Nur für die Studie.
+// Nicht dabei: Lamellen (senkrechte Platten – eine Säule kann sie nicht beschreiben). Nur für die Studie.
 //   top(x, z)  Höhe der Luft über der Mittelebene an der Stelle (x seitlich, z Hornachse); 0: fest, Infinity: vor der Schallwand
 // Schallwand bündig an der Mundkante: bei ebenem Mund die Mundebene; beim Radialhorn folgt sie bis zur halben Mundbreite dem
 // Mundbogen (auch über und unter dem Horn), daneben die Ebene durch die Mundecken.
+// Raumecke: zwei Wände unter 45° zur Achse, die sich an der Hut-Spitze treffen (wie in der App, unbegrenzt hoch, ohne Boden und
+// Decke). Die Schallwand bleibt, sie schließt den Spalt zwischen Mundkante und Wand, falls das Horn kürzer als möglich ist.
 import { createGeometryEngine } from "../../src/geometry.js";
 import { makeProfile } from "../../src/horn-math.js";
 import { buildAir } from "../../src/bodies.js";
@@ -41,8 +43,9 @@ function highest(triangles) {
 }
 
 /**
- * @param input  Entwurf (wie DESIGN_DEFAULTS), ohne Raumecke
- * @returns {{ top, size: {x, y, z}, rim: number[][], centre, rt, s, profile, g }}  in m (s, profile, g: Rechenwerte der App, mm)
+ * @param input  Entwurf (wie DESIGN_DEFAULTS)
+ * @returns {{ top, size: {x, y, z}, rim: number[][], centre, apex, solidAngle, rt, s, profile, g }}  in m (s, profile, g: Rechenwerte
+ *   der App, mm); apex, solidAngle: Ursprung und Raumwinkel der Abstrahlung weit weg
  *   rim: Punkte [x, y, z] knapp innerhalb der Mundkante; centre: axiale Lage der Schallwand neben dem Horn
  */
 export function hornOf(input, engine = createGeometryEngine()) {
@@ -56,7 +59,10 @@ export function hornOf(input, engine = createGeometryEngine()) {
   const flat = Boolean(s.round || s.oval), corner = s.zMouth;
   const front = x => flat || x >= width ? corner : s.zFocus + Math.sqrt(s.arcR ** 2 - x ** 2);
   const mesh = highest(triangles);
-  const air = (x, z) => z >= front(x) ? Infinity : x >= width ? 0 : mesh(x, Math.max(z, 1e-6)) ?? 0;
+  const corners = Boolean(input.showRaumecke && !s.round && !s.oval);
+  const apex = corners ? s.hatTipZ : corner;
+  const inside = (x, z) => z >= front(x) ? Infinity : x >= width ? 0 : mesh(x, Math.max(z, 1e-6)) ?? 0;
+  const air = corners ? (x, z) => x >= z - apex ? 0 : inside(x, z) : inside;
 
   // Mundkante, knapp innen: 2 mm hinter der Schallwand oben entlang der Breite, dann an der Seite hinauf. Wie weit die Luft dort
   // zur Seite reicht, wird gesucht – bei steiler Wand endet sie schon deutlich vor der halben Mundbreite.
@@ -72,6 +78,6 @@ export function hornOf(input, engine = createGeometryEngine()) {
   return {
     top: (x, z) => air(x * 1000, z * 1000) / 1000,
     size: { x: width / 1000, y: height / 1000, z: length / 1000 },
-    rim: rim.map(p => p.map(v => v / 1000)), centre: corner / 1000, rt: rt / 1000, s, profile, g,
+    rim: rim.map(p => p.map(v => v / 1000)), centre: corner / 1000, apex: apex / 1000, solidAngle: corners ? Math.PI : 2 * Math.PI, rt: rt / 1000, s, profile, g,
   };
 }

@@ -155,6 +155,17 @@ export function volumesBelowGrid({ phi, V, grid }, levels) {
 export const endRadius = (sol, level, S, { far, solidAngle }) => S * ((1 - level) / sol.Q + 1 / (solidAngle * far));
 
 /**
+ * Abschlussimpedanz am Ende der Flächenkurve, bezogen auf ρc/S, bei der Wellenzahl k. Drei Dinge sind festgelegt: bei tiefen
+ * Frequenzen die mitschwingende Luftmasse (radius aus der Laplace-Lösung, Im = k·r) und der Strahlungswiderstand in den Raumwinkel
+ * (Re = k²·S/Ω, folgt aus der Energie: weit weg ist jedes Horn eine Punktquelle), bei hohen die freie Ausbreitung (→ 1).
+ *   z = (jkr − (kL)²) / (1 + 2jkL²/r − (kL)²)   mit L² = S/Ω
+ */
+export function mouthLoad(k, S, radius, solidAngle) {
+  const L2 = S / solidAngle, nr = -L2 * k * k, ni = k * radius, dr = 1 - L2 * k * k, di = 2 * k * L2 / radius, d = dr * dr + di * di;
+  return { re: (nr * dr + ni * di) / d, im: (ni * dr - nr * di) / d };
+}
+
+/**
  * Flächenkurve für die 1D-Rechnung und Abschlussradius: je Abschnitt zwischen zwei Fronten dasselbe Volumen und derselbe
  * Strömungswiderstand, S = √(Q·ΔV/Δφ), Länge ΔV/S (wie energyCurve in laplace.js). Die Fronten liegen auf der Achse etwa gleich
  * verteilt und enden an der Front durch die letzte Mundkante.
@@ -162,12 +173,12 @@ export const endRadius = (sol, level, S, { far, solidAngle }) => S * ((1 - level
  * @param h     Zellgröße am Horn [m] (12 mm: Abweichungen im SPL ≤ 0,02 dB gegen 6 mm), h0 am Hals
  * @returns {{ x, S, radius, cells, iterations }}  x, S, radius in m bzw. m²
  */
-export function gridCurve({ top, size, rim, centre, rt }, { h = 0.012, h0 = rt / 8, margin = 0.04, outside = 8, n = 120 } = {}) {
+export function gridCurve({ top, size, rim, centre, apex = centre, solidAngle = 2 * Math.PI, rt }, { h = 0.012, h0 = rt / 8, margin = 0.04, outside = 8, n = 120 } = {}) {
   const far = outside * Math.max(size.x, size.y), hMax = far / 10;
   const axis = (core, end) => gradedEdges({ h0, h, core, hMax, end });
   const sol = solveLaplaceGrid({
-    top, centre, far,
-    axes: { x: axis(size.x + margin, far + h), y: axis(size.y + margin, far + h), z: axis(size.z + margin, centre + far + h) },
+    top, centre: apex, far,
+    axes: { x: axis(size.x + margin, far + h), y: axis(size.y + margin, far + h), z: axis(size.z + margin, apex + far + h) },
   });
   const { phi, Q, centres, grid } = sol;
   const level = Math.max(...rim.map(point => potentialAt(sol, point)));
@@ -201,7 +212,7 @@ export function gridCurve({ top, size, rim, centre, rt }, { h = 0.012, h0 = rt /
   const end = Math.sqrt(Q * (after - before) / (2 * half));
   return {
     x: [0, ...x, pos], S: [4 * throat, ...S, end],
-    radius: endRadius(sol, level, end, { far, solidAngle: 2 * Math.PI }),
+    radius: endRadius(sol, level, end, { far, solidAngle }),
     cells: phi.length, iterations: sol.iterations,
   };
 }

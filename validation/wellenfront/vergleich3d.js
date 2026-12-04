@@ -1,4 +1,4 @@
-// Alle Bauformen ohne Lamellen und Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, laplace-grid.js)
+// Alle Bauformen ohne Lamellen, mit und ohne Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, laplace-grid.js)
 // gegen die 3D-Wellenrechnung (fdtd.js).
 //   npm run wellenfront:3d -- <Fall> [Zellgröße in mm] [Rechenzeit in ms]      ohne Fall: Liste der Fälle
 // Grenzen der Referenz: ideales Modell (schallharte verlustfreie Wände, ebener Kolben am Hals, Schallwand bündig an der Mundkante),
@@ -7,7 +7,7 @@
 import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { airAt, driverSI, logFrequencies, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
 import { hornOf } from "./horn.js";
-import { gridCurve } from "./laplace-grid.js";
+import { gridCurve, mouthLoad } from "./laplace-grid.js";
 import { hornImpedance } from "./fdtd-horn.js";
 
 const CASES = {
@@ -28,6 +28,17 @@ const CASES = {
   "ellipse-flach": { crossShape: "ellipse", openingAngle: 160, L: 500, Lt: 100, hMouth: 120 },
   throat: { morphOn: true, Lt: 120 },
   ecken: { mouthRoundOn: true, mouthRoundR: 40, morphOn: true },
+  // Raumecke (vor dem ersten Lauf festgelegt): Spalt zur Wand, Mundkante an der Wand, enger Winkel
+  ecke: { showRaumecke: true },
+  "ecke-lang": { showRaumecke: true, L: 1200 },
+  "ecke-120": { showRaumecke: true, openingAngle: 120, L: 400, hMouth: 280 },
+  // Blindtest Mundabschluss mit Raumwinkel: nach der Wahl der Formel festgelegt, vor dem ersten Lauf nicht gerechnet
+  "neu-radial": { throatDiam: 35.5, openingAngle: 110, L: 650, Lt: 90, hMouth: 160 },
+  "neu-rund": { hornShape: "round", roundAngle: 90, openingAngle: 90, L: 250, Lt: 50 },
+  "neu-oval": { hornShape: "oval", ovalL: 450, ovalHMouth: 500, ovalVMouth: 120 },
+  "neu-ecke-weit": { showRaumecke: true, openingAngle: 160, L: 600, Lt: 80, hMouth: 150 },
+  "neu-ecke-schmal": { showRaumecke: true, openingAngle: 100, L: 900, Lt: 150, hMouth: 250 },
+  "neu-ecke-ellipse": { showRaumecke: true, crossShape: "ellipse", L: 450 },
 };
 
 const AIR = airAt(20);
@@ -35,15 +46,23 @@ const DRIVER = driverSI({ ...PLACEHOLDER_DRIVER, Sd: 60 }, AIR.rho);
 const FREQS = logFrequencies(100, 3000, 24);
 const BANDS = [[100, 200], [200, 800], [800, 2000], [2000, 3000]];
 
+// Raumwinkel der Abstrahlung: halber Raum (Schallwand) oder Viertelraum (Raumecke)
+let space = "2pi";
 const splFromThroat = (z, f) => {
   const { uMouth: u } = driverResponse(DRIVER, AIR, f, z, { re: 1, im: 0 }, 2.83);
-  return 20 * Math.log10(Math.sqrt(Math.max(z.re, 1e-12) * AIR.rho * AIR.c / SOLID_ANGLE["2pi"]) * Math.hypot(u.re, u.im) / 20e-6);
+  return 20 * Math.log10(Math.sqrt(Math.max(z.re, 1e-12) * AIR.rho * AIR.c / SOLID_ANGLE[space]) * Math.hypot(u.re, u.im) / 20e-6);
 };
 
-/** 1D-Rechnung, Abschluss "kolben" (wie die App) oder auslaufende Kugelwelle mit dem Radius end [m]. */
+/** 1D-Rechnung, Abschluss "kolben" (wie die App), auslaufende Kugelwelle mit dem Radius end [m] oder end = { radius, solidAngle } (mouthLoad). */
 const oneD = (curve, end) => FREQS.map(f => {
   const rhoC = AIR.rho * AIR.c, k = 2 * Math.PI * f / AIR.c, S = curve.S.at(-1), q = k * end;
-  const load = end !== "kolben" ? { re: rhoC / S * q * q / (1 + q * q), im: rhoC / S * q / (1 + q * q) } : radiationImpedance(S, k, rhoC, "2pi");
+  let load;
+  if (end === "kolben") load = radiationImpedance(S, k, rhoC, space);
+  else if (typeof end === "number") load = { re: rhoC / S * q * q / (1 + q * q), im: rhoC / S * q / (1 + q * q) };
+  else {
+    const z = mouthLoad(k, S, end.radius, end.solidAngle);
+    load = { re: rhoC / S * z.re, im: rhoC / S * z.im };
+  }
   const { p, U } = propagate(curve, k, rhoC, load);
   const d = U.re ** 2 + U.im ** 2;
   return splFromThroat({ re: (p.re * U.re + p.im * U.im) / d, im: (p.im * U.re - p.re * U.im) / d }, f);
@@ -62,16 +81,17 @@ if (!CASES[name]) {
 
 const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] };
 const horn = hornOf(input), { s, profile, g } = horn, rt = input.throatDiam / 2;
+if (horn.solidAngle < 2 * Math.PI) space = "pi";
 console.log(s.oval ? `## ${name}: ${input.hornShape}, L ${s.L}` : `## ${name}: ${s.openingAngle}°, L ${input.L}, Lt ${s.Lt.toFixed(0)}, Mundhöhe ${input.hMouth}`);
 
 const app = areaCurve(s, rt, profile, undefined, g.morph);
 const wave = gridCurve(horn);
-const sphere = curve => Math.sqrt(curve.S.at(-1) / (2 * Math.PI));
+const sphere = curve => Math.sqrt(curve.S.at(-1) / horn.solidAngle);
 const { radius } = wave;
 console.log(`  Ende der Kurve: App x = ${(app.x.at(-1) * 1000).toFixed(0)} mm, S = ${(app.S.at(-1) * 1e4).toFixed(0)} cm²  |  3D x = ${(wave.x.at(-1) * 1000).toFixed(0)} mm, S = ${(wave.S.at(-1) * 1e4).toFixed(0)} cm²`);
 
 const h = Number(cell) / 1000;
-const ref = hornImpedance(horn, FREQS, AIR, { h, duration: Number(ms) / 1000 });
+const ref = hornImpedance(horn, FREQS, AIR, { h, duration: Number(ms) / 1000, far: Number(process.env.FAR ?? 1) });
 console.log(`  Referenz: ${cell} mm Zellen, ${(ref.cells / 1e6).toFixed(1)} Mio, ${ref.steps} Schritte, ${ref.seconds.toFixed(0)} s, Nachklingen ${ref.tail.toExponential(1)}`);
 const negative = FREQS.filter((_, i) => ref.z[i].re <= 0);
 if (negative.length) console.log(`  ACHTUNG: Referenz unbrauchbar bei ${negative.length} Frequenzen (${negative[0].toFixed(0)}–${negative.at(-1).toFixed(0)} Hz, negative abgestrahlte Leistung) – länger rechnen`);
@@ -81,5 +101,6 @@ console.log(`  Abschlussradius: halbe Kugel ${(sphere(wave) * 1000).toFixed(0)} 
 for (const [label, curve, end] of [
   ["App (Kolben am Mund, heutiger Stand)", app, "kolben"], ["App + halbe Kugel", app, sphere(app)],
   ["3D-Energie + halbe Kugel", wave, sphere(wave)], ["3D-Energie + Radius aus Laplace", wave, radius],
+  ["3D-Energie + Laplace-Masse + Raumwinkel", wave, { radius, solidAngle: horn.solidAngle }],
 ]) console.log(`    ${label.padEnd(51)}${against(spl, oneD(curve, end))}`);
 console.log("JSON " + JSON.stringify({ name, h, f: FREQS.map(f => +f.toFixed(1)), ref: spl.map(v => +v.toFixed(3)), z: ref.z.map(v => [v.re, v.im]) }));

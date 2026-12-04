@@ -4,7 +4,7 @@ import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { wallPoint } from "../../src/horn-math.js";
 import { areaCurve } from "../../src/simulation.js";
 import { solveLaplace, energyCurve } from "./laplace.js";
-import { solveLaplaceGrid, volumesBelowGrid, gradedEdges, gridCurve } from "./laplace-grid.js";
+import { solveLaplaceGrid, volumesBelowGrid, gradedEdges, gridCurve, mouthLoad } from "./laplace-grid.js";
 import { hornOf } from "./horn.js";
 
 const at = ({ x, S }, pos) => {
@@ -36,7 +36,33 @@ describe("Laplace-Wellenfronten auf dem rechtwinkligen Gitter", () => {
     expect(half / (S * 10.25 / 2)).toBeCloseTo(1, 2);
   });
 
+  it("Abschluss am Mund: Luftmasse und Strahlungswiderstand bei tiefen, freie Ausbreitung bei hohen Frequenzen, nie aktiv", () => {
+    const S = 0.2, radius = 0.15;
+    for (const solidAngle of [2 * Math.PI, Math.PI]) {
+      const k = 1e-3, low = mouthLoad(k, S, radius, solidAngle);
+      expect(low.im / (k * radius)).toBeCloseTo(1, 5);
+      expect(low.re / (k * k * S / solidAngle)).toBeCloseTo(1, 5);
+      const high = mouthLoad(1e5, S, radius, solidAngle);
+      expect(high.re).toBeCloseTo(1, 5);
+      expect(high.im).toBeCloseTo(0, 3);
+      for (let f = 0.1; f < 100; f *= 1.5) expect(mouthLoad(f, S, radius, solidAngle).re).toBeGreaterThan(0);
+    }
+  });
+
   const engine = createGeometryEngine();
+
+  it("Raumecke: zwei Wände unter 45° ab der Hut-Spitze, Abstrahlung in den Viertelraum", () => {
+    const horn = hornOf({ ...DESIGN_DEFAULTS, showRaumecke: true }, engine), { s } = horn;
+    expect(horn.solidAngle).toBe(Math.PI);
+    expect(horn.apex).toBeCloseTo(s.hatTipZ / 1000, 9);
+    // weit vor dem Mund: innerhalb der Wände Luft, jenseits davon fest
+    const z = horn.size.z + 0.5, wall = z - horn.apex;
+    expect(horn.top(wall - 0.01, z)).toBe(Infinity);
+    expect(horn.top(wall + 0.01, z)).toBe(0);
+    const curve = gridCurve(horn, { h: 0.016 });
+    // der Viertelraum bremst stärker als der halbe: der Radius der Luftmasse liegt über dem der halben Kugel
+    expect(curve.radius).toBeGreaterThan(Math.sqrt(curve.S.at(-1) / (2 * Math.PI)));
+  }, 120000);
 
   it("rundes Horn: dieselbe Flächenkurve wie die unabhängige 2D-Rechnung, Abschlussradius nahe an der halben Kugel", () => {
     const input = { ...DESIGN_DEFAULTS, showRaumecke: false, hornShape: "round", openingAngle: 60, L: 300, Lt: 60 };
