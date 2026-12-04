@@ -1,5 +1,5 @@
-// Hörner für die 3D-Referenz (fdtd.js): Lufthöhe je Säule (x, z) in m und ein dazu passendes Gitter.
-import { wallPoint, heightPosition } from "../../src/horn-math.js";
+// Hörner für die 3D-Referenz (fdtd.js): das runde Horn als Lufthöhe je Säule (x, z) in m, dazu Gitter und Lauf. Alle anderen Formen: shapes.js.
+import { wallPoint } from "../../src/horn-math.js";
 import { axisEdges, buildGrid, simulatePulse, impedanceFrom } from "./fdtd.js";
 
 /** Wandlage X(z) [mm] vom Hals bis zur Mundkante als Tabelle. */
@@ -27,23 +27,6 @@ export function roundHorn(s, rt) {
     return x < r ? Math.sqrt(r * r - x * x) : 0;
   };
   return { top, size: { x: mouth / 1000, y: mouth / 1000, z: zEnd } };
-}
-
-/**
- * Radialhorn ohne Raumecke. Schallwand: seitlich neben dem Horn die Ebene durch die Mundecken, über und unter dem Horn folgt sie
- * dem Mundbogen (Deckel und Boden ragen so weit vor wie im Entwurf).
- */
-export function radialHorn(s, profile) {
-  const wall = wallTable(s, profile);
-  const xm = wall(s.zMouth);
-  const front = x => x < xm ? (s.zFocus + Math.sqrt(s.arcR ** 2 - x ** 2)) : s.zMouth;     // mm
-  const height = (x, z) => profile(heightPosition(s, x, z));
-  const top = (xM, zM) => {
-    const x = xM * 1000, z = zM * 1000;
-    if (z >= front(x)) return Infinity;
-    return x < wall(z) ? height(x, z) / 1000 : 0;
-  };
-  return { top, size: { x: xm / 1000, y: height(0, s.zApex) / 1000, z: s.zApex / 1000 } };
 }
 
 /**
