@@ -5,6 +5,8 @@ name: Release
 # (Actions → Release → Run workflow). Der Entwurf wird erst durch Veröffentlichen sichtbar.
 # Der Entwurf wird vorab in einem eigenen Job angelegt: Legen die drei Build-Jobs ihn gleichzeitig selbst an, entstehen drei
 # getrennte Entwürfe mit demselben Tag (so bei v1.1.1: Windows/macOS in einem, Linux in einem anderen).
+# Sein Text kommt aus .github/release-notes.md: tauri-action ändert den Text eines vorhandenen Entwurfs nicht. Was in der Version
+# neu ist, im Entwurf davor ergänzen.
 
 on:
   push:
@@ -30,7 +32,7 @@ jobs:
             echo "Release v$version existiert schon"
           else
             gh release create "v$version" --draft --title "Radialhorn v$version" --target "$GITHUB_SHA" \
-              --notes "Radial horn configurator – geometry, drawings, CAD export and 1D acoustic simulation."
+              --notes-file .github/release-notes.md
           fi
 
   build:
@@ -84,12 +86,3 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
-          releaseBody: |
-            Radial horn configurator – geometry, drawings, CAD export and 1D acoustic simulation.
-
-            **Installation**
-            - **Windows:** run the `.exe` (or `.msi`). The installer is not code-signed, so SmartScreen may warn: *More info → Run anyway*.
-            - **macOS** (Apple Silicon and Intel): open the `.dmg` and drag Radialhorn to Applications. The app is not notarized; if macOS says it is damaged or cannot be opened, run `xattr -cr /Applications/Radialhorn.app` in Terminal once.
-            - **Linux:** `.deb` (Debian/Ubuntu), `.rpm` (Fedora/openSUSE) or the portable `.AppImage` (make it executable first).
-
-            See the [README](https://github.com/GurkeBoy/radialhorn#readme) for features and limitations.
