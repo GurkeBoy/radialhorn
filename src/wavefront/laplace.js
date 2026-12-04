@@ -1,19 +1,8 @@
-// Laplace-Wellenfronten auf dem rechtwinkligen Gitter der 3D-Referenz (fdtd.js): angeschnittene Wandzellen zählen mit ihrem Luftanteil,
-// die Geometrie ist je Säule beschrieben (top(x, z) = Lufthöhe) – kein angepasstes Netz, das sich falten könnte, und dieselbe Schallwand
-// wie in der Referenz. φ = 0 am Hals (Ebene z = 0), φ = 1 jenseits der Halbkugel mit dem Radius far um (0, 0, centre).
-// Gerechnet wird ein Viertel; Q und Volumen gelten für das ganze Horn. Längen in der Einheit von top. Nur für die Studie.
-import { buildGrid } from "./fdtd.js";
-
-/** Kanten einer Achse: am Anfang Schritt h0, wachsend bis h (bis core), danach wachsend bis hMax (bis end). */
-export function gradedEdges({ h0, h, core, hMax, end, grow = 1.12 }) {
-  const edges = [0];
-  let step = h0 / grow;
-  while (edges.at(-1) < end - 1e-9) {
-    step = Math.min(step * grow, edges.at(-1) < core ? h : hMax);
-    edges.push(edges.at(-1) + step);
-  }
-  return { edges, inner: edges.at(-1) };
-}
+// Wellenfronten als Flächen gleichen Potentials: Laplace-Gleichung auf dem rechtwinkligen Gitter (grid.js) – kein angepasstes Netz,
+// das sich falten könnte, und dieselbe Schallwand wie in der 3D-Referenz der Studie. φ = 0 am Hals (Ebene z = 0), φ = 1 jenseits der
+// Halbkugel mit dem Radius far um (0, 0, centre). Gerechnet wird ein Viertel; Q und Volumen gelten für das ganze Horn. Längen in der
+// Einheit von top. Rein funktional.
+import { cutCellGrid, gradedEdges } from "./grid.js";
 
 /** Vorkonditionierte konjugierte Gradienten für das Sieben-Punkte-Gitter (unvollständige Cholesky-Zerlegung ohne Zusatzeinträge). */
 function pcg({ n, sx, sy, diag, gx, gy, gz }, b, tol = 1e-8, maxIt = 3000) {
@@ -77,7 +66,7 @@ function pcg({ n, sx, sy, diag, gx, gy, gz }, b, tol = 1e-8, maxIt = 3000) {
  * @returns {{ phi, Q, V, grid, centres, iterations }}  Q: Leitwert des ganzen Horns
  */
 export function solveLaplaceGrid({ top, axes, centre, far }) {
-  const grid = buildGrid({ top, axes, c: 1 });
+  const grid = cutCellGrid({ top, axes });
   const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, V } = grid, n = nx * ny * nz, sx = ny * nz, sy = nz;
   const centres = Object.fromEntries(Object.entries(axes).map(([k, a]) => [k, a.edges.slice(1).map((e, i) => (e + a.edges[i]) / 2)]));
   const outside = new Uint8Array(n);
@@ -155,21 +144,10 @@ export function volumesBelowGrid({ phi, V, grid }, levels) {
 export const endRadius = (sol, level, S, { far, solidAngle }) => S * ((1 - level) / sol.Q + 1 / (solidAngle * far));
 
 /**
- * Abschlussimpedanz am Ende der Flächenkurve, bezogen auf ρc/S, bei der Wellenzahl k. Drei Dinge sind festgelegt: bei tiefen
- * Frequenzen die mitschwingende Luftmasse (radius aus der Laplace-Lösung, Im = k·r) und der Strahlungswiderstand in den Raumwinkel
- * (Re = k²·S/Ω, folgt aus der Energie: weit weg ist jedes Horn eine Punktquelle), bei hohen die freie Ausbreitung (→ 1).
- *   z = (jkr − (kL)²) / (1 + 2jkL²/r − (kL)²)   mit L² = S/Ω
- */
-export function mouthLoad(k, S, radius, solidAngle) {
-  const L2 = S / solidAngle, nr = -L2 * k * k, ni = k * radius, dr = 1 - L2 * k * k, di = 2 * k * L2 / radius, d = dr * dr + di * di;
-  return { re: (nr * dr + ni * di) / d, im: (ni * dr - nr * di) / d };
-}
-
-/**
  * Flächenkurve für die 1D-Rechnung und Abschlussradius: je Abschnitt zwischen zwei Fronten dasselbe Volumen und derselbe
- * Strömungswiderstand, S = √(Q·ΔV/Δφ), Länge ΔV/S (wie energyCurve in laplace.js). Die Fronten liegen auf der Achse etwa gleich
+ * Strömungswiderstand, S = √(Q·ΔV/Δφ), Länge ΔV/S (wie energyCurve in validation/wellenfront/laplace.js). Die Fronten liegen auf der Achse etwa gleich
  * verteilt und enden an der Front durch die letzte Mundkante.
- * @param horn  aus hornOf (horn.js)
+ * @param horn  aus hornColumns (columns.js)
  * @param h     Zellgröße am Horn [m] (12 mm: Abweichungen im SPL ≤ 0,02 dB gegen 6 mm), h0 am Hals
  * @returns {{ x, S, radius, cells, iterations }}  x, S, radius in m bzw. m²
  */

@@ -161,6 +161,22 @@ export function useSimulation(input) {
   return input ? output : null;
 }
 
+/**
+ * Berechnete Wellenfronten (wavefront/engine.js) zu input = { key, geometry, corners } oder null, im Web Worker. Gerechnet wird erst,
+ * wenn die Eingabe settle ms ruht (eine Rechnung dauert Sekunden). Liefert nur das Ergebnis zu genau dieser Eingabe, sonst null.
+ */
+export function useWavefront(input, settle = 300) {
+  const [settled, setSettled] = useState(null);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(input), input ? settle : 0);
+    return () => clearTimeout(timer);
+  }, [input, settle]);
+  const [output, setOutput] = useState(null);
+  useLatestWorker(() => new Worker(new URL("./wavefront/wavefront.worker.js", import.meta.url), { type: "module" }), settled, inp => ({ input: inp }),
+    data => setOutput(data.output), "Wellenfronten");
+  return input && output?.key === input.key ? output : null;
+}
+
 /** Volumen zu input (computeVolumes), gerechnet im Web Worker (volume.worker.js); null bis das erste Ergebnis da ist. */
 export function useVolumes(input) {
   const [output, setOutput] = useState(null);

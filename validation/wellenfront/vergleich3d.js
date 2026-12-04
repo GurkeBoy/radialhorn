@@ -1,13 +1,13 @@
-// Alle Bauformen ohne Lamellen, mit und ohne Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, laplace-grid.js)
+// Alle Bauformen ohne Lamellen, mit und ohne Raumecke: Flächenkurve der App und die aus der 3D-Laplace-Rechnung (horn.js, src/wavefront/)
 // gegen die 3D-Wellenrechnung (fdtd.js).
 //   npm run wellenfront:3d -- <Fall> [Zellgröße in mm] [Rechenzeit in ms]      ohne Fall: Liste der Fälle
 // Grenzen der Referenz: ideales Modell (schallharte verlustfreie Wände, ebener Kolben am Hals, Schallwand bündig an der Mundkante),
 // SPL aus der abgestrahlten Leistung, nicht der Frequenzgang auf Achse; verglichen von 100 Hz bis 3 kHz. Darunter strahlt ein großes
 // Radialhorn so wenig ab, dass schon schwache Randreflexionen die Referenz um Dezibel verfälschen (±2,5 dB unter 100 Hz).
 import { DESIGN_DEFAULTS } from "../../src/project.js";
-import { airAt, driverSI, logFrequencies, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
+import { airAt, driverSI, logFrequencies, areaCurve, propagate, radiationImpedance, driverResponse, SOLID_ANGLE, PLACEHOLDER_DRIVER, mouthLoad } from "../../src/simulation.js";
 import { hornOf } from "./horn.js";
-import { gridCurve, mouthLoad } from "./laplace-grid.js";
+import { gridCurve } from "../../src/wavefront/laplace.js";
 import { hornImpedance } from "./fdtd-horn.js";
 
 const CASES = {

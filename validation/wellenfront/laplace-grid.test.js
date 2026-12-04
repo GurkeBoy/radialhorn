@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import { createGeometryEngine } from "../../src/geometry.js";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
 import { wallPoint } from "../../src/horn-math.js";
-import { areaCurve } from "../../src/simulation.js";
+import { areaCurve, mouthLoad } from "../../src/simulation.js";
 import { solveLaplace, energyCurve } from "./laplace.js";
-import { solveLaplaceGrid, volumesBelowGrid, gradedEdges, gridCurve, mouthLoad } from "./laplace-grid.js";
+import { solveLaplaceGrid, volumesBelowGrid, gridCurve } from "../../src/wavefront/laplace.js";
+import { gradedEdges } from "../../src/wavefront/grid.js";
 import { hornOf } from "./horn.js";
 
 const at = ({ x, S }, pos) => {

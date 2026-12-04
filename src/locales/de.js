@@ -259,6 +259,18 @@ export default {
   "sim.atcNote": "; Atc = 0: Kammer als reine Nachgiebigkeit",
   "sim.resetDriver": "⟲ Platzhalter-Treiber",
   "sim.csv": "↓ CSV (Frequenzgang)",
+  "sim.fallbackMouth": "Berechnete Wellenfronten gelten für Abstrahlung {mouth}: Frequenzgang mit angenommenen Fronten.",
+  "fr.computed": "berechnete Fronten",
+  "fr.pending": "Fronten werden berechnet …",
+  "cs.method": "Wellenfronten",
+  "cs.assumed": "Angenommen",
+  "cs.computed": "Berechnet (3D)",
+  "cs.methodHint": "Angenommen: Kreis- bzw. Kugelbögen, sofort. Berechnet: Fronten aus einer 3D-Laplace-Rechnung, dazu der passende Abschluss am Mund für den Frequenzgang; dauert je Änderung einige Sekunden. Gegen 3D-Wellenrechnungen geprüft von 100 Hz bis 3 kHz.",
+  "cs.pending": "3D-Rechnung läuft … bis dahin angenommene Fronten.",
+  "cs.vanes": "Mit Lamellen noch nicht berechenbar: angenommene Fronten.",
+  "cs.error": "3D-Rechnung fehlgeschlagen ({msg}): angenommene Fronten.",
+  "cs.axesComputed": "S [mm²] über Weg x [mm]",
+  "cs.assumedDashed": "gestrichelt: angenommen",
 
   // Kennwerte
   "key.mouthWidth": "Mundbreite",

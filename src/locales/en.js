@@ -259,6 +259,18 @@ export default {
   "sim.atcNote": "; Atc = 0: chamber as pure compliance",
   "sim.resetDriver": "⟲ Placeholder driver",
   "sim.csv": "↓ CSV (frequency response)",
+  "sim.fallbackMouth": "Computed wavefronts apply to radiation {mouth}: response uses assumed fronts.",
+  "fr.computed": "computed fronts",
+  "fr.pending": "computing fronts …",
+  "cs.method": "Wavefronts",
+  "cs.assumed": "Assumed",
+  "cs.computed": "Computed (3D)",
+  "cs.methodHint": "Assumed: circular or spherical arcs, instant. Computed: fronts from a 3D Laplace solution, plus the matching mouth termination for the response; takes a few seconds per change. Checked against 3D wave simulations from 100 Hz to 3 kHz.",
+  "cs.pending": "3D calculation running … assumed fronts until then.",
+  "cs.vanes": "Not available with vanes yet: assumed fronts.",
+  "cs.error": "3D calculation failed ({msg}): assumed fronts.",
+  "cs.axesComputed": "S [mm²] vs. path x [mm]",
+  "cs.assumedDashed": "dashed: assumed",
 
   // Key figures
   "key.mouthWidth": "Mouth width",

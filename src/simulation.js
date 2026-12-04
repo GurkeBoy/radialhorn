@@ -244,6 +244,18 @@ export function radiationImpedance(S, k, rhoC, mouth = "2pi") {
   return cx(z.re * rhoC / S, z.im * rhoC / S);
 }
 
+/**
+ * Abschlussimpedanz am Ende einer berechneten Flächenkurve (wavefront/), bezogen auf ρc/S, bei der Wellenzahl k. Drei Dinge sind
+ * festgelegt: bei tiefen Frequenzen die mitschwingende Luftmasse (radius aus der Laplace-Lösung, Im = k·r) und der Strahlungswiderstand
+ * in den Raumwinkel (Re = k²·S/Ω, folgt aus der Energie: weit weg ist jedes Horn eine Punktquelle), bei hohen die freie Ausbreitung (→ 1).
+ *   z = (jkr − (kL)²) / (1 + 2jkL²/r − (kL)²)   mit L² = S/Ω
+ */
+export function mouthLoad(k, S, radius, solidAngle) {
+  const L2 = S / solidAngle;
+  const z = div(cx(-L2 * k * k, k * radius), cx(1 - L2 * k * k, 2 * k * L2 / radius));
+  return cx(z.re, z.im);
+}
+
 // ──────────────────────────────────────────────────────────────────
 // TREIBER
 // ──────────────────────────────────────────────────────────────────
@@ -315,7 +327,8 @@ export function driverResponse(dr, air, f, zThroat, uRatio, e) {
 
 /**
  * Frequenzgang des Horns mit Treiber.
- * @param curve    { x: m[], S: m²[] } – x aufsteigend, Hals bei x[0]
+ * @param curve    { x: m[], S: m²[] } – x aufsteigend, Hals bei x[0]. Mit end = { radius, solidAngle } (berechnete Wellenfronten)
+ *                 schließt mouthLoad ab statt des Kolbens, und mouth wird nicht gebraucht
  * @param air      { c, rho } (airAt)
  * @param driver   Treiber in SI (driverSI)
  * @param mouth    "2pi" | "4pi" | "pi" | "pi/2"
@@ -328,7 +341,7 @@ export function driverResponse(dr, air, f, zThroat, uRatio, e) {
  *   Laufzeit durch Kammer und Horn – herausrechnen: hornDelay, phaseWithoutDelay), zel [Ω] komplex, zThroat komplex normiert auf ρc/S_Hals
  */
 export function simulate({ curve, air, driver, mouth = "2pi", freqs, voltage = 2.83, distance = 1, adaptive = true }) {
-  const rhoC = air.rho * air.c, omega = SOLID_ANGLE[mouth];
+  const rhoC = air.rho * air.c, end = curve.end, omega = end ? end.solidAngle : SOLID_ANGLE[mouth];
   const S0 = curve.S[0], Sm = curve.S.at(-1);
   const levels = adaptive ? curveLevels(curve, sampleStep(Math.max(...freqs), air.c)) : [{ h: 0, curve }];
   const out = { f: freqs, spl: [], phase: [], zel: [], zThroat: [] };
@@ -336,7 +349,11 @@ export function simulate({ curve, air, driver, mouth = "2pi", freqs, voltage = 2
     const w = 2 * Math.PI * f, k = w / air.c, hMax = sampleStep(f, air.c);
     let level = levels[0];
     for (const l of levels) if (l.h <= hMax) level = l;
-    const zr = radiationImpedance(Sm, k, rhoC, mouth);
+    let zr;
+    if (end) {
+      const z = mouthLoad(k, Sm, end.radius, end.solidAngle);
+      zr = cx(z.re * rhoC / Sm, z.im * rhoC / Sm);
+    } else zr = radiationImpedance(Sm, k, rhoC, mouth);
     const { p, U } = propagate(level.curve, k, rhoC, zr);
     const zThroat = div(p, U);
     const { zel, uMouth } = driverResponse(driver, air, f, zThroat, inv(U), voltage);
@@ -431,21 +448,24 @@ export function areaCurve(s, rt, profile, stepMm = GEOMETRY_STEP_MM, morph = nul
  * zwischengespeichert, solange geoKey gleich ist: Treiber, Abstrahlung und Temperatur rechnen nur
  * die Kette neu.
  * @param input  { geoKey, geometry: { s, rt, hMouth, curve, hypexT, fillet, morph, vanes? }, temp, mouth, driver, freqs }
- *               driver in Anzeige-Einheiten (PLACEHOLDER_DRIVER)
+ *               driver in Anzeige-Einheiten (PLACEHOLDER_DRIVER); wave: berechnete Flächenkurve { x, S, end } (wavefront/) statt
+ *               der angenommenen Wellenfronten
  * @returns {{ result, fLimit, delay, delayPath }}  result: simulate; fLimit: transverseLimit [Hz];
- *   delay: hornDelay [s], delayPath: derselbe Weg [m]
+ *   delay: hornDelay [s], delayPath: derselbe Weg [m]; computed: mit wave gerechnet
  */
 export function createSimulationEngine() {
   let key, curve;
-  return function run({ geoKey, geometry: gm, temp, mouth, driver, freqs }) {
-    if (geoKey !== key) {
+  return function run({ geoKey, geometry: gm, temp, mouth, driver, freqs, wave = null }) {
+    if (!wave && geoKey !== key) {
       const profile = makeProfile(gm.s, gm.rt, gm.hMouth, gm.curve, gm.hypexT, gm.fillet);
       curve = areaCurve(gm.s, gm.rt, profile, GEOMETRY_STEP_MM, gm.morph, vaneBlockage(gm.s, gm.vanes, profile));
       key = geoKey;
     }
-    const air = airAt(temp), dr = driverSI(driver, air.rho), delay = hornDelay(curve, air, dr);
+    const used = wave ?? curve;
+    const air = airAt(temp), dr = driverSI(driver, air.rho), delay = hornDelay(used, air, dr);
     return {
-      result: simulate({ curve, air, driver: dr, mouth, freqs }),
+      result: simulate({ curve: used, air, driver: dr, mouth, freqs }),
+      computed: Boolean(wave),
       fLimit: transverseLimit(2 * gm.rt / 1000, air.c),
       delay, delayPath: delay * air.c,
     };

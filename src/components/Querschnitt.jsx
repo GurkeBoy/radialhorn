@@ -1,4 +1,5 @@
-// Diagramm der Querschnittsfläche A(z) = B·H mit Daten-Zoom.
+// Diagramm der Querschnittsfläche A(z) = B·H mit Daten-Zoom. Mit berechneten Wellenfronten (wave) deren Fläche über dem Weg x,
+// die angenommene Kurve gestrichelt.
 import { memo, useMemo, useRef } from "react";
 import { useT } from "../i18n.js";
 import { hasTraktrix, crossSection } from "../horn-math.js";
@@ -14,8 +15,11 @@ const pw = VW - ml - mr, ph = VH - mt - mb;
 const HEADROOM = 1.08;                           // Luft über dem Maximum
 const PART_COLOR = { traktrix: COLOR.trak, klothoide: COLOR.klo, linear: COLOR.horn };
 
-/** @param profile  z ↦ halbe Höhe inkl. Verrundung (makeProfile); vanes: Lamellen nehmen Fläche weg, die Kurve ohne sie gestrichelt */
-export const Querschnitt = memo(function Querschnitt({ s, profile, morph, vanes = null }) {
+/**
+ * @param profile  z ↦ halbe Höhe inkl. Verrundung (makeProfile); vanes: Lamellen nehmen Fläche weg, die Kurve ohne sie gestrichelt
+ * @param wave     berechnete Flächenkurve { x [m], S [m²] } (wavefront/) oder nicht
+ */
+export const Querschnitt = memo(function Querschnitt({ s, profile, morph, vanes = null, wave = null }) {
   const tr = useT();
   const svgRef = useRef(null);
   const zoom = useZoomPan(svgRef, {
@@ -23,19 +27,23 @@ export const Querschnitt = memo(function Querschnitt({ s, profile, morph, vanes 
     unitsPerPx: () => VW / (svgRef.current?.clientWidth || VW),
   });
   const blockage = useMemo(() => vaneBlockage(s, vanes, profile), [s, vanes, profile]);
-  const pts = useMemo(() => crossSection(s, profile, 100, null, morph, blockage), [s, profile, morph, blockage]);
+  const assumed = useMemo(() => crossSection(s, profile, 100, null, morph, blockage), [s, profile, morph, blockage]);
   const bare = useMemo(() => blockage ? crossSection(s, profile, 100, null, morph) : null, [s, profile, morph, blockage]);
+  const computed = useMemo(() => wave && wave.x.map((x, i) => ({ z: x * 1000, A: wave.S[i] * 1e6, part: "linear" })), [wave]);
+  const pts = computed ?? assumed;
+  const dashed = computed ? assumed : bare;   // Vergleichskurve
 
   const zStart = pts[0].z, zMouth = pts[pts.length - 1].z;
-  const peak = Math.max(...(bare ?? pts).map(p => p.A));
+  const zEnd = Math.max(zMouth, dashed ? dashed[dashed.length - 1].z : 0);
+  const peak = Math.max(...pts.map(p => p.A), ...(dashed ?? []).map(p => p.A));
   const aMax = peak * HEADROOM;
-  const zTrans = hasTraktrix(s) ? s.zInnerApex : null;
+  const zTrans = hasTraktrix(s) && !wave ? s.zInnerApex : null;
 
   // Daten → Plot (Basis) → Zoom/Pan
   const { k, tx, ty } = zoom.view;
-  const gx  = z => tx + k * (ml + ((z - zStart) / (zMouth - zStart)) * pw);
+  const gx  = z => tx + k * (ml + ((z - zStart) / (zEnd - zStart)) * pw);
   const gy  = a => ty + k * (mt + (1 - a / aMax) * ph);
-  const zAt = X => zStart + (((X - tx) / k) - ml) / pw * (zMouth - zStart);
+  const zAt = X => zStart + (((X - tx) / k) - ml) / pw * (zEnd - zStart);
   const aAt = Y => aMax * (1 - (((Y - ty) / k) - mt) / ph);
   const inX = x => x >= ml - 0.5 && x <= VW - mr + 0.5;
   const inY = y => y >= mt - 0.5 && y <= VH - mb + 0.5;
@@ -77,8 +85,8 @@ export const Querschnitt = memo(function Querschnitt({ s, profile, morph, vanes 
         <defs>
           <clipPath id="csPlot"><rect x={ml} y={mt} width={pw} height={ph} /></clipPath>
         </defs>
-        <text x={ml} y={10} {...S.label} textAnchor="start" fontSize="8" fill={COLOR.text} letterSpacing="0.1em">{tr("cs.axes")}</text>
-        {bare && <text x={VW - mr} y={10} {...S.label} textAnchor="end" fontSize="7" fill={COLOR.tick}>{tr("cs.withoutVanes")}</text>}
+        <text x={ml} y={10} {...S.label} textAnchor="start" fontSize="8" fill={COLOR.text} letterSpacing="0.1em">{tr(wave ? "cs.axesComputed" : "cs.axes")}</text>
+        {dashed && <text x={ml + 6} y={mt + 8} {...S.label} textAnchor="start" fontSize="7" fill={COLOR.tick}>{tr(wave ? "cs.assumedDashed" : "cs.withoutVanes")}</text>}
         <line x1={axX} y1={mt} x2={axX} y2={VH-mb} stroke={COLOR.axis} strokeWidth="0.7" />
         <line x1={ml} y1={axY} x2={VW-mr} y2={axY} stroke={COLOR.axis} strokeWidth="0.7" />
         <g clipPath="url(#csPlot)">
@@ -89,7 +97,7 @@ export const Querschnitt = memo(function Querschnitt({ s, profile, morph, vanes 
               <title>{tr("cs.kinkTitle", { z: zTrans.toFixed(0) })}</title>
             </line>
           </>}
-          {bare && <path d={svgPath(bare.map(p => [gx(p.z), gy(p.A)]), 1)} fill="none" stroke={COLOR.tick} strokeWidth="0.8"
+          {dashed && <path d={svgPath(dashed.map(p => [gx(p.z), gy(p.A)]), 1)} fill="none" stroke={COLOR.tick} strokeWidth="0.8"
             strokeDasharray="3 3" strokeLinejoin="round" />}
           {segments.map((seg, i) => (
             <path key={i} d={svgPath(seg.pts.map(p => [gx(p.z), gy(p.A)]), 1)} fill="none"

@@ -16,10 +16,11 @@ const fmtHz = f => f >= 1000 ? `${+(f / 1000).toFixed(f >= 10000 ? 1 : 2)}k` : f
  * @param result     simulate(...) oder null
  * @param fLimit     Frequenz, ab der das 1D-Modell unsicher ist (Querwellen im Hals) [Hz]
  * @param mouth      Raumwinkel der Abstrahlung
+ * @param computed   mit berechneten Wellenfronten gerechnet; pending: diese Rechnung läuft noch
  * @param showPhase  Phase des Schalldrucks einblenden
  * @param placeholder  Treiberdaten sind der Platzhalter
  */
-export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, showPhase, placeholder }) {
+export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, computed, pending, showPhase, placeholder }) {
   const tr = useT();
   const ref = useRef(null);
   const { w: VW, h: VH } = useSize(ref);
@@ -68,7 +69,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
     <div ref={ref} style={{ width: "100%", height: "100%" }}>
       <svg width={VW} height={VH} onPointerMove={onMove} onPointerLeave={() => setHover(null)} style={{ display: "block", userSelect: "none" }}>
         <text x={ml} y={14} {...S.label} fill={COLOR.text} letterSpacing="0.1em">
-          {tr("fr.title", { mouth: MOUTH_LABEL[mouth] })}
+          {tr("fr.title", { mouth: MOUTH_LABEL[mouth] })}{computed ? " · " + tr("fr.computed") : pending ? " · " + tr("fr.pending") : ""}
         </text>
         {placeholder && <text x={ml} y={26} {...S.label} fontSize="8" fill={UI.error}>{tr("fr.placeholder")}</text>}
 
