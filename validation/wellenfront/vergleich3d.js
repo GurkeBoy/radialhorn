@@ -47,6 +47,20 @@ const CASES = {
   "frei-oval": { mount: "free", hornShape: "oval" },
   "frei-flansch": { mount: "free", hornShape: "box", showWandstaerke: true, wandstaerke: 12, mouthFlangeOn: true },
   "frei-ellipse": { mount: "free", crossShape: "ellipse", L: 450 },
+  // Boden (floor: Höhe der Hornachse darüber, mm). Kriterien, Verfahren und Hörner vor dem ersten Lauf festgelegt. Kriterien wie
+  // frei stehend, gegen die App mit halbiertem Raumwinkel: unter 800 Hz je Horn näher, in keinem Band mehr als 0,1 dB schlechter,
+  // Mittel je Band höchstens 0,6 dB. boden-*: damit wird zwischen den beiden Verfahren gewählt; test-boden-*: erst danach gerechnet.
+  // Gewählt nach den vier boden-Fällen und vor den Testläufen: das Spiegelbild (ohne Boden gerechnet). Es erfüllt die Kriterien in
+  // dreien; bei boden-nah verfehlt es sie knapp (0,65 dB bei 100–200 Hz, 800–2000 Hz 0,11 dB schlechter als die App).
+  "boden-nah": { floor: 120 },
+  "boden-fern": { floor: 900 },
+  "boden-frei": { mount: "free", floor: 300 },
+  "boden-ecke": { showRaumecke: true, floor: 300 },
+  "test-boden-rund": { mount: "free", hornShape: "round", openingAngle: 90, L: 220, Lt: 40, floor: 250 },
+  "test-boden-oval": { hornShape: "oval", ovalL: 400, ovalHMouth: 450, ovalVMouth: 180, floor: 130 },
+  "test-boden-rechteck": { mount: "free", hornShape: "box", floor: 1100 },
+  "test-boden-ecke": { showRaumecke: true, openingAngle: 120, L: 700, Lt: 90, hMouth: 220, floor: 140 },
+  "test-boden-ellipse": { crossShape: "ellipse", openingAngle: 110, L: 550, floor: 500 },
 };
 
 const AIR = airAt(20);
@@ -61,14 +75,22 @@ const splFromThroat = (z, f) => {
   return 20 * Math.log10(Math.sqrt(Math.max(z.re, 1e-12) * AIR.rho * AIR.c / SOLID_ANGLE[space]) * Math.hypot(u.re, u.im) / 20e-6);
 };
 
-/** 1D-Rechnung, Abschluss "kolben" (wie die App), auslaufende Kugelwelle mit dem Radius end [m] oder end = { radius, solidAngle } (mouthLoad). */
+/**
+ * Spiegelbild im Boden, ohne angepassten Wert: der Mund strahlt wie ohne Boden und bekommt den Druck seines Spiegelbilds im Abstand
+ * d = 2·Bodenhöhe zurück. Wie stark der Mund bei der Frequenz als Punktquelle wirkt, folgt aus seinem Strahlungswiderstand:
+ * Z = z + Re(z)·j·e^{−jkd}/(kd). Tief: Raumwinkel halbiert und Spiegelmasse; hoch: Anteil → 0.
+ */
+const mirrored = (z, k, d) => ({ re: z.re * (1 + Math.sin(k * d) / (k * d)), im: z.im + z.re * Math.cos(k * d) / (k * d) });
+
+/** 1D-Rechnung, Abschluss "kolben" (wie die App), auslaufende Kugelwelle mit dem Radius end [m] oder end = { radius, solidAngle, floor? } (mouthLoad). */
 const oneD = (curve, end) => FREQS.map(f => {
   const rhoC = AIR.rho * AIR.c, k = 2 * Math.PI * f / AIR.c, S = curve.S.at(-1), q = k * end;
   let load;
   if (end === "kolben") load = radiationImpedance(S, k, rhoC, space);
   else if (typeof end === "number") load = { re: rhoC / S * q * q / (1 + q * q), im: rhoC / S * q / (1 + q * q) };
   else {
-    const z = mouthLoad(k, S, end.radius, end.solidAngle);
+    let z = mouthLoad(k, S, end.radius, end.solidAngle);
+    if (end.floor) z = mirrored(z, k, 2 * end.floor);
     load = { re: rhoC / S * z.re, im: rhoC / S * z.im };
   }
   const { p, U } = propagate(curve, k, rhoC, load);
@@ -90,6 +112,7 @@ if (!CASES[name]) {
 const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] };
 const horn = hornOf(input), { s, profile, g } = horn, rt = input.throatDiam / 2;
 space = Object.keys(SOLID_ANGLE).find(k => Math.abs(SOLID_ANGLE[k] - horn.solidAngle) < 1e-9);
+if (horn.floor) console.log(`  Boden ${input.floor} mm unter der Achse`);
 console.log(s.oval ? `## ${name}: ${input.hornShape}, L ${s.L}` : `## ${name}: ${s.openingAngle}°, L ${input.L}, Lt ${s.Lt.toFixed(0)}, Mundhöhe ${input.hMouth}`);
 
 const app = areaCurve(s, rt, profile, undefined, g.morph);
@@ -99,16 +122,23 @@ const { radius } = wave;
 console.log(`  Ende der Kurve: App x = ${(app.x.at(-1) * 1000).toFixed(0)} mm, S = ${(app.S.at(-1) * 1e4).toFixed(0)} cm²  |  3D x = ${(wave.x.at(-1) * 1000).toFixed(0)} mm, S = ${(wave.S.at(-1) * 1e4).toFixed(0)} cm²`);
 
 const h = Number(cell) / 1000;
-const ref = hornImpedance(horn, FREQS, AIR, { h, duration: Number(ms) / 1000, far: Number(process.env.FAR ?? 1) });
+// HMAX: größte Zelle weit weg [mm] (Gitterkonvergenz: mit der Zellgröße am Horn verkleinern)
+const ref = hornImpedance(horn, FREQS, AIR, { h, duration: Number(ms) / 1000, far: Number(process.env.FAR ?? 1), hMax: Number(process.env.HMAX ?? 30) / 1000 });
 console.log(`  Referenz: ${cell} mm Zellen, ${(ref.cells / 1e6).toFixed(1)} Mio, ${ref.steps} Schritte, ${ref.seconds.toFixed(0)} s, Nachklingen ${ref.tail.toExponential(1)}`);
 const negative = FREQS.filter((_, i) => ref.z[i].re <= 0);
 if (negative.length) console.log(`  ACHTUNG: Referenz unbrauchbar bei ${negative.length} Frequenzen (${negative[0].toFixed(0)}–${negative.at(-1).toFixed(0)} Hz, negative abgestrahlte Leistung) – länger rechnen`);
 const spl = ref.z.map((z, i) => splFromThroat(z, FREQS[i]));
 console.log(`  Abweichung von der Referenz, Mittel / Größtwert [dB]:${BANDS.map(([a, b]) => `${a}–${b}`.padStart(13)).join("")}`);
 console.log(`  Abschlussradius: halbe Kugel ${(sphere(wave) * 1000).toFixed(0)} mm, aus Laplace ${(radius * 1000).toFixed(0)} mm`);
-for (const [label, curve, end] of [
+const variants = [
   ["App (Kolben am Mund, heutiger Stand)", app, "kolben"], ["App + halbe Kugel", app, sphere(app)],
   ["3D-Energie + halbe Kugel", wave, sphere(wave)], ["3D-Energie + Radius aus Laplace", wave, radius],
   ["3D-Energie + Laplace-Masse + Raumwinkel", wave, { radius, solidAngle: horn.solidAngle }],
-]) console.log(`    ${label.padEnd(51)}${against(spl, oneD(curve, end))}`);
+];
+if (horn.floor) {
+  // zweites Verfahren: Flächenkurve und Radius ohne Boden, der Boden nur als Spiegelbild im Abschluss
+  const alone = gridCurve({ ...horn, floor: undefined, solidAngle: 2 * horn.solidAngle });
+  variants.push(["ohne Boden gerechnet + Spiegelbild", alone, { radius: alone.radius, solidAngle: 2 * horn.solidAngle, floor: horn.floor }]);
+}
+for (const [label, curve, end] of variants) console.log(`    ${label.padEnd(51)}${against(spl, oneD(curve, end))}`);
 console.log("JSON " + JSON.stringify({ name, h, f: FREQS.map(f => +f.toFixed(1)), ref: spl.map(v => +v.toFixed(3)), z: ref.z.map(v => [v.re, v.im]) }));

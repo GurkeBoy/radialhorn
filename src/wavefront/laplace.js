@@ -1,8 +1,9 @@
 // Wellenfronten als Flächen gleichen Potentials: Laplace-Gleichung auf dem rechtwinkligen Gitter (grid.js) – kein angepasstes Netz,
 // das sich falten könnte, und dieselbe Schallwand wie in der 3D-Referenz der Studie. φ = 0 am Hals (Ebene z = 0), φ = 1 jenseits der
-// Halbkugel mit dem Radius far um (0, 0, centre). Gerechnet wird ein Viertel; Q und Volumen gelten für das ganze Horn. Längen in der
+// Halbkugel mit dem Radius far um (0, 0, centre), mit Boden um den Punkt darunter. Gerechnet wird ein Viertel (mit Boden eine
+// Hälfte); Q und Volumen gelten für das ganze Horn. Längen in der
 // Einheit von top. Rein funktional.
-import { cutCellGrid, gradedEdges, bothSides } from "./grid.js";
+import { cutCellGrid, gradedEdges, bothSides, downTo } from "./grid.js";
 
 /** Vorkonditionierte konjugierte Gradienten für das Sieben-Punkte-Gitter (unvollständige Cholesky-Zerlegung ohne Zusatzeinträge). */
 function pcg({ n, sx, sy, diag, gx, gy, gz }, b, tol = 1e-8, maxIt = 3000) {
@@ -71,7 +72,7 @@ export function solveLaplaceGrid({ top, outer, axes, centre, far }) {
   const centres = Object.fromEntries(Object.entries(axes).map(([k, a]) => [k, a.edges.slice(1).map((e, i) => (e + a.edges[i]) / 2)]));
   const outside = new Uint8Array(n);
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
-    if (Math.hypot(centres.x[i], centres.y[j], centres.z[k] - centre) >= far) outside[(i * ny + j) * nz + k] = 1;
+    if (Math.hypot(centres.x[i], centres.y[j] - axes.y.edges[0], centres.z[k] - centre) >= far) outside[(i * ny + j) * nz + k] = 1;
   }
   const diag = new Float64Array(n), gx = new Float64Array(n), gy = new Float64Array(n), gz = new Float64Array(n), b = new Float64Array(n), source = new Float64Array(n);
   const link = (m, o, g, store) => {
@@ -92,7 +93,7 @@ export function solveLaplaceGrid({ top, outer, axes, centre, far }) {
   const { x, iterations } = pcg({ n, sx, sy, diag, gx, gy, gz }, b);
   let flux = 0;
   for (let m = 0; m < n; m++) { flux += source[m] * x[m]; if (outside[m]) x[m] = 1; else if (!(diag[m] > 0)) x[m] = NaN; }
-  return { phi: x, Q: 4 * flux, V, grid, centres, iterations };
+  return { phi: x, Q: grid.parts * flux, V, grid, centres, iterations };
 }
 
 /** Potential an einem Punkt: aus den umliegenden Zellmitten gemittelt, feste Zellen zählen nicht. */
@@ -134,7 +135,7 @@ export function volumesBelowGrid({ phi, grid }, levels) {
     full[last] += V[m];
   }
   let sum = 0;
-  for (let l = 0; l < levels.length; l++) { sum += full[l]; out[l] = 4 * (out[l] + sum); }
+  for (let l = 0; l < levels.length; l++) { sum += full[l]; out[l] = grid.parts * (out[l] + sum); }
   return out;
 }
 
@@ -153,17 +154,21 @@ export const endRadius = (sol, level, S, { far, solidAngle }) => S * ((1 - level
  * @param h     Zellgröße am Horn [m] (12 mm: Abweichungen im SPL ≤ 0,02 dB gegen 6 mm), h0 am Hals
  * @returns {{ x, S, radius, cells, iterations }}  x, S, radius in m bzw. m²
  */
-export function gridCurve({ top, outer, size, back = 0, rim, centre, apex = centre, solidAngle = 2 * Math.PI, rt }, { h = 0.012, h0 = rt / 8, margin = 0.04, outside = 8, n = 120 } = {}) {
-  const far = outside * Math.max(size.x, size.y), hMax = far / 10;
+export function gridCurve({ top, outer, size, back = 0, floor, rim, centre, apex = centre, solidAngle = 2 * Math.PI, rt }, { h = 0.012, h0 = rt / 8, margin = 0.04, outside = 8, n = 120 } = {}) {
+  // floor: Höhe der Hornachse über dem Boden; die Kugel am Rand muss deutlich über den Boden hinausreichen
+  const far = Math.max(outside * Math.max(size.x, size.y), 4 * (floor ?? 0)), hMax = far / 10;
   const axis = (core, end) => gradedEdges({ h0, h, core, hMax, end });
   // z: mit Raum hinter dem Hals (frei stehend) bis die Kugel um (0, 0, apex) auch dort ganz im Gitter liegt
   const ahead = axis(size.z + margin, apex + far + h);
+  const above = axis(size.y + margin, far + h);
   const sol = solveLaplaceGrid({
     top, outer, centre: apex, far,
-    axes: { x: axis(size.x + margin, far + h), y: axis(size.y + margin, far + h), z: back > 0 ? bothSides(axis(back + margin, far + h - apex), ahead) : ahead },
+    axes: { x: axis(size.x + margin, far + h), y: floor ? downTo(axis(size.y + margin, floor + h), floor, above) : above, z: back > 0 ? bothSides(axis(back + margin, far + h - apex), ahead) : ahead },
   });
   const { phi, Q, centres, grid } = sol;
-  const level = Math.max(...rim.map(point => potentialAt(sol, point)));
+  // mit Boden ist die untere Mundkante anders als die obere
+  const edges = floor ? [...rim, ...rim.map(([x, y, z]) => [x, -y, z])] : rim;
+  const level = Math.max(...edges.map(point => potentialAt(sol, point)));
 
   // Achse: φ(z) in den Zellen an der Ecke x = y = 0
   const along = (from, to, value) => {
@@ -171,7 +176,8 @@ export function gridCurve({ top, outer, size, back = 0, rim, centre, apex = cent
     while (i < from.length - 1 && from[i] < value) i++;
     return to[i - 1] + (value - from[i - 1]) / (from[i] - from[i - 1]) * (to[i] - to[i - 1]);
   };
-  const front = centres.z.slice(grid.k0), Z = [0, ...front], F = [0, ...front.map((_, k) => phi[grid.k0 + k])];
+  const row = grid.j0 * grid.nz + grid.k0;   // Säule an der Ecke x = y = 0
+  const front = centres.z.slice(grid.k0), Z = [0, ...front], F = [0, ...front.map((_, k) => phi[row + k])];
   const z1 = along(F, Z, level);
   const levels = Array.from({ length: n + 1 }, (_, k) => k === 0 ? 0 : k === n ? level : along(Z, F, z1 * k / n));
   const half = (level - levels[n - 1]) / 2;
@@ -192,7 +198,7 @@ export function gridCurve({ top, outer, size, back = 0, rim, centre, apex = cent
   const throat = grid.throat.reduce((a, v) => a + v, 0);
   const end = Math.sqrt(Q * (after - before) / (2 * half));
   return {
-    x: [0, ...x, pos], S: [4 * throat, ...S, end],
+    x: [0, ...x, pos], S: [grid.parts * throat, ...S, end],
     radius: endRadius(sol, level, end, { far, solidAngle }),
     cells: phi.length, iterations: sol.iterations,
   };

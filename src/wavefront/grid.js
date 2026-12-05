@@ -1,6 +1,6 @@
 // Rechtwinkliges Gitter mit angeschnittenen Wandzellen: eine angeschnittene Zelle zählt mit ihrem Luftanteil (Volumen und offene
 // Flächen), keine Treppenstufen. Gemeinsam für den Laplace-Löser (laplace.js) und die 3D-Referenz der Studie (validation/wellenfront/fdtd.js).
-// Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse). Die Geometrie ist je Säule (x, z) beschrieben: Luft von der
+// Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse), mit Boden eine Hälfte (y vom Boden an, downTo). Die Geometrie ist je Säule (x, z) beschrieben: Luft von der
 // Mittelebene bis top(x, z) (innen: Horn und alles vor dem Mund; 0: keine, Infinity: ganz offen) und, nur frei stehend, wieder ab
 // outer(x, z) (außen um den Hornkörper; ohne outer: keine). Dazwischen ist fest. Der Hals liegt in der Ebene z = 0.
 
@@ -20,6 +20,18 @@ export function bothSides(behind, ahead) {
   return { edges: [...behind.edges.slice(1).reverse().map(v => -v), ...ahead.edges], inner: ahead.inner, innerLow: -behind.inner };
 }
 
+/**
+ * Höhenachse mit Boden: unter der Mittelebene Kanten wie in below, genau bis zum Boden in der Tiefe depth, darüber wie ahead.
+ * Der Boden ist der Rand des Gitters und damit schallhart; below muss mindestens bis depth reichen.
+ */
+export function downTo(below, depth, ahead) {
+  const edges = below.edges.filter(v => v < depth - 1e-9);
+  // keine sehr dünne Zellschicht am Boden
+  if (edges.length > 1 && depth - edges.at(-1) < 0.5 * (edges.at(-1) - edges.at(-2))) edges.pop();
+  edges.push(depth);
+  return { edges: [...edges.slice(1).reverse().map(v => -v), ...ahead.edges], inner: ahead.inner };
+}
+
 const SUB = 6;   // Stützstellen je Richtung für die Luftanteile angeschnittener Zellen
 
 /** [top, outer] an den Stützstellen (x, z) einer Säulenfläche; xs, zs sind die Stützstellen. */
@@ -33,14 +45,16 @@ const around = (cols, y0, y1) => cols.reduce((sum, [, o]) => sum + 1 - below(o, 
 
 /**
  * @param top, outer  (x, z) ⇒ Höhe (siehe oben)
- * @param axes        { x, y, z } je { edges, inner }; z darf hinter dem Hals beginnen, dann mit einer Kante genau bei 0
+ * @param axes        { x, y, z } je { edges, inner }; z darf hinter dem Hals beginnen, y unter der Mittelebene (am Boden, downTo),
+ *                    dann jeweils mit einer Kante genau bei 0
  * @returns Gitter: offene Flächen (je Zelle die linke, untere, hintere), Luftvolumen V je Zelle, Vin davon innen; k0: erste
- *   Zellschicht vor dem Hals, throat: offene Halsfläche je Zelle dieser Schicht (in Az der Schicht k0 enthalten)
+ *   Zellschicht vor dem Hals, throat: offene Halsfläche je Zelle dieser Schicht (in Az der Schicht k0 enthalten); j0: erste
+ *   Zellschicht über der Mittelebene, parts: wie oft das gerechnete Gebiet im ganzen Horn steckt (4, mit Boden 2)
  */
 export function cutCellGrid({ top, outer, axes }) {
   const ex = axes.x.edges, ey = axes.y.edges, ez = axes.z.edges;
   const nx = ex.length - 1, ny = ey.length - 1, nz = ez.length - 1, n = nx * ny * nz;
-  const k0 = ez.findIndex(e => Math.abs(e) < 1e-12);
+  const k0 = ez.findIndex(e => Math.abs(e) < 1e-12), j0 = ey.findIndex(e => Math.abs(e) < 1e-12);
   const Ax = new Float32Array(n), Ay = new Float32Array(n), Az = new Float32Array(n), V = new Float64Array(n), Vin = new Float64Array(n);
   const throat = new Float32Array(nx * ny);
   const diff = e => Array.from({ length: e.length - 1 }, (_, i) => e[i + 1] - e[i]);
@@ -56,7 +70,9 @@ export function cutCellGrid({ top, outer, axes }) {
       const behind = k === k0 && k > 0 ? columns(top, outer, xs, [-1e-9]) : null;
       const seam = behind && back.map(([, o], s) => [0, Math.max(o, behind[s][1])]);   // außen offen nur, wenn beide Seiten Luft haben
       for (let j = 0; j < ny; j++) {
-        const m = (i * ny + j) * nz + k, y0 = ey[j], y1 = ey[j + 1];
+        const m = (i * ny + j) * nz + k;
+        // das Horn ist oben und unten gleich: unter der Mittelebene gilt der gespiegelte Höhenbereich
+        const under = j < j0, y0 = under ? -ey[j + 1] : ey[j], y1 = under ? -ey[j] : ey[j + 1];
         const volume = dx[i] * dy[j] * dz[k], within = inner(body, y0, y1);
         V[m] = (outer ? Math.min(1, within + around(body, y0, y1)) : within) * volume;
         Vin[m] = within * volume;
@@ -67,7 +83,10 @@ export function cutCellGrid({ top, outer, axes }) {
         } else {
           Az[m] = (outer ? Math.min(1, inner(back, y0, y1) + around(back, y0, y1)) : inner(back, y0, y1)) * dx[i] * dy[j];
         }
-        if (j > 0) Ay[m] = body.reduce((a, [t, o]) => a + (t > y0 || o < y0 ? 1 : 0), 0) / body.length * dx[i] * dz[k];
+        if (j > 0) {
+          const face = Math.abs(ey[j]);
+          Ay[m] = body.reduce((a, [t, o]) => a + (t > face || o < face ? 1 : 0), 0) / body.length * dx[i] * dz[k];
+        }
       }
     }
   }
@@ -83,5 +102,5 @@ export function cutCellGrid({ top, outer, axes }) {
       else if (k > 0 && !(V[m - 1] > 0)) Az[m] = throat[i * ny + j];
     }
   }
-  return { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, V, Vin, throat, k0, axes };
+  return { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, V, Vin, throat, k0, j0, parts: j0 > 0 ? 2 : 4, axes };
 }

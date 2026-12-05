@@ -5,7 +5,7 @@ import { wallPoint } from "../../src/horn-math.js";
 import { areaCurve, mouthLoad } from "../../src/simulation.js";
 import { solveLaplace, energyCurve } from "./laplace.js";
 import { solveLaplaceGrid, volumesBelowGrid, gridCurve } from "../../src/wavefront/laplace.js";
-import { gradedEdges, bothSides } from "../../src/wavefront/grid.js";
+import { gradedEdges, bothSides, downTo } from "../../src/wavefront/grid.js";
 import { hornOf } from "./horn.js";
 
 const at = ({ x, S }, pos) => {
@@ -124,6 +124,29 @@ describe("Laplace-Wellenfronten auf dem rechtwinkligen Gitter", () => {
     }
     expect(mm.x.at(-1) / two.x.at(-1)).toBeCloseTo(1, 1);
     expect(Math.abs(grid.radius / Math.sqrt(grid.S.at(-1) / (2 * Math.PI)) - 1)).toBeLessThan(0.05);
+  }, 120000);
+
+  it("Boden: Höhenachse endet genau am Boden, ohne sehr dünne Schicht", () => {
+    const axis = gradedEdges({ h0: 1, h: 4, core: 40, hMax: 10, end: 60 });
+    const { edges } = downTo(axis, 30, axis);
+    expect(edges[0]).toBe(-30);
+    expect(edges).toContain(0);
+    const steps = edges.slice(1).map((e, i) => e - edges[i]);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(1 - 1e-9);
+    expect(steps[0]).toBeGreaterThanOrEqual(0.5 * steps[1]);
+  });
+
+  // unabhängige Gegenprobe: weit über dem Boden bringt er die Luftmasse des Spiegelbilds im Abstand d = 2H dazu, 1/(Ω·d)
+  it("Boden: halber Raumwinkel, gleiche Halsfläche, zusätzliche Luftmasse wie vom Spiegelbild; darf das Horn nicht schneiden", () => {
+    const input = { ...DESIGN_DEFAULTS, showRaumecke: false, hornShape: "round", openingAngle: 60, L: 300, Lt: 60 };
+    const alone = hornOf(input, engine), floor = hornOf({ ...input, floor: 900 }, engine);
+    expect(floor.solidAngle).toBe(alone.solidAngle / 2);
+    const mass = ({ x, S, radius }) => x.slice(1).reduce((a, v, i) => a + (v - x[i]) * 2 / (S[i] + S[i + 1]), 0) + radius / S.at(-1);
+    const a = gridCurve(alone, { h: 0.016 }), b = gridCurve(floor, { h: 0.016 });
+    expect(b.S[0] / a.S[0]).toBeCloseTo(1, 6);
+    const mirror = 1 / (alone.solidAngle * 1.8);
+    expect(Math.abs(mass(b) - mass(a) - mirror)).toBeLessThan(0.35 * mirror);
+    expect(() => hornOf({ ...input, floor: 20 }, engine)).toThrow(/Boden/);
   }, 120000);
 
   it.each([

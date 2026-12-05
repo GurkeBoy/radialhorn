@@ -9,6 +9,8 @@
 // Frei stehend: keine Schallwand. Fest sind die Wand des Horns (Schale der App, samt Mundflansch) und hinter dem Hals der Treiber als
 // Zylinder (Radialhorn: Treibermaße; sonst wie in der 3D-Ansicht, Ø 4·rt, Länge 2·rt + 10 mm). Außen um den Hornkörper ist Luft:
 //   outer(x, z)  Höhe, ab der dort wieder Luft ist
+// Boden (oder Decke, spiegelbildlich dasselbe): ebene Wand in der Tiefe floor unter der Hornachse, mit jeder Aufstellung kombinierbar.
+// Sie halbiert den Raumwinkel.
 import { makeProfile } from "../horn-math.js";
 import { buildAir, buildShell } from "../bodies.js";
 import { triangulate } from "../horn-mesh.js";
@@ -51,14 +53,14 @@ function highest(triangles) {
 
 /**
  * @param geometry  { s, rt, hMouth, curve, hypexT, fillet, morph, wall?, driver? } wie für die Netze (mm); wall (Wandstärke) und
- *   driver { dw, dh } zählen nur frei stehend
+ *   driver { dw, dh } zählen nur frei stehend; floor: Höhe der Hornachse über dem Boden (ohne: kein Boden)
  * @param mount     "baffle" (Schallwand) | "corner" (Raumecke, nur Radialhorn) | "free" (frei stehend)
- * @returns {{ top, outer?, size: {x, y, z}, back, rim: number[][], centre, apex, solidAngle, rt, profile }}  in m (profile: Rechenwert
+ * @returns {{ top, outer?, floor?, size: {x, y, z}, back, rim: number[][], centre, apex, solidAngle, rt, profile }}  in m (profile: Rechenwert
  *   der App, mm); back: Länge hinter dem Hals, die mitgerechnet wird
  *   apex, solidAngle: Ursprung und Raumwinkel der Abstrahlung weit weg
  *   rim: Punkte [x, y, z] knapp innerhalb der Mundkante; centre: axiale Lage der Schallwand neben dem Horn
  */
-export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall, driver }, mount = "baffle") {
+export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall, driver, floor }, mount = "baffle") {
   const profile = s.round || s.oval ? () => rt : makeProfile(s, rt, hMouth, curve, hypexT, fillet);
   const extent = triangles => {
     let x = 0, y = 0, z = 0;
@@ -77,7 +79,7 @@ export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall,
   const baffled = (x, z) => z >= front(x) ? Infinity : inside(x, z);
 
   let top = corner ? (x, z) => x >= z - apex ? 0 : baffled(x, z) : baffled;
-  let outer = null, size = air, back = 0;
+  let outer = null, size = air, back = 0, bottom = air.y;   // bottom: tiefster Punkt unter der Achse
   if (free) {
     const t = Math.max(wall || 0, MIN_WALL);
     const body = s.mouthFlange ? { ...s, mouthFlange: { ...s.mouthFlange, thickness: Math.max(s.mouthFlange.thickness, MIN_WALL) } } : s;
@@ -87,6 +89,7 @@ export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall,
     const flatDriver = s.round || s.oval || !driver;
     const radius = Math.max(flatDriver ? 2 * rt : driver.dw / 2, rt + t);
     back = flatDriver ? 2 * rt + 10 : driver.dh;
+    bottom = Math.max(reach.y, radius);
     top = (x, z) => z < 0 ? 0 : inside(x, z);
     outer = (x, z) => {
       if (z < 0) return z >= -back && x < radius ? Math.sqrt(radius ** 2 - x ** 2) : 0;
@@ -95,6 +98,8 @@ export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall,
       return Math.max(within, surface(x, Math.max(z, 1e-6)) ?? within);
     };
   }
+
+  if (floor && floor < bottom - 1e-6) throw new Error(`Der Boden schneidet das Horn (tiefster Punkt ${bottom.toFixed(0)} mm unter der Achse)`);
 
   // Mundkante, knapp innen: 2 mm hinter dem Mund oben entlang der Breite, dann an der Seite hinauf. Wie weit die Luft dort zur Seite
   // reicht, wird gesucht – bei steiler Wand endet sie schon deutlich vor der halben Mundbreite.
@@ -112,6 +117,7 @@ export function hornColumns({ s, rt, hMouth, curve, hypexT, fillet, morph, wall,
     top: metres(top), outer: outer ? metres(outer) : undefined,
     size: { x: size.x / 1000, y: size.y / 1000, z: size.z / 1000 }, back: back / 1000,
     rim: rim.map(p => p.map(v => v / 1000)), centre: mouth / 1000, apex: apex / 1000,
-    solidAngle: free ? 4 * Math.PI : corner ? Math.PI : 2 * Math.PI, rt: rt / 1000, profile,
+    solidAngle: (free ? 4 * Math.PI : corner ? Math.PI : 2 * Math.PI) / (floor ? 2 : 1), floor: floor ? floor / 1000 : undefined,
+    rt: rt / 1000, profile,
   };
 }

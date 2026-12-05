@@ -3,7 +3,7 @@
 //   Wände   schallhart; angeschnittene Zellen zählen mit ihrem Luftanteil (Volumen und Flächen), keine Treppenstufen
 //   Hals    ebener Kolben bei z = 0 (überall gleiche Schnelle) mit einem kurzen Puls
 //   Außen   Gitter nach außen gestreckt, am Rand absorbierende Schicht (PML, aufgeteilte Druckanteile)
-// Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse). Die Geometrie ist je Säule (x, z) beschrieben:
+// Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse), mit Boden eine Hälfte. Die Geometrie ist je Säule (x, z) beschrieben:
 // top(x, z) = Höhe der Luft über der Mittelebene (0: fest, Infinity: offen). Ein Lauf liefert alle Frequenzen.
 
 import { cutCellGrid } from "../../src/wavefront/grid.js";
@@ -168,11 +168,11 @@ export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
     let sum = 0;
     for (const m of throat) sum += Az[m] * p[m];
     pRec[step] = sum / area;
-    qRec[step] = 4 * area * v;
+    qRec[step] = grid.parts * area * v;
     if (!Number.isFinite(sum)) throw new Error(`Rechnung instabil bei Schritt ${step}`);
     if (progress && step % 500 === 0) progress(step, steps);
   }
-  return { dt, p: pRec, q: qRec, area: 4 * area, dz0: dz[k0] };
+  return { dt, p: pRec, q: qRec, area: grid.parts * area, dz0: dz[k0] };
 }
 
 /**

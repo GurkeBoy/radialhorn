@@ -1,6 +1,6 @@
 // 3D-Referenz für ein Horn aus horn.js: Gitter (fdtd.js) und Lauf.
 import { axisEdges, buildGrid, simulatePulse, impedanceFrom } from "./fdtd.js";
-import { bothSides } from "../../src/wavefront/grid.js";
+import { bothSides, downTo } from "../../src/wavefront/grid.js";
 
 /**
  * Gitter und Lauf: h = Zellgröße am Horn [m], far = Strecke bis zur absorbierenden Schicht [m].
@@ -11,6 +11,8 @@ export function hornImpedance(horn, freqs, { c, rho }, { h = 0.008, margin = 0.1
   const axis = size => axisEdges({ core: size + margin, h, far, hMax });
   const axes = Object.fromEntries(Object.entries(horn.size).map(([key, size]) => [key, axis(size)]));
   if (horn.back > 0) axes.z = bothSides(axis(horn.back), axes.z);   // frei stehend: auch hinter dem Hals rechnen
+  // Boden: schallharter Rand unter der Achse, ohne absorbierende Schicht
+  if (horn.floor) axes.y = downTo(axisEdges({ core: horn.size.y + margin, h, far: horn.floor, hMax, pml: 0 }), horn.floor, axes.y);
   const t = performance.now();
   const grid = buildGrid({ top: horn.top, outer: horn.outer, axes, c });
   const record = simulatePulse(grid, { c, rho, duration, fMax });
