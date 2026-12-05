@@ -2,6 +2,10 @@
 
 React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mit Traktrix-Eingang. Lautsprecher-Horn-Design-Tool für den Eigenbau.
 
+## Laufende Arbeit: Etappenrechnung
+
+Sagt der Nutzer „lass uns an den Etappen weitermachen“ (oder ähnlich): **`validation/wellenfront/etappen/README.md` lesen und dem Ablauf dort folgen.** Liegt die Datei nicht vor, erst `git fetch` und `git switch feature/wellenfront-app`.
+
 ## Befehle
 
 | | |
