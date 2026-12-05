@@ -4,17 +4,12 @@
 // „angenommen“ und „berechnet“ rechnen mit den Funktionen der App. Der Treiber ist wählbar, weil die Abweichung in dB von ihm abhängt.
 import { readFileSync, writeFileSync } from "node:fs";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
-import { airAt, driverSI, areaCurve, driverResponse, simulate, SOLID_ANGLE, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
+import { areaCurve, simulate } from "../../src/simulation.js";
 import { wavefrontCurve } from "../../src/wavefront/engine.js";
 import { hornOf } from "./horn.js";
 import { CASES } from "./faelle3d.js";
+import { AIR, DRIVERS, siDriver, spaceOf, splFromThroat } from "./treiber.js";
 
-const AIR = airAt(20);
-const DRIVERS = {
-  "wie die Vergleiche": { ...PLACEHOLDER_DRIVER, Sd: 60 },
-  "schwacher Antrieb": { ...PLACEHOLDER_DRIVER, Sd: 60, Bl: PLACEHOLDER_DRIVER.Bl / 2 },
-  "Konus am Horn": { Re: 6, Le: 0.5, Bl: 8, mass: 15, massIs: "Mmd", Cms: 600, Rms: 1.5, Sd: 200, Vtc: 150, Atc: 0, Vrc: 5000 },
-};
 const references = JSON.parse(readFileSync(new URL("./referenzen.json", import.meta.url), "utf8"));
 
 const result = { f: null, drivers: {}, cases: Object.keys(references) };
@@ -22,7 +17,7 @@ const curves = {};
 for (const [name, ref] of Object.entries(references)) {
   const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] };
   const horn = hornOf(input), { s, profile, g } = horn, rt = input.throatDiam / 2;
-  const space = Object.keys(SOLID_ANGLE).find(k => Math.abs(SOLID_ANGLE[k] - horn.solidAngle) < 1e-9);
+  const space = spaceOf(horn.solidAngle);
   const mount = input.mount ?? (input.showRaumecke && !s.round && !s.oval ? "corner" : "baffle");
   const wave = wavefrontCurve({ s, rt, hMouth: input.hMouth, curve: input.curve, hypexT: input.hypexT, fillet: g.fillet, morph: g.morph, wall: g.wall, driver: { dw: input.dw, dh: input.dh } }, mount);
   curves[name] = { space, angenommen: areaCurve(s, rt, profile, undefined, g.morph), berechnet: wave };
@@ -30,14 +25,10 @@ for (const [name, ref] of Object.entries(references)) {
 }
 
 for (const [label, values] of Object.entries(DRIVERS)) {
-  const driver = driverSI(values, AIR.rho), cases = {};
+  const driver = siDriver(values), cases = {};
   for (const [name, ref] of Object.entries(references)) {
     const { space, angenommen, berechnet } = curves[name];
-    const truth = ref.f.map((f, i) => {
-      const z = { re: ref.z[i][0], im: ref.z[i][1] };
-      const { uMouth: u } = driverResponse(driver, AIR, f, z, { re: 1, im: 0 }, 2.83);
-      return 20 * Math.log10(Math.sqrt(Math.max(z.re, 1e-12) * AIR.rho * AIR.c / SOLID_ANGLE[space]) * Math.hypot(u.re, u.im) / 20e-6);
-    });
+    const truth = splFromThroat(driver, ref.f, ref.z, space);
     const run = curve => simulate({ curve, air: AIR, driver, mouth: space, freqs: ref.f }).spl;
     const [a, b] = [run(angenommen), run(berechnet)];
     cases[name] = { ref: truth, angenommen: a, berechnet: b };

@@ -1,7 +1,7 @@
 // 3D-Referenz: lineare Akustik im Zeitbereich (versetztes Gitter, finite Volumen) auf einem rechtwinkligen Gitter, ohne jede Annahme
 // über Wellenfronten oder Mundabstrahlung. Nur für die Studie, nicht Teil der App. SI-Einheiten, e^{+jωt}.
 //   Wände   schallhart; angeschnittene Zellen zählen mit ihrem Luftanteil (Volumen und Flächen), keine Treppenstufen
-//   Hals    ebener Kolben bei z = 0 (überall gleiche Schnelle) mit einem kurzen Puls
+//   Hals    Kolben bei z = 0 (überall gleiche Schnelle) mit einem kurzen Puls; wahlweise zeitversetzt je Halszelle (gekrümmte Front)
 //   Außen   Gitter nach außen gestreckt, am Rand absorbierende Schicht (PML, aufgeteilte Druckanteile)
 // Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse), mit Boden eine Hälfte. Die Geometrie ist je Säule (x, z) beschrieben:
 // top(x, z) = Höhe der Luft über der Mittelebene (0: fest, Infinity: offen). Ein Lauf liefert alle Frequenzen.
@@ -124,9 +124,11 @@ function updatePressures({ nx, ny, nz, Ax, Ay, Az, invV, px, py, pz, p, ux, uy, 
  * @param grid      aus buildGrid
  * @param duration  Rechenzeit [s]
  * @param fMax      höchste Frequenz, die der Puls anregen soll [Hz]
+ * @param delay     (x, y) ⇒ Verzögerung der Halszelle mit diesem Mittelpunkt [s, ≥ 0]; ohne: ebene Front. p ist dann das um die
+ *   Verzögerungen zurückgeschobene Flächenmittel, so dass p·q* die abgegebene Leistung bleibt
  * @returns {{ dt, p: Float64Array, q: Float64Array, area, dz0 }}  q: Volumenfluss des ganzen Horns zur halben Zeit davor
  */
-export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
+export function simulatePulse(grid, { c, rho, duration, fMax, delay, progress }) {
   const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, invV, dt, axes, k0 } = grid;
   const n = nx * ny * nz;
   const px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n), p = new Float64Array(n);
@@ -138,11 +140,16 @@ export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
   const K = rho * c * c;
 
   // Hals: offene Flächen in der Ebene z = 0
-  const throat = [];
+  const throat = [], delays = [];
   let area = 0;
+  const middle = (edges, i) => (edges[i] + edges[i + 1]) / 2;
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
     const m = (i * ny + j) * nz + k0;
-    if (grid.throat[i * ny + j] > 0) { throat.push(m); area += grid.throat[i * ny + j]; }
+    if (grid.throat[i * ny + j] > 0) {
+      throat.push(m);
+      area += grid.throat[i * ny + j];
+      delays.push(delay ? delay(middle(axes.x.edges, i), middle(axes.y.edges, j)) : 0);
+    }
   }
 
   // Ableitung eines Gaußpulses, Schwerpunkt bei fMax/3
@@ -160,14 +167,20 @@ export function simulatePulse(grid, { c, rho, duration, fMax, progress }) {
   const steps = Math.ceil(duration / dt), pRec = new Float64Array(steps), qRec = new Float64Array(steps);
   for (let step = 0; step < steps; step++) {
     updateVelocities(state);
-    const v = velocity((step + 0.5) * dt);
-    for (const m of throat) uz[m] = v;
+    const t = (step + 0.5) * dt, v = velocity(t);
+    for (let n = 0; n < throat.length; n++) uz[throat[n]] = delays[n] ? velocity(t - delays[n]) : v;
 
     updatePressures(state);
 
+    // Druck jeder Halszelle um ihre Verzögerung zurückschieben (zwischen zwei Zeitschritten linear verteilt)
     let sum = 0;
-    for (const m of throat) sum += Az[m] * p[m];
-    pRec[step] = sum / area;
+    for (let n = 0; n < throat.length; n++) {
+      const m = throat[n], value = Az[m] * p[m] / area, shift = delays[n] / dt;
+      const whole = Math.floor(shift), part = shift - whole, at = step - whole;
+      sum += value;
+      if (at >= 0) pRec[at] += (1 - part) * value;
+      if (part > 0 && at >= 1) pRec[at - 1] += part * value;
+    }
     qRec[step] = grid.parts * area * v;
     if (!Number.isFinite(sum)) throw new Error(`Rechnung instabil bei Schritt ${step}`);
     if (progress && step % 500 === 0) progress(step, steps);

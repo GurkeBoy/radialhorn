@@ -2,6 +2,10 @@
 
 React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mit Traktrix-Eingang. Lautsprecher-Horn-Design-Tool für den Eigenbau.
 
+## Laufende Arbeit: Etappenrechnung
+
+Sagt der Nutzer „lass uns an den Etappen weitermachen“ (oder ähnlich): **`validation/wellenfront/etappen/README.md` lesen und dem Ablauf dort folgen.** Liegt die Datei nicht vor, erst `git fetch` und `git switch feature/wellenfront-app`.
+
 ## Befehle
 
 | | |
@@ -15,6 +19,7 @@ React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mi
 | `npm run wellenfront` | Empfindlichkeit des Frequenzgangs auf die Wellenfront-Form (Konsolenausgabe) |
 | `npm run wellenfront:laplace` | App-S(x) und gerechnete Wellenfronten gegen eine Helmholtz-Referenz, runde Hörner (≈ 1 min, Konsole, `validation/wellenfront/fronten.svg`) |
 | `npm run wellenfront:3d -- <Fall>` | Radial, oval, rechteckig, auch frei stehend (`frei-*`): App- und 3D-Flächenkurve gegen eine 3D-Wellenrechnung (Minuten je Fall, Konsole; `FAR=2` verdoppelt den Außenraum) |
+| `npm run etappen` | 3D-Referenz bis 6 kHz in Etappen (zusammen ≈ 25 h, jederzeit abbrechbar); Auswertung: `npm run etappen:auswerten`. **Vorher `validation/wellenfront/etappen/README.md` lesen** (Kriterien, Stand, nächste Schritte) |
 
 Vor jedem Commit: `npm run lint` und `npm test` grün. Dasselbe prüft die CI bei jedem Push auf `master` und jedem PR (`.github/workflows/ci.yml`, Ubuntu, Node 24).
 
@@ -87,7 +92,7 @@ validation/                — Prüfcode und Referenzdaten außerhalb der App (R
                              hornresp-<Fall>.csv (Referenzdaten mit Herkunftskopf), hornresp.test.js, referenz.js → referenz.md,
                              import.js (Export → Referenzdatei)
   wellenfront/               — Studie zu den Wellenfronten: 3D-Referenz (fdtd.js, vergleich3d.js, Fälle: faelle3d.js), unsicherheit.js
-                             (erzeugt das Unsicherheitsband aus referenzen.json)
+                             (erzeugt das Unsicherheitsband aus referenzen.json), etappen/ (Referenz bis 6 kHz in Etappen, README.md dort)
 ```
 
 ## Architektur
