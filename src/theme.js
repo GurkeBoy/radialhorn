@@ -77,6 +77,8 @@ export const COLOR = {
   spl:          "#7fb4ce",               // Frequenzgang: Schalldruckpegel
   imp:          "#9ea6d0",               // Frequenzgang: elektrische Impedanz
   phase:        "#79a2b6",               // Frequenzgang: Phase des Schalldrucks
+  splMost:      "rgba(127,180,206,0.26)", // Frequenzgang: Unsicherheitsband, 9 von 10 (liegt über splWorst)
+  splWorst:     "rgba(127,180,206,0.14)", // Frequenzgang: Unsicherheitsband, größte beobachtete Abweichung
   fill1D:       "rgba(252,165,165,0.06)", // Frequenzgang: Bereich, in dem das 1D-Modell unsicher ist
 };
 

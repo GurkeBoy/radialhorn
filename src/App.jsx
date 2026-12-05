@@ -17,6 +17,8 @@ import { OVAL_RIM_MODES } from "./oval.js";
 import { MOUTH_HOLE_MODES } from "./mouth-flange.js";
 import { Ansicht3D } from "./components/Ansicht3D.jsx";
 import { Frequenzgang } from "./components/Frequenzgang.jsx";
+import { uncertaintyGap } from "./uncertainty.js";
+import { UNCERTAINTY_HORNS } from "./uncertainty-data.js";
 import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes, useWavefront } from "./hooks.js";
 import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
@@ -82,6 +84,7 @@ export default function App() {
   const mouth = simMouth === "auto" ? (radial && showRaumecke ? "pi" : "2pi") : simMouth;   // Raumecke hat nur das Radialhorn
   const [simPhase,        setSimPhase]        = usePersistentState("simPhase", false);
   const [simNoDelay,      setSimNoDelay]      = usePersistentState("simNoDelay", false);
+  const [simBand,         setSimBand]         = usePersistentState("simBand", false);
   const setDriverValue = key => v => set.driver(d => ({ ...d, [key]: v }));
   // L beginnt mit Raumecke an der Hut-Spitze, ohne am Flansch (dh + dw/2 davor): beim
   // Umschalten wird L mit umgerechnet, das Horn bleibt dasselbe
@@ -175,6 +178,7 @@ export default function App() {
   const wave = useWavefront(waveInput);
   const simWave = wave?.curve ?? null;
   const radiation = wantWave ? waveMouth : p.mouth;   // Raumwinkel des Frequenzgangs
+  const bandGap = uncertaintyGap({ vanes: Boolean(vanes?.ok), mouth: radiation });   // warum es kein Unsicherheitsband gibt
   // 1D-Simulation (Webster, Transfermatrizen) – nur bei eingeschaltetem Frequenzgang, im Web Worker
   // (useSimulation): beim Ziehen folgt die Kurve laufend, der Haupt-Thread zeichnet nur. S(x) hängt
   // nur an der Geometrie (geoKey aus den Versionen der Stufen): Treiber, Abstrahlung und Temperatur
@@ -432,6 +436,8 @@ export default function App() {
             </Group>}
             <Slider label={t("sim.temperature")} value={simTemp} min={-10} max={40} step={1} unit="°C" onChange={set.simTemp} />
             <Toggle label={t("sim.showPhase")} checked={simPhase} onChange={setSimPhase} />
+            <Toggle label={t("sim.band")} checked={simBand} onChange={setSimBand} info={t("sim.bandInfo", { n: UNCERTAINTY_HORNS })} />
+            {simBand && bandGap && <Note>{t("sim.bandNone." + bandGap)}</Note>}
             {simPhase && <Toggle label={t("sim.removeDelay")} checked={simNoDelay} onChange={setSimNoDelay}
               info={sim && t("sim.delayHint", {
                 ms: (sim.delay * 1e3).toLocaleString(LANGUAGES[lang].locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
@@ -512,7 +518,7 @@ export default function App() {
             <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} shell={shellOuter?.v} flange={flange} mouthFlange={mouthFlange} />
           </ViewPanel>}
           {sim && <ViewPanel flex={1}>
-            <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={radiation} computed={sim.computed} pending={wantWave && !wave} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} />
+            <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={radiation} computed={sim.computed} pending={wantWave && !wave} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} band={simBand && !bandGap} />
           </ViewPanel>}
         </div>}
       </div>

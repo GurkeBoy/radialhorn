@@ -51,6 +51,7 @@ src/
   wavefront/               — berechnete Wellenfronten (wählbar): grid.js (Gitter mit angeschnittenen Zellen), columns.js (Horn als
                              Luft/fest je Säule aus dem Luftkörper, frei stehend auch aus der Schale), laplace.js (Löser, energietreue Flächenkurve, Abschlussradius),
                              engine.js (Rechenkern), wavefront.worker.js (Web Worker, useWavefront in hooks.js)
+  uncertainty.js           — Unsicherheitsband des Frequenzgangs (uncertaintyBand, uncertaintyGap); Daten: uncertainty-data.js (erzeugt)
   flange-ribs.js           — Stützrippen am Flansch: Schnitt mit dem Außenkörper, ein geschlossener Körper je Rippe, Überlapp für das Volumen
   wall-advice.js           — Wandstärke-Empfehlung: Plattenmechanik (Kasten mit starren Ecken), Werkstoffe, Ampel; rein funktional
   theme.js                 — Farben (UI, COLOR), Schrift, SVG-Stile, Raumecken-Strichmuster, GLOBAL_CSS
@@ -85,6 +86,8 @@ validation/                — Prüfcode und Referenzdaten außerhalb der App (R
   hornresp/                — Abgleich mit Hornresp: faelle.js (Fälle, einzige Quelle), modell.js (Hornresp-Konventionen),
                              hornresp-<Fall>.csv (Referenzdaten mit Herkunftskopf), hornresp.test.js, referenz.js → referenz.md,
                              import.js (Export → Referenzdatei)
+  wellenfront/               — Studie zu den Wellenfronten: 3D-Referenz (fdtd.js, vergleich3d.js, Fälle: faelle3d.js), unsicherheit.js
+                             (erzeugt das Unsicherheitsband aus referenzen.json)
 ```
 
 ## Architektur
@@ -241,6 +244,14 @@ Einstellung `areaMethod`: `assumed` (Standard, Kreis- bzw. Kugelbögen wie oben)
 - **Nicht umgestellt:** Kennwerte (Mundfläche, Grenzfrequenzen), Wandstärke-Empfehlung. Das PDF-Datenblatt enthält keine Flächenkurve.
 - **Lamellen:** nicht modelliert – mit Lamellen bleibt es bei den angenommenen Fronten (Hinweis).
 
+## Unsicherheitsband
+
+Schalter „Unsicherheitsband“ in der Karte „Simulation“ (Einstellung `simBand`, Standard aus; nur Anzeige – nicht in der Projektdatei, nicht im CSV). Es zeigt um den SPL, wie weit die 1D-Rechnung bei **anderen** Hörnern von der 3D-Wellenrechnung lag: innen 9 von 10, außen die größte beobachtete Abweichung, getrennt für „Angenommen“ und „Berechnet“ (es folgt dem angezeigten Ergebnis). **Eine Erfahrung, keine Fehlergrenze für das eigene Horn und kein Vergleich mit einer Messung.**
+
+- **Daten** (`uncertainty-data.js`, erzeugt, nicht von Hand ändern): `node validation/wellenfront/unsicherheit.js --app` aus 30 gespeicherten Referenzen (`referenzen.json`: je Fall Zellgröße, Frequenzen, Impedanz am Hals; Fälle in `faelle3d.js`). Je Frequenz der ungünstigste von drei Treibern, dann über etwa eine Terz geglättet (Maximum, dann Mittel – nie unter dem Einzelwert). Ein Teil der Hörner diente der Entwicklung (eher zu günstig).
+- **Bereich:** 100 Hz bis 3 kHz (so weit reichen die Referenzen); außerhalb kein Band. **Kein Band** mit Lamellen und für π/2 (`uncertaintyGap`, Hinweis in der Karte).
+- Nach Änderungen an Flächenkurve, Mundabschluss oder Lösern die Daten neu erzeugen. Die Referenzen selbst bleiben gültig, solange sich Geometrie und Wandmodell nicht ändern.
+
 ## Koordinatensysteme
 
 - **Draufsicht:** z-Achse vertikal (Treiber oben bei z = 0, Mund unten), x horizontal symmetrisch. `toX(x) = cx + x·scale`, `toY(z) = topOffset + (z − zMin)·scale`.
@@ -378,6 +389,7 @@ Strichpunktlinie `raumDash(scale)`: Strich 75 / Lücke 10 / Punkt 5 / Lücke 10 
 - `round-mesh.test.js` – Körper des runden Horns: Luft und Schale (bündig, Flansch, Rippen, Randverrundung) geschlossen und gleichsinnig, Volumen gegen die Rotation des Profils, Mundkappe auf der Kugel, Wandstärke senkrecht, Auflösung, alle Rippen gleich lang
 - `round-horn.test.js` – rundes Horn im Zusammenspiel: Geometrie-Kern, Wandstärke (Membranformel, Skalierung), Simulation, Volumen, 3D-Puffer, DXF, PDF, Projektdatei
 - `wavefront/engine.test.js` – berechnete Wellenfronten in der App: Kurve mit Abschluss, Zwischenspeicher, Fehler als Ergebnis, Simulation gegen Handrechnung mit `mouthLoad`
+- `uncertainty.test.js` – Unsicherheitsband: Bereich 100 Hz – 3 kHz, Werte positiv und „größte“ ≥ „9 von 10“, wann es keines gibt
 - `validation/wellenfront/laplace-grid.test.js` – 3D-Löser: Gitterachse, Kanal exakt, `mouthLoad`, offenes Rohr (Mündungskorrektur in der Schallwand und frei), frei stehende Geometrie, Raumecke, rundes Horn gegen die 2D-Rechnung, alle Bauformen
 - `export/step-fuse.test.js` – Rippen im STEP vereinen mit OpenCascade-Wasm in Node: vier Rippen + Horn → ein gültiger Körper (BRepCheck), Volumen zwischen Horn und Summe, Dateiname im Kopf, ohne Rippen unverändert, kein STEP wirft
 - `export/*.test.js` – B-Spline (Interpolation, Knotenvektor, Fläche durch Gitter, Pol), STEP (geschlossen, gegenläufige Kanten, Euler-Poincaré in 23 Fällen Luftvolumen/Schale/runder Throat/gerundete Kanten/Flansch – jede Bohrung erhöht das Geschlecht um 1, Flansch: Bohrungen und Rand als Zylinder mit Richtung, Rück-/Vorderseite mit Löchern, Mund als Zylinder um den Fokus, Kreiserkennung `circleOf`, Throat-Ring mit Loch, T-Stoß geteilt, Regelfläche mit Kantenparametern, Throat-Kreis eben, Rundungsstreifen enden mit dem Übergang, Kantenstreifen nach außen gewölbt, r = t ohne Splitterflächen, Normalen nach außen, Referenzen, Zahlenformat), DXF (Struktur, Entities je Layer, lückenlose Verrundung, Flansch), PDF (Kennwerte, Maßstab, Layer, englisches Datenblatt)
