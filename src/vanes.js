@@ -16,6 +16,7 @@
 //
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { surfaceTriangles } from "./flange-ribs.js";
+import { plateBody, plateOutline, plateArea, heightsAt, volumeOf } from "./plate-body.js";
 import { wavefrontAtAxis } from "./horn-math.js";
 
 export const VANE_START_MODES = ["z", "channel"];
@@ -30,7 +31,6 @@ export const VANE_SAMPLES = 32;       // Stützstellen entlang der Lamelle
 const EMBED_MAX = 3;           // Eintauchtiefe in die Wand, höchstens [mm]
 const EMBED_NO_WALL = 0.2;    // Eintauchtiefe ohne Wand [mm]
 const EMBED_FRACTION = 0.4;    // … und höchstens dieser Anteil der Wandstärke
-const SAME_NORMAL = 1e-9;      // Normalen gelten als gleich (ebene Fläche)
 export const AUTO_MAX_STAGES = 4;   // Obergrenze der Stufen bei „automatisch“ (aus 1 Lamelle werden dann 31)
 const BISECTIONS = 60;
 const LIMIT_TOLERANCE = 0.5;   // so weit darf ein Maß außerhalb des Bereichs liegen, ohne dass eine Begrenzung gemeldet wird [mm]
@@ -290,69 +290,8 @@ function tapered(path, t, startL, endL) {
   return { path: pts.map(q => q.p), widths, length: Math.min(ls || Infinity, le || Infinity) };
 }
 
-/** Normalen der Mittellinie (senkrecht zur Tangente, nach +x), aus den Nachbarpunkten; Länge 1. */
-function pathNormals(path) {
-  return path.map((_, k) => {
-    const a = path[Math.max(0, k - 1)], b = path[Math.min(path.length - 1, k + 1)];
-    const tx = b[0] - a[0], tz = b[1] - a[1], len = Math.hypot(tx, tz) || 1;
-    return [tz / len, -tx / len];
-  });
-}
-
 /** Umriss der Lamelle in der Draufsicht: die beiden Seitenlinien (±Dicke/2 senkrecht zur Mittellinie) [[x, z], …]; thickness: Zahl oder Dicke je Punkt. */
-export function vaneOutline(path, thickness) {
-  const n = pathNormals(path), h = k => (Array.isArray(thickness) ? thickness[k] : thickness) / 2;
-  return {
-    left: path.map(([x, z], k) => [x - h(k) * n[k][0], z - h(k) * n[k][1]]),
-    right: path.map(([x, z], k) => [x + h(k) * n[k][0], z + h(k) * n[k][1]]),
-  };
-}
-
-/**
- * Höchste und tiefste Höhe des Luftkanals über dem Punkt (x, z): senkrechter Strahl gegen die Dreiecke (Beleg: die
- * Dreiecke von Deckel und Boden; senkrechte Wände zählen nicht). Null, wenn der Punkt nicht über dem Kanal liegt.
- */
-function heightsAt(tris, x, z) {
-  let top = -Infinity, bottom = Infinity;
-  const eps = 1e-9;
-  for (const [A, B, C] of tris) {
-    if ((x < A[0] - eps && x < B[0] - eps && x < C[0] - eps) || (x > A[0] + eps && x > B[0] + eps && x > C[0] + eps)) continue;
-    if ((z < A[2] - eps && z < B[2] - eps && z < C[2] - eps) || (z > A[2] + eps && z > B[2] + eps && z > C[2] + eps)) continue;
-    const d = (B[2] - C[2]) * (A[0] - C[0]) + (C[0] - B[0]) * (A[2] - C[2]);
-    if (Math.abs(d) < 1e-12) continue;
-    const l1 = ((B[2] - C[2]) * (x - C[0]) + (C[0] - B[0]) * (z - C[2])) / d;
-    const l2 = ((C[2] - A[2]) * (x - C[0]) + (A[0] - C[0]) * (z - C[2])) / d;
-    const l3 = 1 - l1 - l2;
-    if (l1 < -eps || l2 < -eps || l3 < -eps) continue;
-    const h = l1 * A[1] + l2 * B[1] + l3 * C[1];
-    top = Math.max(top, h);
-    bottom = Math.min(bottom, h);
-  }
-  return top === -Infinity ? null : { top, bottom };
-}
-
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const crossOf = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
-/** Dreieck so drehen, dass seine Normale in Richtung dir zeigt; entartete (Fläche 0) entfallen. */
-function oriented(a, b, c, dir) {
-  const n = crossOf(sub(b, a), sub(c, a));
-  if (Math.hypot(...n) < 1e-12) return [];
-  return [n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] >= 0 ? [a, b, c] : [a, c, b]];
-}
-
-/** Viereck a, b, c, d (in Umlaufreihenfolge) als zwei Dreiecke, nach dir orientiert. */
-const quad = (a, b, c, d, dir) => [...oriented(a, b, c, dir), ...oriented(a, c, d, dir)];
-
-/** Rauminhalt eines geschlossenen, nach außen orientierten Dreiecksnetzes. */
-function volumeOf(tris) {
-  let v = 0;
-  for (const [a, b, c] of tris) {
-    const n = crossOf(b, c);
-    v += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
-  }
-  return v;
-}
+export const vaneOutline = plateOutline;
 
 /**
  * Lamellen als eigene geschlossene Körper.
@@ -390,52 +329,11 @@ export function vaneBodies(s, airTris, vanes, wall) {
     }
 
     const widths = vanes.widths?.[i] ?? path.map(() => t);
-    const { left, right } = vaneOutline(path, widths), norms = pathNormals(path);
-    const corner = (side, k) => [side[k][0], 0, side[k][1]];
-    const at = (side, k, h) => { const p = corner(side, k); p[1] = h; return p; };
-    const rowsP = rows.map((r, k) => ({ top: at(right, k, r.top), bottom: at(right, k, r.bottom) }));
-    const rowsM = rows.map((r, k) => ({ top: at(left, k, r.top), bottom: at(left, k, r.bottom) }));
-    const up = [0, 1, 0], down = [0, -1, 0];
-    const K = path.length - 1, same = k => Math.hypot(norms[k][0] - norms[k + 1][0], norms[k][1] - norms[k + 1][1]) < SAME_NORMAL;
-
-    // Seitenflächen: aufeinanderfolgende Stücke mit gleicher Richtung bilden eine ebene Fläche
-    const side = (rowsS, dirOf, line) => {
-      const faces = [];
-      let current = null;
-      const heading = k => { const dx = line[k + 1][0] - line[k][0], dz = line[k + 1][1] - line[k][1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
-      for (let k = 0; k < K; k++) {
-        const a = rowsS[k], b = rowsS[k + 1], tris = quad(a.bottom, b.bottom, b.top, a.top, dirOf(k));
-        const [h0, h1] = k ? [heading(k - 1), heading(k)] : [[0, 0], [1, 1]];
-        if (current && Math.hypot(h0[0] - h1[0], h0[1] - h1[1]) < SAME_NORMAL) current.push(...tris);
-        else faces.push(current = tris);
-      }
-      return faces;
-    };
-    const faceDir = sign => k => [sign * (norms[k][0] + norms[k + 1][0]), 0, sign * (norms[k][1] + norms[k + 1][1])];
-    // Deckel und Boden: Viereck, wenn die Normalen gleich sind (eben), sonst zwei Dreiecke
-    const lid = (key, dir) => {
-      const faces = [];
-      for (let k = 0; k < K; k++) {
-        const a = [rowsP[k][key], rowsP[k + 1][key], rowsM[k + 1][key], rowsM[k][key]];
-        if (same(k)) faces.push(quad(...a, dir));
-        else faces.push(oriented(a[0], a[1], a[2], dir), oriented(a[0], a[2], a[3], dir));
-      }
-      return faces;
-    };
-    const cap = (k, dir) => quad(rowsP[k].bottom, rowsM[k].bottom, rowsM[k].top, rowsP[k].top, dir);
-    const tangent = k => { const a = path[Math.max(0, k - 1)], b = path[Math.min(K, k + 1)]; return [b[0] - a[0], 0, b[1] - a[1]]; };
-
-    const faces = [
-      ...side(rowsP, faceDir(1), right), ...side(rowsM, faceDir(-1), left),
-      ...lid("top", up), ...lid("bottom", down),
-      cap(0, tangent(0).map(v => -v)), cap(K, tangent(K)),
-    ].filter(f => f.length);
-    const triangles = faces.flat();
+    const { triangles, faces } = plateBody(path, widths, rows);
     surfaces.push({ name: `vane${i}`, section: "lamellen", oriented: true, rib: true, vane: true, triangles, faces });
 
     // Überlapp: 2e über die Grundfläche; Rest des Körpers liegt im Luftkanal
-    let area = 0;   // Grundfläche der Lamelle in der Draufsicht (Länge × Dicke, mit Spitzen)
-    for (let k = 0; k < K; k++) area += Math.hypot(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1]) * (widths[k] + widths[k + 1]) / 2;
+    const area = plateArea(path, widths);   // Grundfläche der Lamelle in der Draufsicht (Länge × Dicke, mit Spitzen)
     overlap += area * 2 * e;
     cavity += volumeOf(triangles) - area * 2 * e;
   });

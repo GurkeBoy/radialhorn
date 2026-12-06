@@ -10,6 +10,7 @@ import { createHornMath, computeFillet, computeFilletClothoid, makeProfile, thro
 import { shellPlanOutline, shellProfileOutline } from "./horn-mesh.js";
 import { layoutFlange, layoutMouthFlange } from "./bodies.js";
 import { resolveVanes } from "./vanes.js";
+import { resolveWallRibs } from "./wall-ribs.js";
 import { linspace } from "./utils.js";
 import { ovalSolution, ovalAxisSpec } from "./oval.js";
 import { ovalShellOutline } from "./oval-mesh.js";
@@ -52,6 +53,13 @@ export const GEOMETRY_KEYS = [
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
+  "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap",
+  "wallRibLongOn", "wallRibLongCount", "wallRibLongStartMode", "wallRibLongStart", "wallRibLongEndMode", "wallRibLongEnd",
+  "wallRibSplitOn", "wallRibSplitZ", "wallRibSplitInto", "wallRibSplitLength",
+  "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth",
+  "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes",
+  "wallRibFlankHeight", "wallRibFlankLongOn", "wallRibFlankLongCount", "wallRibFlankLongStartMode", "wallRibFlankLongStart", "wallRibFlankLongEndMode", "wallRibFlankLongEnd", "wallRibFlankCrossOn", "wallRibFlankCrossMode", "wallRibFlankCrossCount", "wallRibFlankCrossFrom", "wallRibFlankCrossTo", "wallRibConnectOn", "wallRibCornerR",
+  "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape",
   "mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD",
 ];
 
@@ -71,12 +79,51 @@ const flangeSpec = (p, fallback) => ({
   round: p.roundOn ? p.roundR : 0,
 });
 
+/**
+ * Vorgabe der Wandrippen (wall-ribs.js, resolveWallRibs) aus den Reglerwerten. Höhenbegrenzung ohne eigenen Wert: die halbe
+ * Mundhöhe außen (hMouth/2 + Wand) – so steht das Horn weiter auf der Mundkante des Bodens.
+ */
+export const wallRibSpec = (p, wall) => ({
+  side: p.wallRibSide, thickness: p.wallRibThickness, height: p.wallRibHeight, ramps: {
+    long: { start: p.wallRibLongRampStartOn ? p.wallRibLongRampStart : 0, end: p.wallRibLongRampEndOn ? p.wallRibLongRampEnd : 0, through: p.wallRibLongRampThrough, shape: p.wallRibLongRampShape },
+    cross: { start: p.wallRibCrossRampStartOn ? p.wallRibCrossRampStart : 0, end: p.wallRibCrossRampEndOn ? p.wallRibCrossRampEnd : 0, through: p.wallRibCrossRampThrough, shape: p.wallRibCrossRampShape },
+  },
+  cap: p.wallRibCapOn ? p.wallRibCap ?? p.hMouth / 2 + wall : null,
+  long: p.wallRibLongOn ? {
+    count: p.wallRibLongCount, start: { mode: p.wallRibLongStartMode, value: p.wallRibLongStart }, end: { mode: p.wallRibLongEndMode, value: p.wallRibLongEnd },
+    split: p.wallRibSplitOn ? { z: p.wallRibSplitZ, into: p.wallRibSplitInto, length: p.wallRibSplitLength } : null,
+  } : null,
+  cross: p.wallRibCrossOn ? { count: p.wallRibCrossCount, from: p.wallRibCrossFrom, to: p.wallRibCrossTo, span: p.wallRibCrossSpan } : null,
+  crossBosses: p.wallRibCrossBossOn ? {
+    all: p.wallRibCrossBossAll, ids: p.wallRibCrossBossIds ?? [],
+    boss: { d: p.wallRibCrossBossD, h: p.wallRibCrossBossH, bore: p.wallRibCrossBoreD, depth: p.wallRibCrossBoreDepth },
+  } : null,
+  flank: p.wallRibFlankLongOn || p.wallRibFlankCrossOn || p.wallRibConnectOn ? {
+    height: p.wallRibFlankHeight, corner: p.wallRibCornerR, connect: p.wallRibConnectOn, ramps: {
+      long: { start: p.wallRibFlankLongRampStartOn ? p.wallRibFlankLongRampStart : 0, end: p.wallRibFlankLongRampEndOn ? p.wallRibFlankLongRampEnd : 0, through: p.wallRibFlankLongRampThrough, shape: p.wallRibFlankLongRampShape },
+      cross: { start: p.wallRibFlankCrossRampStartOn ? p.wallRibFlankCrossRampStart : 0, end: p.wallRibFlankCrossRampEndOn ? p.wallRibFlankCrossRampEnd : 0, through: p.wallRibFlankCrossRampThrough, shape: p.wallRibFlankCrossRampShape },
+    },
+    bosses: p.wallRibFlankBossOn ? {
+      all: p.wallRibFlankBossAll, ids: p.wallRibFlankBossIds ?? [],
+      boss: { d: p.wallRibFlankBossD, h: p.wallRibFlankBossH, bore: p.wallRibFlankBoreD, depth: p.wallRibFlankBoreDepth },
+    } : null,
+    long: p.wallRibFlankLongOn ? {
+      count: p.wallRibFlankLongCount, start: { mode: p.wallRibFlankLongStartMode, value: p.wallRibFlankLongStart },
+      end: { mode: p.wallRibFlankLongEndMode, value: p.wallRibFlankLongEnd },
+    } : null,
+    cross: p.wallRibFlankCrossOn ? { mode: p.wallRibFlankCrossMode, count: p.wallRibFlankCrossCount, from: p.wallRibFlankCrossFrom, to: p.wallRibFlankCrossTo } : null,
+  } : null,
+  nodes: (p.wallRibNodes ?? []).map(n => ({
+    rib: n.rib, s: n.s, spokes: n.spokes, mirror: n.mirror, boss: n.boss ? { d: n.bossD, h: n.bossH, bore: n.boreD, depth: n.boreDepth } : null,
+  })),
+});
+
 /** Teilergebnisse mit Version (Objekte, deren Gleichheit nachgelagert zählt). */
-const VERSIONED = ["s", "fillet", "morph", "flange", "mouthFlange", "vanes", "shellOuter", "shellCut"];
+const VERSIONED = ["s", "fillet", "morph", "flange", "mouthFlange", "vanes", "wallRibs", "shellOuter", "shellCut"];
 
 /**
  * Rechenkern mit Zwischenspeichern. compute(params) → { params, values, versions }.
- * values: s, fillet, morph, flange, vanes (Lamellen, aufgelöst), shellOuter (Draufsicht), shellCut (Seitenriss), Grenzen
+ * values: s, fillet, morph, flange, vanes (Lamellen, aufgelöst), wallRibs (Wandrippen, Draufsicht), shellOuter (Draufsicht), shellCut (Seitenriss), Grenzen
  * (LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped – Längen wie angezeigt,
  * mit Raumecke ab der Hut-Spitze, ohne ab dem Flansch; s rechnet intern immer ab der Hut-Spitze), warnings, wall, edge.
  * versions: je Eintrag aus VERSIONED, eindeutig über Kerne hinweg.
@@ -117,7 +164,7 @@ export function createGeometryEngine() {
     const zShell = flange.value ? flange.value.thickness : 0;
     const mouthFlange = stage("mouthFlange", [s.version, wall, zShell], () => sv && wall > 0 ? layoutMouthFlange(sv, rt, wall, zShell) : null);
     const shellOuter = stage("shellOuter", [s.version, wall, zShell], () => sv && wall > 0 ? ovalShellOutline(sv, wall, zShell) : null);
-    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, mouthFlange, vanes: none("vanes"), shellOuter, shellCut: none("shellCut") };
+    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, mouthFlange, vanes: none("vanes"), wallRibs: none("wallRibs"), shellOuter, shellCut: none("shellCut") };
     return {
       params: input,
       values: {
@@ -254,12 +301,16 @@ export function createGeometryEngine() {
     const mouthFlange = stage("mouthFlange", [s.version, wall, zShell], () => sv && wall > 0 ? layoutMouthFlange(sv, rt, wall, zShell) : null);
     const shellOuter = stage("shellOuter", [s.version, wall, zShell],
       () => sv && wall > 0 ? shellPlanOutline(sv, rt, wall, zShell) : null);
+    // Wandrippen nur an der Schale des Radialhorns mit Rechteckquerschnitt: Wege in der Draufsicht, auf den Deckel beschnitten
+    const ribSpec = wall > 0 && !round && !ellipse && p.wallRibsOn ? wallRibSpec(p, wall) : null;
+    const wallRibs = stage("wallRibs", [s.version, shellOuter.version, wall, zShell, JSON.stringify(ribSpec)],
+      () => sv && ribSpec ? resolveWallRibs(sv, ribSpec, shellOuter.value, zShell) : null);
     const shellCut = stage("shellCut", [profile.version, wall, zShell, round], () => sv && wall > 0 && !round ? {
       inner: linspace(zShell, sv.zApex, 300).map(z => [profile.value(z), z]),
       outer: shellProfileOutline(sv, rt, profile.value, wall, zShell),
     } : null);
 
-    const stages = { s, fillet, morph, flange, mouthFlange, vanes, shellOuter, shellCut };
+    const stages = { s, fillet, morph, flange, mouthFlange, vanes, wallRibs, shellOuter, shellCut };
     return {
       params: input,
       values: {

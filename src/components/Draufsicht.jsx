@@ -5,6 +5,7 @@ import { hasTraktrix, hasClothoid, traktrixPoints, clothoidPoints, entrancePoint
 import { COLOR, DOT, FONT, S, raumDash } from "../theme.js";
 import { svgPath, clipFromZ } from "../utils.js";
 import { vaneOutline } from "../vanes.js";
+import { wallRibOutlines } from "../wall-ribs.js";
 import { topViewDims, dimsOverflow, raumeckeEndX as cornerEndX, DIM_FIRST, DIM_STEP } from "../dim-layout.js";
 import { useSize, useZoomPan } from "../hooks.js";
 import { ZoomControls, ArrowMarker, ViewTitle } from "./ui.jsx";
@@ -17,7 +18,7 @@ const CLOTHOID_SAMPLES = 120;
 const WALL_SAMPLES = 80;
 
 /** @param flange  aufgelöster Throat-Flansch (flangeLayout) oder null */
-export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaumecke, showWandstaerke, wandstaerke, flange, shellOuter = null, vanes = null, mouthFlange = null }) {
+export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaumecke, showWandstaerke, wandstaerke, flange, shellOuter = null, vanes = null, wallRibs = null, mouthFlange = null }) {
   const tr = useT();
   const containerRef = useRef(null);
   const { w: VW, h: VH } = useSize(containerRef);
@@ -34,6 +35,11 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
     innerWall: hasTraktrix(s) ? [...entrancePoints(s, 200, 60), ...linearWallPoints(s, 40).slice(1)] : linearWallPoints(s, 40),
   }, [s]);
   // Außenkontur der Schale (shellPlanOutline) kommt fertig aus dem Geometrie-Worker
+  const ribDraw = useMemo(() => wallRibs && {
+    ...wallRibOutlines(wallRibs),
+    // Bezeichnung je Wirtsrippe (Auswahl der Knoten in der Karte): bei 40 % der Länge
+    labels: Object.entries(wallRibs.hosts).map(([id, { path }]) => ({ id, at: path[Math.floor(0.4 * (path.length - 1))] })),
+  }, [wallRibs]);
 
   // s kann kurz noch die Lösung der ovalen Form sein (die Geometrie kommt aus dem Worker): dann nichts zeichnen
   if (!s || s.oval || VW < 10 || VH < 10) return (
@@ -209,6 +215,17 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
           return <path key={i} d={svgPath([...left, ...right.slice().reverse()].map(([x, z]) => [toX(x), toY(z)])) + "Z"} fill={COLOR.lamelle}
             stroke={COLOR.lamelle} strokeWidth={1} strokeLinejoin="round" />;
         })}
+        {/* Wandrippen auf Deckel/Boden: liegen über der Schnittebene, deshalb nur halb deckend; Zylinder als Kreise mit Bohrung */}
+        {ribDraw && <g>
+          {ribDraw.ribs.map(({ left, right }, i) => <path key={i} d={svgPath([...left, ...right.slice().reverse()].map(([x, z]) => [toX(x), toY(z)])) + "Z"}
+            fill={COLOR.wandrippe} fillOpacity={0.35} stroke={COLOR.wandrippe} strokeWidth={0.8} strokeLinejoin="round" />)}
+          {ribDraw.bosses.map(({ center: [x, z], r, bore }, i) => <g key={i}>
+            <circle cx={toX(x)} cy={toY(z)} r={r * scale} fill={COLOR.wandrippe} fillOpacity={0.35} stroke={COLOR.wandrippe} strokeWidth={0.8} />
+            {bore > 0 && <circle cx={toX(x)} cy={toY(z)} r={bore * scale} fill="none" stroke={COLOR.wandrippe} strokeWidth={0.8} />}
+          </g>)}
+          {ribDraw.labels.map(({ id, at: [x, z] }) => <text key={id} x={toX(x) + 5} y={toY(z)} dominantBaseline="central" fontSize="9"
+            fill={COLOR.wandrippe} fontFamily={FONT}>{id}</text>)}
+        </g>}
         {flange && <FlanschSchnitt flange={flange} map={(x, z) => [toX(x), toY(z)]} inner={innerWall} />}
         {/* Mundflansch (rundes Horn): Schnitt der Platte von der Innenwand bis zum Außenrand */}
         {mouthFlange && [1, -1].map(sign => {
@@ -283,7 +300,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
           color={COLOR.arc} marker="url(#arrH)" label={`R ${s.arcR.toFixed(1)} mm`} />}
       </svg>
 
-      <Legend showWandstaerke={showWandstaerke} blend={hasClothoid(s) ? s.clothoid.kind ?? "clothoid" : null} showFlange={!!flange || !!mouthFlange} showVanes={!!vanes?.ok} />
+      <Legend showWandstaerke={showWandstaerke} blend={hasClothoid(s) ? s.clothoid.kind ?? "clothoid" : null} showFlange={!!flange || !!mouthFlange} showVanes={!!vanes?.ok} showWallRibs={!!ribDraw} />
     </div>
   );
 });
@@ -302,7 +319,7 @@ function RightAngleMark({ x, y, dx, dy, size, color }) {
   return <path d={`M${x + dx*size},${y} L${x + dx*size},${y + dy*size} L${x},${y + dy*size}`} fill="none" stroke={color} strokeWidth="0.9" />;
 }
 
-function Legend({ showWandstaerke, blend, showFlange, showVanes }) {
+function Legend({ showWandstaerke, blend, showFlange, showVanes, showWallRibs }) {
   const tr = useT();
   const items = [
     { col: COLOR.trak,     label: tr("legend.tractrix") },
@@ -315,6 +332,7 @@ function Legend({ showWandstaerke, blend, showFlange, showVanes }) {
     ...(showWandstaerke ? [{ col: COLOR.wand, label: tr("legend.wall") }] : []),
     ...(showFlange ? [{ col: COLOR.flansch, label: tr("legend.flange"), kind: "fill" }] : []),
     ...(showVanes ? [{ col: COLOR.lamelle, label: tr("legend.vanes") }] : []),
+    ...(showWallRibs ? [{ col: COLOR.wandrippe, label: tr("legend.wallRibs"), kind: "fill" }] : []),
     { col: COLOR.dim,      label: tr("legend.dimension") },
   ];
   return (

@@ -43,6 +43,8 @@ export function readSetting(key, initial, storage = defaultStorage()) {
 export function checkSetting(value, initial) {
   if (value === undefined) return initial;
   if (value === null) return initial === null || typeof initial === "number" ? value : initial;
+  // Listen (Knoten der Wandrippen): hier nur der Typ, die Einträge prüft checkDesignValue (project.js)
+  if (Array.isArray(initial)) return Array.isArray(value) ? value : initial;
   if (initial !== null && typeof initial === "object") {
     if (typeof value !== "object" || Array.isArray(value)) return initial;
     const merged = { ...initial };

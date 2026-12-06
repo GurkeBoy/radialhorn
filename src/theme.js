@@ -57,6 +57,7 @@ export const COLOR = {
   wand:         "#c9af60",               // Wandstärke
   flansch:      "#ada3cf",               // Throat-Flansch
   lamelle:      "#ba7fc3",               // Lamellen (Fuchsia: weder Grün der Wand noch Rosa der Traktrix)
+  wandrippe:    "#8fb3c4",               // Wandrippen und Zylinder (gedecktes Blaugrau: hebt sich von Wand, Flansch und Lamellen ab)
   konflikt:     "#ef4444",               // Flanschbohrung im Konflikt mit der Schale
   dim:          "#7c7c9d",               // allgemeine Bemaßung
   dimL:         "#8e8eb8",               // Gesamtlänge L

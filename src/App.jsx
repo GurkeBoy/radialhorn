@@ -22,6 +22,7 @@ import { UNCERTAINTY_HORNS } from "./uncertainty-data.js";
 import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes, useWavefront } from "./hooks.js";
 import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
+import { WallRibsCard } from "./components/WallRibsCard.jsx";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
 import { DESIGN_DEFAULTS as D, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName } from "./project.js";
@@ -156,7 +157,7 @@ export default function App() {
   const g = geo.params;
   const rt = g.throatDiam / 2;
   const {
-    s, fillet, morph, flange, mouthFlange, vanes, shellOuter, shellCut, wall, edge,
+    s, fillet, morph, flange, mouthFlange, vanes, wallRibs, shellOuter, shellCut, wall, edge,
     LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped, warnings,
   } = geo.values;
   // Profil als Funktion (nicht übertragbar): hier aus s und Verrundung, billig
@@ -195,9 +196,9 @@ export default function App() {
     : sim.result), [sim, simNoDelay]);
 
   // Volumen aus den geschlossenen 3D-Netzen, im Web Worker (useVolumes); hängt nur an der Geometrie
-  const volKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, geo.versions.flange, geo.versions.vanes, rt, g.hMouth, g.curve, g.hypexT, wall, edge]);
+  const volKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, geo.versions.flange, geo.versions.vanes, geo.versions.wallRibs, rt, g.hMouth, g.curve, g.hypexT, wall, edge]);
   const volInput = useMemo(() => s ? {
-    s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, wall, flange, edgeR: edge, vanes,
+    s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, wall, flange, edgeR: edge, vanes, wallRibs,
   } : null, [volKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über volKey
   const volumes = useVolumes(volInput);
   // Wandstärke-Empfehlung: reine Rechnung (wall-advice.js, ≈ 3 ms), gilt für die Schale; Luftsteifigkeit bei der Simulationstemperatur
@@ -214,7 +215,7 @@ export default function App() {
 
   const flangeOverRaumecke = flange && g.showRaumecke && flange.diameter / 2 > g.dw / 2 + g.dh;
   const design = {
-    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes,
+    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes, wallRibs,
     showRaumecke: g.showRaumecke, showWandstaerke: g.showWandstaerke, wandstaerke: g.wandstaerke, edgeR: edge, morph,
   };
   // Während eines Zugs zeigt der Regler den Live-Wert, sonst den (ggf. begrenzten) gerechneten
@@ -425,6 +426,8 @@ export default function App() {
           </Group>}
         </Card>
 
+        {box && s && <WallRibsCard v={designValues} set={set} ribs={wallRibs} wall={wall} zMouth={s.zApex} capAuto={g.hMouth / 2 + wall} capMin={rt + wall} stats={volumes?.wallRibs} t={t} />}
+
         <Card title={t("card.simulation")} id="simulation">
           <Toggle label={t("sim.frequencyResponse")} checked={simOn} onChange={setSimOn}
             info={t("sim.hint")} />
@@ -487,7 +490,7 @@ export default function App() {
           <Card title={t("card.export")} id="export" info={t(oval ? "oval.dxfHint" : "export.dxfHint")}>
             <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} info={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
-            {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
+            {(flange?.ribs || (wall > 0 && vanes?.ok) || wallRibs) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
               <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
               <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
@@ -503,10 +506,10 @@ export default function App() {
         <div style={{ flex: 6, display: "flex", gap: 8, minHeight: 0 }}>
           <ViewPanel flex={1}>
             {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} shell={shellOuter?.h} flange={flange} mouthFlange={mouthFlange} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
-              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} mouthFlange={mouthFlange} />}
+              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} wallRibs={wallRibs} mouthFlange={mouthFlange} />}
           </ViewPanel>
           <ViewPanel flex={1}>
-            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round && !s?.oval} vanes={vanes}
+            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round && !s?.oval} vanes={vanes} wallRibs={wallRibs}
               centroid={volumes?.shellCentroid} />
           </ViewPanel>
         </div>

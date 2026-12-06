@@ -9,7 +9,7 @@ import { COLOR, FONT, UI } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
 import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
-const SECTION_COLOR = { traktrix: COLOR.trak, klothoide: COLOR.klo, linear: COLOR.horn, rim: COLOR.wand, flansch: COLOR.flansch, lamellen: COLOR.lamelle };
+const SECTION_COLOR = { traktrix: COLOR.trak, klothoide: COLOR.klo, linear: COLOR.horn, rim: COLOR.wand, flansch: COLOR.flansch, lamellen: COLOR.lamelle, wandrippen: COLOR.wandrippe };
 
 /** Dreiecke bzw. Strecken [p, …] als BufferGeometry (Punkte [x, h, z]). */
 function bufferGeometry(items) {
@@ -366,9 +366,10 @@ function setProjection(t, parallel) {
  * @param flange   aufgelöster Throat-Flansch (flangeLayout) oder null, nur mit Schale
  * @param morph    Übergang rund → eckig am Throat (throatMorph) oder null
  * @param vanes    Lamellen (vanes.js, resolveVanes) oder null
+ * @param wallRibs Wandrippen (wall-ribs.js, resolveWallRibs) oder null, nur mit Schale
  * @param centroid Schwerpunkt [x, h, z] der Schale (nur mit Wandstärke) oder null – dann ist der Knopf ausgegraut
  */
-export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve, hypexT, fillet, wall, edgeR = 0, flange, morph = null, showRaumecke, centroid = null, vanes = null }) {
+export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve, hypexT, fillet, wall, edgeR = 0, flange, morph = null, showRaumecke, centroid = null, vanes = null, wallRibs = null }) {
   const tr = useT();
   const containerRef = useRef(null);
   const { w, h } = useSize(containerRef);
@@ -384,8 +385,8 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
 
   const meshInput = useMemo(() => s ? {
     s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, morph,
-    flange: wall > 0 ? flange : null, vanes, sections: Object.keys(SECTION_COLOR),
-  } : null, [s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, flange, morph, vanes]);
+    flange: wall > 0 ? flange : null, vanes, wallRibs: wall > 0 ? wallRibs : null, sections: Object.keys(SECTION_COLOR),
+  } : null, [s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, flange, morph, vanes, wallRibs]);
   const sections = useMeshWorker(meshInput);
   const bounds = useMemo(() => cutBounds(sections), [sections]);
   const cutKey = JSON.stringify(CUT_AXES.map(a => [cuts[a].on, cuts[a].depth, cuts[a].flip]));

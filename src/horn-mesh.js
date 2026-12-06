@@ -24,10 +24,11 @@
  * Nachbarflächen teilen sich an den Nähten exakt dieselben Randpunkte (wasserdicht).
  */
 import { rimEnd, rimDelta, clipAt, mouthFlangeThickness } from "./rim.js";
-import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wavefrontAtWall, wallArcLength, cornerRadius } from "./horn-math.js";
+import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wavefrontAtWall, wavefrontAtAxis, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
-import { flangeRibs } from "./flange-ribs.js";
+import { flangeRibs, surfaceTriangles } from "./flange-ribs.js";
+import { wallRibBodies } from "./wall-ribs.js";
 import { vaneBodies, airTriangles } from "./vanes.js";
 
 // Auflösung: Gitter (angular, radial, axial), Viertelkreise der Rundungen (round: runder Throat und
@@ -1439,7 +1440,7 @@ export function flangeSectionOutline(inner, R, d) {
  *   Überlapp [mm³] mit Platte und Wand steckt doppelt im Netz-Volumen), vanes: Lamellen (overlap ebenso; cavity: ihr
  *   Volumen im Luftkanal)
  */
-export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null) {
+export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null, wallRibs = null) {
   const air = body(s, rt, 0, (x, z) => profile(heightPosition(s, x, z)), fillet, res, 0, morph);
   const outer = outerBody(s, rt, profile, fillet, t, res, flange ? flange.thickness : 0, edgeR, morph);
   const open = loop => loop.slice(0, -1);
@@ -1456,6 +1457,10 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
 
   // Lamellen: eigene geschlossene Körper, aus dem Luftkanal gemessen und in Deckel und Boden verankert (vanes.js)
   const vaneSet = vanes ? vaneBodies(s, airTriangles(surfacesOf(air)), vanes, t) : null;
+  // Wandrippen und Zylinder: eigene geschlossene Körper auf Deckel und Boden, Höhen aus dem Außenkörper (wall-ribs.js)
+  // Radius der äußeren Längskante je Wellenfront: Eckradius innen (runder Throat, Mundverrundung) + Kantenradius (outerRows, roundEdges)
+  const edgeRound = z => (morph ? cornerRadius(wavefrontAtAxis(s, z).sWall, morph) : 0) + Math.min(edgeR || 0, t);
+  const ribSet = wallRibs ? wallRibBodies(wallRibs, surfaceTriangles(surfacesOf(outer)), t, edgeRound) : null;
 
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];
   const am = air.mouth, om = outer.mouth;
@@ -1492,6 +1497,7 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
       ...throatEnd,
       ...(ribs?.surfaces ?? []),
       ...(vaneSet?.surfaces ?? []),
+      ...(ribSet?.surfaces ?? []),
       ...(rim ? [
         { name: "rimMouthTop",    section: "rim", grid: [rim.inner.top, rim.outer.top],       outward: radialOut },
         { name: "rimMouthBottom", section: "rim", grid: [rim.inner.bottom, rim.outer.bottom], outward: radialOut },
@@ -1506,6 +1512,9 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
     ],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
     vanes: vaneSet && vaneSet.count > 0 ? { count: vaneSet.count, overlap: vaneSet.overlap, cavity: vaneSet.cavity, thickness: vanes.thickness } : null,
+    wallRibs: ribSet && (ribSet.count > 0 || ribSet.bosses > 0) ? {
+      count: ribSet.count, bosses: ribSet.bosses, overlap: ribSet.overlap, volume: ribSet.volume, limitedBores: ribSet.limitedBores, droppedBosses: ribSet.droppedBosses,
+    } : null,
   };
 }
 
