@@ -10,6 +10,7 @@ import { curvesOf } from "../oval.js";
 import { ovalShellOutline } from "../oval-mesh.js";
 import { vaneOutline } from "../vanes.js";
 import { wallRibOutlines } from "../wall-ribs.js";
+import { ribWidth } from "../flange-ribs.js";
 import { linspace } from "../utils.js";
 import { fitBSpline } from "./bspline.js";
 import { downloadFile } from "./download.js";
@@ -111,12 +112,14 @@ function flangeEntities({ s, rt, flange, morph = null, wall = 0, profile = null,
   // Stützrippen: Profil in der Rippenebene (Mittelschnitt) und Grundriss auf der Plattenfläche
   const ribs = flange.ribs && wall > 0 && (profile || s.round || s.oval)
     ? buildShell(s, rt, profile, fillet, wall, flange, edgeR, morph).ribs : null;
-  for (const { phi, poly } of ribs?.shapes ?? []) {
-    const u = [Math.cos(phi), Math.sin(phi)], v = [-Math.sin(phi), Math.cos(phi)], hw = ribs.thickness / 2;
+  for (const shape of ribs?.shapes ?? []) {
+    const { phi, poly } = shape;
+    const u = [Math.cos(phi), Math.sin(phi)], v = [-Math.sin(phi), Math.cos(phi)];
+    const hw = rho => ribWidth(shape, [rho, flange.thickness], ribs.thickness) / 2;   // verjüngt: Trapez
     const at = ([rho, z], side = 0) => [z, rho * u[0] + side * v[0], rho * u[1] + side * v[1]];
     poly.forEach((p, i) => out.push(dxfLine(at(p), at(poly[(i + 1) % poly.length]), "Flansch_Rippen")));
     const rhoIn = poly[poly.length - 1][0], rhoOut = poly[0][0], zTop = flange.thickness;
-    const foot = [[rhoIn, hw], [rhoOut, hw], [rhoOut, -hw], [rhoIn, -hw]].map(([rho, side]) => at([rho, zTop], side));
+    const foot = [[rhoIn, hw(rhoIn)], [rhoOut, hw(rhoOut)], [rhoOut, -hw(rhoOut)], [rhoIn, -hw(rhoIn)]].map(([rho, side]) => at([rho, zTop], side));
     foot.forEach((p, i) => out.push(dxfLine(p, foot[(i + 1) % 4], "Flansch_Rippen")));
   }
   return out;

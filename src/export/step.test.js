@@ -255,14 +255,15 @@ describe("Lamellen im STEP", () => {
     expect(text).not.toContain("Rippe");
   });
 
-  it("jede Lamelle ist ein Vielflach aus ebenen Flächen: geschlossen, V − E + F = 2", () => {
+  it("jede Lamelle ist ein geschlossener Körper aus ebenen und Regelflächen: V − E + F = 2", () => {
     const parts = ribPatches(d);
     expect(parts).toHaveLength(3);
     for (const patches of parts) {
       const brep = buildBrep(patches);
       expect(brep.problems).toEqual([]);
       expect(brep.vertices.length - brep.edges.length + brep.faces.length).toBe(2);
-      expect(brep.faces.every(f => f.planar)).toBe(true);
+      expect(brep.faces.every(f => f.planar || f.grid.length === 2 || f.grid[0].length === 2)).toBe(true);
+      expect(brep.faces.length).toBeLessThan(30);
     }
   });
 

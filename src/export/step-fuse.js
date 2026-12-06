@@ -7,10 +7,16 @@
  * Laden übernimmt der Aufrufer (Worker im Browser, direkt in Node), damit dieses Modul keinen Wasm-Import braucht.
  */
 
-/** Rauminhalt [mm³] einer Form. */
+// Rippen je OpenCascade-Instanz. Rippe für Rippe ist am robustesten (jede Rippe allein ließ sich immer vereinen; viele
+// Regelflächen-Rippen auf einmal ergaben je nach Toleranz 0, 1 oder 4 Körper), aber der Speicher von OpenCascade in
+// WebAssembly wächst dabei trotz Freigabe weiter und lief nach ≈ 60 Rippen über. Deshalb nach je CHUNK Rippen eine frische
+// Instanz, das Zwischenergebnis wird verlustfrei im Binärformat (BinTools) übergeben. Entwurf mit 86 Körpern: 358 s.
+const CHUNK = 20;
+
+/** Rauminhalt [mm³] einer Form (mit Genauigkeitsvorgabe: ohne rechnet OpenCascade große Spline-Flächen ungenau). */
 function volumeOf(oc, shape) {
   const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
+  oc.BRepGProp.VolumeProperties(shape, props, 1e-7, false, false);
   const v = props.Mass();
   props.delete();
   return v;
@@ -25,46 +31,94 @@ function partsOf(oc, shape, type) {
   return parts;
 }
 
+/** Form → Binärdaten (BinTools, verlustfrei) und zurück, zur Übergabe zwischen OpenCascade-Instanzen. */
+function saveShape(oc, shape) {
+  oc.BinTools.Write(shape, "/shape.bin", new oc.Message_ProgressRange());
+  const bytes = oc.FS.readFile("/shape.bin");
+  oc.FS.unlink("/shape.bin");
+  return bytes;
+}
+
+function loadShape(oc, bytes) {
+  oc.FS.writeFile("/shape.bin", bytes);
+  const shape = new oc.TopoDS_Shape();
+  const ok = oc.BinTools.Read(shape, "/shape.bin", new oc.Message_ProgressRange());
+  oc.FS.unlink("/shape.bin");
+  if (!ok) throw new Error("Zwischenstand nicht lesbar");
+  return shape;
+}
+
 /**
- * Vereint alle Körper eines STEP-Texts zum größten.
+ * Vereint alle Körper eines STEP-Texts zum größten (dem Horn): Rippe für Rippe, je CHUNK Rippen in einer frischen
+ * OpenCascade-Instanz.
  *
- * @param oc        initialisiertes OpenCascade (Aufruf der Fabrik aus replicad-opencascadejs)
+ * @param openOC    async () => initialisiertes OpenCascade, bei jedem Aufruf eine frische Instanz (im Worker: dasselbe
+ *                  übersetzte Wasm neu gestartet; in Tests darf es dieselbe sein)
  * @param stepText  STEP-Datei als Text (hornStep)
  * @param fileName  Dateiname für den STEP-Kopf (OpenCascade schreibt sonst den Namen der internen Datei)
- * @returns {{ step: string, bodies: number, volume: number }}
+ * @param onProgress  optional ({ phase: "read" | "fuse" | "unify" | "write", done, total }) – total = Zahl der zu vereinenden Körper
+ * @param options.chunk  Rippen je Instanz (Standard CHUNK)
+ * @returns {Promise<{ step: string, bodies: number, volume: number }>}
  *   bodies: Zahl der Körper vorher (< 2: nichts zu vereinen, step ist dann stepText); volume: Rauminhalt nachher [mm³]
  * @throws wenn die Vereinigung fehlschlägt oder nicht genau einen Körper ergibt
  */
-export function fuseStepBodies(oc, stepText, fileName = "horn.step") {
+export async function fuseStepBodies(openOC, stepText, fileName = "horn.step", onProgress = () => {}, { chunk = CHUNK } = {}) {
+  onProgress({ phase: "read", done: 0, total: 0 });
+  let oc = await openOC();
+  const bodies = [], volumes = [];
   oc.FS.writeFile("/in.step", stepText);
   const reader = new oc.STEPControl_Reader();
   try {
     if (reader.ReadFile("/in.step") !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) throw new Error("STEP-Datei nicht lesbar");
     reader.TransferRoots(new oc.Message_ProgressRange());
-    const solids = partsOf(oc, reader.OneShape(), "TopAbs_SOLID").map(s => oc.TopoDS.Solid(s));
-    if (solids.length < 2) return { step: stepText, bodies: solids.length, volume: solids.length ? volumeOf(oc, solids[0]) : 0 };
-
-    const volumes = solids.map(s => volumeOf(oc, s));
-    const base = volumes.indexOf(Math.max(...volumes));
-    let fused = solids[base];
-    solids.forEach((tool, i) => {
-      if (i === base) return;
-      const op = new oc.BRepAlgoAPI_Fuse(fused, tool, new oc.Message_ProgressRange());
-      if (!op.IsDone() || op.HasErrors()) throw new Error(`Vereinigung von Körper ${i + 1} fehlgeschlagen`);
-      fused = op.Shape();
-    });
-    const unify = new oc.ShapeUpgrade_UnifySameDomain(fused, true, true, true);
-    unify.Build();
-    const result = unify.Shape();
-
-    const out = partsOf(oc, result, "TopAbs_SOLID");
-    if (out.length !== 1) throw new Error(`Vereinigung ergibt ${out.length} Körper statt einem`);
-    const volume = volumeOf(oc, result);
-    // die Rippen stecken zum Teil im Horn: das Ergebnis ist größer als das Horn, aber kleiner als die Summe
-    if (!(volume > volumes[base] * (1 - 1e-6) && volume < volumes.reduce((a, b) => a + b, 0))) {
-      throw new Error(`Vereinigung ergibt ein unplausibles Volumen (${Math.round(volume)} mm³)`);
+    for (const s of partsOf(oc, reader.OneShape(), "TopAbs_SOLID")) {
+      volumes.push(volumeOf(oc, s));
+      bodies.push(saveShape(oc, s));
     }
+  } finally {
+    reader.delete();
+    try { oc.FS.unlink("/in.step"); } catch { /* nicht angelegt */ }
+  }
+  if (bodies.length < 2) return { step: stepText, bodies: bodies.length, volume: volumes[0] ?? 0 };
 
+  const base = volumes.indexOf(Math.max(...volumes));
+  const tools = bodies.filter((_, i) => i !== base), total = tools.length;
+  let fused = bodies[base], done = 0;
+  onProgress({ phase: "fuse", done, total });
+  for (let a = 0; a < total; a += chunk) {
+    oc = await openOC();
+    let shape = loadShape(oc, fused);
+    for (const bytes of tools.slice(a, a + chunk)) {
+      const tool = loadShape(oc, bytes);
+      const op = new oc.BRepAlgoAPI_Fuse(shape, tool, new oc.Message_ProgressRange());
+      if (!op.IsDone() || op.HasErrors()) throw new Error(`Vereinigung von Körper ${done + 2} fehlgeschlagen`);
+      const next = op.Shape();
+      op.delete();
+      tool.delete();
+      shape.delete();
+      shape = next;
+      onProgress({ phase: "fuse", done: ++done, total });
+    }
+    fused = saveShape(oc, shape);
+    shape.delete();
+  }
+
+  oc = await openOC();
+  onProgress({ phase: "unify", done, total });
+  const unify = new oc.ShapeUpgrade_UnifySameDomain(loadShape(oc, fused), true, true, true);
+  unify.Build();
+  const result = unify.Shape();
+  unify.delete();
+  const out = partsOf(oc, result, "TopAbs_SOLID");
+  if (out.length !== 1) throw new Error(`Vereinigung ergibt ${out.length} Körper statt einem`);
+  const volume = volumeOf(oc, result);
+  // die Rippen stecken zum Teil im Horn: das Ergebnis ist größer als das Horn, aber kleiner als die Summe
+  if (!(volume > volumes[base] * (1 - 1e-6) && volume < volumes.reduce((x, y) => x + y, 0))) {
+    throw new Error(`Vereinigung ergibt ein unplausibles Volumen (${Math.round(volume)} mm³)`);
+  }
+
+  onProgress({ phase: "write", done, total });
+  try {
     const writer = new oc.STEPControl_Writer();
     const status = writer.Transfer(result, oc.STEPControl_StepModelType.STEPControl_AsIs, true, new oc.Message_ProgressRange());
     if (status !== oc.IFSelect_ReturnStatus.IFSelect_RetDone || writer.Write("/out.step") !== oc.IFSelect_ReturnStatus.IFSelect_RetDone) {
@@ -73,9 +127,8 @@ export function fuseStepBodies(oc, stepText, fileName = "horn.step") {
     const text = new TextDecoder().decode(oc.FS.readFile("/out.step"));
     // Kopf: Dateiname wie beim ungeteilten Export (erste Zeichenkette in FILE_NAME)
     const step = text.replace(/FILE_NAME\('[^']*'/, `FILE_NAME('${fileName.replace(/'/g, "''")}'`);
-    return { step, bodies: solids.length, volume };
+    return { step, bodies: bodies.length, volume };
   } finally {
-    reader.delete();
-    for (const f of ["/in.step", "/out.step"]) { try { oc.FS.unlink(f); } catch { /* nicht angelegt */ } }
+    try { oc.FS.unlink("/out.step"); } catch { /* nicht angelegt */ }
   }
 }

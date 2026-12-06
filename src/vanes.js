@@ -329,8 +329,8 @@ export function vaneBodies(s, airTris, vanes, wall) {
     }
 
     const widths = vanes.widths?.[i] ?? path.map(() => t);
-    const { triangles, faces } = plateBody(path, widths, rows);
-    surfaces.push({ name: `vane${i}`, section: "lamellen", oriented: true, rib: true, vane: true, triangles, faces });
+    const { triangles, faces, ruled } = plateBody(path, widths, rows);
+    surfaces.push({ name: `vane${i}`, section: "lamellen", oriented: true, rib: true, vane: true, triangles, faces, ruled });
 
     // Überlapp: 2e über die Grundfläche; Rest des Körpers liegt im Luftkanal
     const area = plateArea(path, widths);   // Grundfläche der Lamelle in der Draufsicht (Länge × Dicke, mit Spitzen)

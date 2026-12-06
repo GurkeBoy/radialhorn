@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import { createHornMath, makeProfile, computeFillet, throatMorph } from "./horn-math.js";
 import { buildShellGeometry, flangeLayout, triangulate, boltHoleCenters } from "./horn-mesh.js";
 import { meshVolume, computeVolumes } from "./volume.js";
-import { surfaceTriangles, sliceSegments, rayReach } from "./flange-ribs.js";
+import { surfaceTriangles, sliceSegments, rayReach, ribWidth } from "./flange-ribs.js";
 import { edgeCheck } from "./test-helpers.js";
 
 const RT = 25.4, WALL = 10, TH = 10;
@@ -148,5 +148,76 @@ describe("Stützrippen an der gerundeten Ecke", () => {
         }
       }
     }
+  });
+});
+
+describe("verjüngte Stützrippen (spitz zulaufend)", () => {
+  const RIM = 1, TIP = 2;
+  const full = build(RIBS).geo, { geo } = build({ ...RIBS, end: { rim: RIM, tip: TIP } });
+  const ribs = ribsOf(geo), plain = ribsOf(full);
+  // seitlicher Abstand eines Punkts von der Rippenebene durch die Achse unter φ
+  const side = (shape, [x, h]) => Math.abs(-Math.sin(shape.phi) * x + Math.cos(shape.phi) * h);
+  const rhoOf = (shape, [x, h]) => Math.cos(shape.phi) * x + Math.sin(shape.phi) * h;
+
+  it("jede Rippe geschlossen und nach außen orientiert, alle Flächen eben", () => {
+    expect(ribs).toHaveLength(4);
+    for (const rib of ribs) {
+      const tris = triangulate(rib);
+      expect(edgeCheck(tris)).toEqual({ open: 0, flipped: 0 });
+      expect(meshVolume(tris)).toBeGreaterThan(0);
+      for (const face of rib.faces) {
+        const [a, b, c] = face[0];
+        const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+        const len = Math.hypot(...n);
+        for (const p of face.flat()) expect(Math.abs(n.reduce((sum, ni, i) => sum + ni * (p[i] - a[i]), 0) / len)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it("voll dick an der Ecke Wand ↔ Platte, eigene Endbreite am Flanschrand", () => {
+    for (const [k, shape] of geo.ribs.shapes.entries()) {
+      expect(shape.taper).not.toBeNull();
+      const pts = triangulate(ribs[k]).flat();
+      // am Flanschrand auf der Plattenfläche: genau die Endbreite
+      const rimPts = pts.filter(p => Math.abs(p[2] - TH) < 1e-6 && rhoOf(shape, p) > shape.poly[0][0] - 1e-6);
+      expect(rimPts.length).toBeGreaterThan(0);
+      for (const p of rimPts) expect(2 * side(shape, p)).toBeCloseTo(RIM, 6);
+      // an der Ecke Wand ↔ Platte (innere Ecke auf der Plattenfläche) mindestens die volle Dicke
+      const inner = shape.poly.find(([rho, z]) => z === TH && rho < shape.poly[0][0] - 1);
+      expect(ribWidth(shape, inner, RIBS.thickness)).toBeGreaterThanOrEqual(RIBS.thickness - 1e-9);
+      // nirgends nennenswert dünner als die kleinere Endbreite (eingebettete Ecken liegen knapp außerhalb)
+      for (const p of shape.poly) expect(ribWidth(shape, p, RIBS.thickness)).toBeGreaterThan(RIM - 0.2);
+    }
+  });
+
+  it("zur Spitze am Horn (Richtung Mund) auf die eigene Endbreite", () => {
+    for (const shape of geo.ribs.shapes) {
+      const top = shape.poly.reduce((a, p) => p[1] > a[1] ? p : a);   // innere Ecke oben, um die Einbettung neben der Spitze
+      expect(ribWidth(shape, top, RIBS.thickness)).toBeGreaterThan(TIP - 0.01);
+      expect(ribWidth(shape, top, RIBS.thickness)).toBeLessThan(TIP + 0.5);
+    }
+  });
+
+  it("nur eine Seite verjüngt: am Rand voll dick, zur Spitze dünner", () => {
+    const one = build({ ...RIBS, end: { rim: RIBS.thickness, tip: 1 } }).geo;
+    for (const [k, shape] of one.ribs.shapes.entries()) {
+      expect(edgeCheck(triangulate(ribsOf(one)[k]))).toEqual({ open: 0, flipped: 0 });
+      expect(ribWidth(shape, [shape.poly[0][0], TH], RIBS.thickness)).toBeCloseTo(RIBS.thickness, 9);
+      const top = shape.poly.reduce((a, p) => p[1] > a[1] ? p : a);
+      expect(ribWidth(shape, top, RIBS.thickness)).toBeLessThan(1.5);
+    }
+  });
+
+  it("weniger Rippenvolumen und weniger Überlapp als gleich dicke Rippen", () => {
+    const vol = list => list.reduce((sum, rib) => sum + meshVolume(triangulate(rib)), 0);
+    expect(vol(ribs)).toBeLessThan(0.8 * vol(plain));
+    expect(geo.ribs.overlap).toBeLessThan(full.ribs.overlap);
+    expect(geo.ribs.overlap).toBeGreaterThan(0);
+  });
+
+  it("Endbreite = Dicke: wie ohne Verjüngung", () => {
+    const same = build({ ...RIBS, end: { rim: RIBS.thickness, tip: RIBS.thickness } }).geo;
+    expect(same.ribs.shapes.every(sh => sh.taper === null)).toBe(true);
+    expect(same.ribs.overlap).toBeCloseTo(full.ribs.overlap, 9);
   });
 });

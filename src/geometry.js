@@ -50,7 +50,7 @@ function rimAngleFor(s, mode, angle, t) {
 export const GEOMETRY_KEYS = [
   "hornShape", "boxCorner", "crossShape", "flareMode", "flareZ", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
-  "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR", "edgeOn", "edgeR",
+  "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
   "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap",
@@ -70,12 +70,12 @@ const mouthSpec = p => p.showWandstaerke && p.mouthFlangeOn ? {
 } : null;
 
 /** Reglerwerte des Flanschs (Schlüssel der Stufe) und die Vorgabe daraus; fallback: Ø ohne eigene Vorgabe. */
-const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "roundOn", "roundR"];
+const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "roundOn", "roundR"];
 const flangeKey = p => FLANGE_KEYS.map(k => p[k]);
 const flangeSpec = (p, fallback) => ({
   diameter: p.flangeD, fallback, thickness: p.flangeT,
   holes: { count: p.holeCount, circle: p.holeCircle, diameter: p.holeD, angle: p.holeAngle },
-  ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength } : null,
+  ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength, end: p.ribTaperOn ? { rim: Math.min(p.ribEndRim, p.ribThickness), tip: Math.min(p.ribEndTip, p.ribThickness) } : null } : null,
   round: p.roundOn ? p.roundR : 0,
 });
 

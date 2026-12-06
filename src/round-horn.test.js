@@ -58,7 +58,7 @@ describe("Geometrie-Kern, Bauform rund", () => {
 
   it("Flansch gegen den runden Außenkörper aufgelöst, mit Rippen", () => {
     expect(v.flange.centers).toHaveLength(4);
-    expect(v.flange.ribs).toEqual({ thickness: 4, length: 30 });
+    expect(v.flange.ribs).toEqual({ thickness: 4, length: 30, end: null });
     const r0 = Math.hypot(v.flange.loop[0][0], v.flange.loop[0][1]);
     expect(v.flange.loop.every(([x, h]) => Math.abs(Math.hypot(x, h) - r0) < 1e-6)).toBe(true);   // Kreis
   });
