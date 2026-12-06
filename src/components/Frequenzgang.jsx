@@ -4,6 +4,8 @@ import { useT } from "../i18n.js";
 import { abs } from "../simulation.js";
 import { COLOR, FONT, S, UI } from "../theme.js";
 import { niceTicks, svgPath } from "../utils.js";
+import { uncertaintyBand } from "../uncertainty.js";
+import { UNCERTAINTY_HORNS } from "../uncertainty-data.js";
 import { useSize } from "../hooks.js";
 
 const F_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
@@ -16,10 +18,12 @@ const fmtHz = f => f >= 1000 ? `${+(f / 1000).toFixed(f >= 10000 ? 1 : 2)}k` : f
  * @param result     simulate(...) oder null
  * @param fLimit     Frequenz, ab der das 1D-Modell unsicher ist (Querwellen im Hals) [Hz]
  * @param mouth      Raumwinkel der Abstrahlung
+ * @param computed   mit berechneten Wellenfronten gerechnet; pending: diese Rechnung läuft noch
  * @param showPhase  Phase des Schalldrucks einblenden
  * @param placeholder  Treiberdaten sind der Platzhalter
+ * @param band       Unsicherheitsband um den SPL zeigen (uncertainty.js)
  */
-export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, showPhase, placeholder }) {
+export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, computed, pending, showPhase, placeholder, band }) {
   const tr = useT();
   const ref = useRef(null);
   const { w: VW, h: VH } = useSize(ref);
@@ -37,12 +41,21 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
   const fMin = f[0], fMax = f.at(-1);
   const gx = v => ml + Math.log(v / fMin) / Math.log(fMax / fMin) * pw;
 
-  const splTop = Math.ceil(Math.max(...spl) / 5) * 5, splBot = splTop - SPL_SPAN;
+  const spread = band ? uncertaintyBand(computed, f) : null;
+  const upper = spread ? spl.map((v, i) => v + (spread[i]?.worst ?? 0)) : spl;   // das Band soll oben nicht abgeschnitten werden
+  const splTop = Math.ceil(Math.max(...upper) / 5) * 5, splBot = splTop - SPL_SPAN;
   const gySpl = v => ySpl0 + (splTop - Math.max(splBot, Math.min(splTop, v))) / SPL_SPAN * hSpl;
   const zTicks = niceTicks(0, Math.max(...zMag), 4);
   const zTop = Math.max(zTicks.at(-1) ?? 1, ...zMag);
   const gyImp = v => yImp0 + (1 - v / zTop) * hImp;
   const gyPh = v => ySpl0 + (180 - v) / 360 * hSpl;
+
+  // Band als Fläche zwischen SPL + Abweichung und SPL − Abweichung, nur wo verglichen wurde
+  const bandPath = key => {
+    const at = spread.map((v, i) => v ? i : -1).filter(i => i >= 0);
+    const line = sign => at.map(i => [gx(f[i]), gySpl(spl[i] + sign * spread[i][key])]);
+    return at.length > 1 ? svgPath([...line(1), ...line(-1).reverse()], 1) + "Z" : "";
+  };
 
   // Frequenz-Beschriftungen nur mit genug Abstand (schmales Panel): bei Bedarf jede zweite weglassen
   const ticksInRange = F_TICKS.filter(v => v >= fMin && v <= fMax);
@@ -68,7 +81,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
     <div ref={ref} style={{ width: "100%", height: "100%" }}>
       <svg width={VW} height={VH} onPointerMove={onMove} onPointerLeave={() => setHover(null)} style={{ display: "block", userSelect: "none" }}>
         <text x={ml} y={14} {...S.label} fill={COLOR.text} letterSpacing="0.1em">
-          {tr("fr.title", { mouth: MOUTH_LABEL[mouth] })}
+          {tr("fr.title", { mouth: MOUTH_LABEL[mouth] })}{computed ? " · " + tr("fr.computed") : pending ? " · " + tr("fr.pending") : ""}
         </text>
         {placeholder && <text x={ml} y={26} {...S.label} fontSize="8" fill={UI.error}>{tr("fr.placeholder")}</text>}
 
@@ -80,6 +93,14 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <text x={ml - 5} y={gySpl(v)} textAnchor="end" dominantBaseline="central" {...tickText}>{v}</text>
         </g>)}
         <text x={ml - 5} y={ySpl0 - 6} textAnchor="end" {...tickText} fill={COLOR.spl}>dB</text>
+        {spread && <g>
+          <path d={bandPath("worst")} fill={COLOR.splWorst} />
+          <path d={bandPath("most")} fill={COLOR.splMost} />
+          <text x={ml + 5} y={ySpl0 + 11} {...tickText}>
+            <title>{tr("fr.bandTitle", { n: UNCERTAINTY_HORNS })}</title>
+            {tr("fr.band")}
+          </text>
+        </g>}
         {showPhase && <>
           <path d={svgPath(f.map((v, i) => [gx(v), gyPh(phase[i])]), 1)} fill="none" stroke={COLOR.phase} strokeWidth="0.9" strokeDasharray="3 2" />
           {[-180, -90, 0, 90, 180].map(v => <text key={v} x={ml + pw + 5} y={gyPh(v)} dominantBaseline="central" {...tickText} fill={COLOR.phase}>{v}°</text>)}
@@ -112,6 +133,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <circle cx={gx(f[hover])} cy={gyImp(zMag[hover])} r="2.5" fill={COLOR.imp} />
           <text x={ml + pw} y={26} textAnchor="end" {...S.label} fill={UI.label}>
             {fmtHz(f[hover])} Hz · <tspan fill={COLOR.spl}>{spl[hover].toFixed(1)} dB</tspan>
+            {spread?.[hover] && <tspan> (±{spread[hover].most.toFixed(1)} | ±{spread[hover].worst.toFixed(1)})</tspan>}
             {showPhase && <tspan fill={COLOR.phase}> · {phase[hover].toFixed(0)}°</tspan>}
             {" · "}<tspan fill={COLOR.imp}>{zMag[hover].toFixed(1)} Ω</tspan>
           </text>

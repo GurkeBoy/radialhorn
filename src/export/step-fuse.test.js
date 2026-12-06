@@ -5,7 +5,8 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import initOC from "replicad-opencascadejs";
 import { solveHorn, makeProfile, createHornMath, entrancePoints, linearWallPoints } from "../horn-math.js";
-import { flangeLayout } from "../horn-mesh.js";
+import { flangeLayout, shellPlanOutline } from "../horn-mesh.js";
+import { resolveWallRibs } from "../wall-ribs.js";
 import { layoutFlange } from "../bodies.js";
 import { hornStep } from "./step.js";
 import { resolveVanes } from "../vanes.js";
@@ -85,6 +86,48 @@ describe("fuseStepBodies", () => {
     expect(fused).toMatch(/FILE_NAME\('vereint\.step'/);
   });
 
+  it("Wandrippen mit Teilung, Querrippe, Abzweigen und Zylinder: getrennte Körper, vereint ein gültiger Körper, Volumen wie das Netz", () => {
+    const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
+    // klein gehalten (nur oben, eine Rippe mit Teilung, ein Abzweig, ein Zylinder): OpenCascade braucht je Rippenfläche spürbar Zeit
+    const wallRibs = resolveWallRibs(s, {
+      side: "top", thickness: 4, height: 12, cap: null,
+      long: { count: 1, start: { mode: "z", value: 150 }, end: { mode: "mouth" }, split: { z: 220, into: 2, length: 30 } },
+      cross: null,
+      nodes: [{ rib: "L1", s: 110, spokes: [{ angle: 70, length: 30 }], mirror: false, boss: { d: 12, h: 14, bore: 5.6, depth: 8 } }],
+    }, shellPlanOutline(s, RT, WALL, 0), 0);
+    const design = { s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, wallRibs };
+    const step = hornStep(design, { fileName: "w.step" });
+    const before = bodiesOf(step);
+    expect(before.valid).toBe(true);
+    expect(before.volumes.length).toBeGreaterThanOrEqual(5);   // Horn, Stamm, zwei Äste (einer am Zylinder geteilt), Abzweig, Zylinder
+    const { step: fused, volume } = fuseStepBodies(oc, step, "w.step");
+    const after = bodiesOf(fused);
+    expect(after.volumes).toHaveLength(1);
+    expect(after.valid).toBe(true);
+    const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, wallRibs });
+    expect(volume / mesh.shell).toBeCloseTo(1, 2);
+  }, 600000);
+
+  it("seitliche Rippen: Längsrippe und über die Seite verbundene Querrippe mit gerundeter Ecke – vereint ein gültiger Körper", () => {
+    const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
+    const wallRibs = resolveWallRibs(s, {
+      side: "top", thickness: 4, height: 12, cap: null, long: null, nodes: [],
+      cross: { count: 1, from: 260, to: 260, span: "wall" },
+      flank: { height: 10, corner: 5, connect: true, long: { count: 1, start: { mode: "z", value: 200 }, end: { mode: "mouth" } }, cross: null },
+    }, shellPlanOutline(s, RT, WALL, 0), 0);
+    const design = { s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, wallRibs };
+    const step = hornStep(design, { fileName: "f.step" });
+    const before = bodiesOf(step);
+    expect(before.valid).toBe(true);
+    expect(before.volumes.length).toBe(4);   // Horn, Ring (Deckel-Querrippe über beide Seiten hinunter), je Seite eine Längsrippe
+    const { step: fused, volume } = fuseStepBodies(oc, step, "f.step");
+    const after = bodiesOf(fused);
+    expect(after.volumes).toHaveLength(1);
+    expect(after.valid).toBe(true);
+    const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, wallRibs });
+    expect(volume / mesh.shell).toBeCloseTo(1, 2);
+  }, 600000);
+
   it("Lamellen: Horn und drei Lamellen werden zu einem gültigen Körper vereint, Volumen = Schale plus Lamellen im Luftkanal", () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const vanes = resolveVanes(s, { count: 3, thickness: 2, start: { mode: "z", value: 160 }, end: { mode: "mouth", value: 0 } });
@@ -136,7 +179,7 @@ describe("fuseStepBodies", () => {
     expect(after.valid).toBe(true);
     const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, vanes });
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
-  });
+  }, 300000);   // OpenCascade: ≈ 90 s allein, unter der Last der vollen Suite deutlich mehr
 
   it("ohne Rippen: ein Körper bleibt unverändert", () => {
     const step = stepOf({});

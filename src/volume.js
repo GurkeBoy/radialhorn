@@ -34,22 +34,23 @@ export function meshMoments(tris) {
 const momentsOf = geometry => meshMoments(geometry.surfaces.flatMap(triangulate));
 
 /**
- * @param input  { s, rt, hMouth, curve, hypexT, fillet, morph, wall, flange, edgeR, vanes }
- * @returns {{ air: number, shell: number|null, outer: number|null, shellCentroid: number[]|null }}
+ * @param input  { s, rt, hMouth, curve, hypexT, fillet, morph, wall, flange, edgeR, vanes, wallRibs }
+ * @returns {{ air: number, shell: number|null, outer: number|null, shellCentroid: number[]|null, wallRibs: object|null }}
  *   Rauminhalte in mm³; shell (Wandmaterial inkl. Flansch) und outer (Luft + Wand) nur bei wall > 0; Schwerpunkt der Schale
  *   [x, h, z] in mm (gleichmäßige Dichte; Rippen und Lamellen überlappen die Wand ein wenig, ihr Überlapp zählt im Moment doppelt).
  *   Einen Luftschwerpunkt gibt es nicht: ohne Wandstärke ist der Entwurf kein Bauteil, der Schwerpunkt wäre ohne Aussage.
  */
-export function computeVolumes({ s, rt, hMouth, curve, hypexT, fillet, morph = null, wall, flange = null, edgeR = 0, vanes = null }) {
+export function computeVolumes({ s, rt, hMouth, curve, hypexT, fillet, morph = null, wall, flange = null, edgeR = 0, vanes = null, wallRibs = null }) {
   const profile = makeProfile(s, rt, hMouth, curve, hypexT, fillet);
   const airBody = buildAir(s, rt, profile, fillet, morph, undefined, wall > 0 ? null : vanes);
   const airVolume = meshVolume(airBody.surfaces.filter(f => !f.vane).flatMap(triangulate));
   // ohne Wandstärke nehmen die Lamellen dem Luftkanal ebenfalls ihr Volumen (cavity)
-  if (!(wall > 0)) return { air: airVolume - (airBody.vanes?.cavity ?? 0), shell: null, outer: null, shellCentroid: null };
-  const geometry = buildShell(s, rt, profile, fillet, wall, flange, edgeR, morph, undefined, vanes);
+  if (!(wall > 0)) return { air: airVolume - (airBody.vanes?.cavity ?? 0), shell: null, outer: null, shellCentroid: null, wallRibs: null };
+  const geometry = buildShell(s, rt, profile, fillet, wall, flange, edgeR, morph, undefined, vanes, wallRibs);
   const shellMoments = momentsOf(geometry);
-  // Rippen und Lamellen reichen in Platte bzw. Wand hinein; Lamellen nehmen dem Luftkanal ihr Volumen
-  const shell = shellMoments.volume - (geometry.ribs?.overlap ?? 0) - (geometry.vanes?.overlap ?? 0);
+  // Rippen und Lamellen reichen in Platte bzw. Wand hinein; Lamellen nehmen dem Luftkanal ihr Volumen. Wandrippen und Zylinder liegen außen:
+  // Außenkörper = Luft + Schale gilt mit ihnen nicht mehr als Hülle (sie stehen über), der Wert bleibt Luft + Werkstoff
+  const shell = shellMoments.volume - (geometry.ribs?.overlap ?? 0) - (geometry.vanes?.overlap ?? 0) - (geometry.wallRibs?.overlap ?? 0);
   const air = airVolume - (geometry.vanes?.cavity ?? 0);
-  return { air, shell, outer: air + shell, shellCentroid: shellMoments.centroid };
+  return { air, shell, outer: air + shell, shellCentroid: shellMoments.centroid, wallRibs: geometry.wallRibs ?? null };
 }

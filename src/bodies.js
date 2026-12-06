@@ -11,9 +11,9 @@ import { buildEllipseHornGeometry, buildEllipseShellGeometry, ellipseFlangeLayou
 export const buildAir = (s, rt, profile, fillet, morph = null, res = DEFAULT_RES, vanes = null) =>
   s.ellipse ? buildEllipseHornGeometry(s, rt, profile, fillet, res) : s.oval ? buildOvalHornGeometry(s, rt, res) : s.round ? buildRoundHornGeometry(s, rt, res) : buildHornGeometry(s, rt, profile, fillet, morph, res, vanes);
 
-/** Schale mit Wandstärke t, optional mit Flansch (aufgelöst oder als Vorgabe) und Lamellen (nur Radialhorn). */
-export const buildShell = (s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null) =>
-  s.ellipse ? buildEllipseShellGeometry(s, rt, profile, fillet, t, flange, res) : s.oval ? buildOvalShellGeometry(s, rt, t, flange, res) : s.round ? buildRoundShellGeometry(s, rt, t, flange, res) : buildShellGeometry(s, rt, profile, fillet, t, flange, edgeR, morph, res, vanes);
+/** Schale mit Wandstärke t, optional mit Flansch (aufgelöst oder als Vorgabe), Lamellen und Wandrippen (beide nur Radialhorn). */
+export const buildShell = (s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null, wallRibs = null) =>
+  s.ellipse ? buildEllipseShellGeometry(s, rt, profile, fillet, t, flange, res) : s.oval ? buildOvalShellGeometry(s, rt, t, flange, res) : s.round ? buildRoundShellGeometry(s, rt, t, flange, res) : buildShellGeometry(s, rt, profile, fillet, t, flange, edgeR, morph, res, vanes, wallRibs);
 
 /** Mundflansch (s.mouthFlange; nur Formen mit ebener Mundkante: oval, rechteckig, rund) auflösen; zStart: Dicke des Throat-Flanschs. */
 export const layoutMouthFlange = (s, rt, t, zStart = 0, res = DEFAULT_RES) =>

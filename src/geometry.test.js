@@ -14,6 +14,16 @@ const BASE = {
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,
   holeAngle: 0, ribsOn: false, ribThickness: 4, ribLength: 30, roundOn: false, roundR: 2, edgeOn: true, edgeR: 10,
   vanesOn: false, vaneCount: 2, vaneThickness: 2, vaneStartMode: "z", vaneStart: 300, vaneEndMode: "mouth", vaneEnd: 500, vaneTipStart: false, vaneTipEnd: false, vaneTipLength: 10,
+  wallRibsOn: false, wallRibSide: "both", wallRibThickness: 4, wallRibHeight: 15, wallRibLongRampStartOn: false, wallRibLongRampStart: 20, wallRibLongRampEndOn: false, wallRibLongRampEnd: 20, wallRibCrossRampStartOn: false, wallRibCrossRampStart: 20, wallRibCrossRampEndOn: false, wallRibCrossRampEnd: 20, wallRibLongRampThrough: false, wallRibCrossRampThrough: false,
+  wallRibFlankHeight: 10, wallRibFlankLongOn: false, wallRibFlankLongCount: 1, wallRibFlankLongStartMode: "throat", wallRibFlankLongStart: 100, wallRibFlankLongEndMode: "mouth", wallRibFlankLongEnd: 300,
+  wallRibFlankCrossOn: false, wallRibFlankCrossMode: "own", wallRibFlankCrossCount: 2, wallRibFlankCrossFrom: 150, wallRibFlankCrossTo: 300, wallRibConnectOn: false, wallRibCornerR: 10,
+  wallRibFlankLongRampStartOn: false, wallRibFlankLongRampStart: 20, wallRibFlankLongRampEndOn: false, wallRibFlankLongRampEnd: 20, wallRibFlankLongRampThrough: false,
+  wallRibFlankCrossRampStartOn: false, wallRibFlankCrossRampStart: 20, wallRibFlankCrossRampEndOn: false, wallRibFlankCrossRampEnd: 20, wallRibFlankCrossRampThrough: false,
+  wallRibLongRampShape: "linear", wallRibCrossRampShape: "linear", wallRibFlankLongRampShape: "linear", wallRibFlankCrossRampShape: "linear",
+  wallRibFlankBossOn: false, wallRibFlankBossAll: true, wallRibFlankBossIds: [], wallRibFlankBossD: 12, wallRibFlankBossH: 15, wallRibFlankBoreD: 5.6, wallRibFlankBoreDepth: 8,
+  wallRibCapOn: false, wallRibCap: null, wallRibLongOn: true, wallRibLongCount: 3, wallRibLongStartMode: "throat", wallRibLongStart: 100, wallRibLongEndMode: "mouth", wallRibLongEnd: 300,
+  wallRibSplitOn: false, wallRibSplitZ: 150, wallRibSplitInto: 2, wallRibSplitLength: 60, wallRibCrossOn: false, wallRibCrossCount: 2, wallRibCrossFrom: 150, wallRibCrossTo: 300, wallRibCrossSpan: "wall", wallRibNodes: [],
+  wallRibCrossBossOn: false, wallRibCrossBossAll: true, wallRibCrossBossIds: [], wallRibCrossBossD: 12, wallRibCrossBossH: 15, wallRibCrossBoreD: 5.6, wallRibCrossBoreDepth: 8,
   vaneStagger: false, vaneStages: 1, vaneStagesAuto: false, vaneStageMode: "channel", vaneStageChannel: 30, vaneStageZ1: 200, vaneStageZ2: 300, vaneStageZ3: 400,
 };
 

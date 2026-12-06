@@ -77,11 +77,11 @@ export function SectionTitle({ children, style }) {
  * Standard zu, falls defaultOpen = false). first: direkt unter der Kartenüberschrift, ohne Trennlinie.
  * info: Erklärtext hinter einem Info-Knopf neben der Überschrift.
  */
-export function Group({ title, id, defaultOpen = true, first, info, children }) {
+export function Group({ title, id, defaultOpen = true, first, info, action, children }) {
   if (id) return <CollapsibleGroup title={title} id={id} defaultOpen={defaultOpen} info={info}>{children}</CollapsibleGroup>;
   return (
     <div style={first ? undefined : GROUP_FRAME}>
-      <GroupHeading info={info}><span style={GROUP_HEADING}>{title}</span></GroupHeading>
+      <GroupHeading info={info}><span style={GROUP_HEADING}>{title}</span>{action && <MiniButton {...action} />}</GroupHeading>
       {children}
     </div>
   );
@@ -301,6 +301,16 @@ export function SegmentedButtons({ options, value, onChange, labels = {} }) {
         }}>{labels[o] ?? o}</button>
       ))}
     </div>
+  );
+}
+
+/** Kleine Schaltfläche rechts in einer Überschriftenzeile (Group action), z. B. „✕“ zum Entfernen eines Eintrags; title ist der Tooltip. */
+export function MiniButton({ label, onClick, title }) {
+  return (
+    <button type="button" onClick={onClick} title={title} aria-label={title} style={{
+      marginLeft: "auto", height: 18, minWidth: 22, padding: "0 6px", borderRadius: 4, cursor: "pointer",
+      border: `1px solid ${UI.borderControl}`, background: UI.button, color: UI.label, fontFamily: FONT, fontSize: 10,
+    }}>{label}</button>
   );
 }
 

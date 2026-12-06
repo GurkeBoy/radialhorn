@@ -10,6 +10,9 @@ import { MATERIAL_KEYS } from "./wall-advice.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES } from "./vanes.js";
 import { PROFILE_FAMILIES } from "./profiles.js";
 import { OVAL_RIM_MODES } from "./oval.js";
+import { WALL_RIB_SIDES, WALL_RIB_START_MODES, WALL_RIB_END_MODES, WALL_RIB_CROSS_SPANS, checkRibNodes, checkCrossingIds, FLANK_CROSSING_ID } from "./wall-ribs.js";
+import { FLANK_CROSS_MODES } from "./flank-ribs.js";
+import { RAMP_SHAPES } from "./plate-body.js";
 
 export const PROJECT_FORMAT = "radialhorn-project";
 /** L mit Raumecke ab der Hut-Spitze, ohne ab dem Flansch. Ohne Raumecke zählte L in Version 1 ab der Hut-Spitze, in 2 ab der Treiberrückseite (legacyLength, legacyLength2). */
@@ -129,6 +132,62 @@ export const DESIGN_DEFAULTS = {
   vaneStageZ1: 200,        // feste Achsenstellen der Stufen [mm]
   vaneStageZ2: 300,
   vaneStageZ3: 400,
+  wallRibsOn: false,       // Wandrippen außen auf Deckel und Boden (wall-ribs.js), nur Radialhorn mit Wandstärke
+  wallRibSide: "both",     // auf "both" | "top" | "bottom"
+  wallRibThickness: 4,     // Dicke [mm]
+  wallRibHeight: 15,       // Höhe über der Wand [mm]
+  wallRibLongRampStartOn: false, // Rampe der Längsrippen am Beginn: die Höhe steigt über …Start [mm] von 0 auf die volle Höhe
+  wallRibLongRampStart: 20,
+  wallRibLongRampEndOn: false,   // … am Ende: fällt über …End [mm] auf 0 (nicht an Enden an Rippen oder Zylindern)
+  wallRibLongRampEnd: 20,
+  wallRibCrossRampStartOn: false, // dasselbe für Querrippen und Abzweige an Knoten
+  wallRibCrossRampStart: 20,
+  wallRibCrossRampEndOn: false,
+  wallRibCrossRampEnd: 20,
+  wallRibLongRampThrough: false,  // Rampe über die ganze Rippe gemessen, Zylinder schneiden nur aus (false: Rampe endet am Zylinder)
+  wallRibCrossRampThrough: false,
+  wallRibCapOn: false,     // Höhe begrenzen: höchstens bis |h| = wallRibCap [mm]; null: halbe Mundhöhe außen
+  wallRibCap: null,
+  wallRibLongOn: true,     // Längsrippen entlang der Wellenfronten (wie die Lamellen)
+  wallRibLongCount: 3,
+  wallRibLongStartMode: "throat", // Beginn: throat | z (Achsenstelle der Wellenfront)
+  wallRibLongStart: 100,
+  wallRibLongEndMode: "mouth",    // Ende: mouth | z
+  wallRibLongEnd: 300,
+  wallRibSplitOn: false,   // Aufteilen: ab z teilt sich jede Längsrippe in wallRibSplitInto Rippen
+  wallRibSplitZ: 150,
+  wallRibSplitInto: 2,
+  wallRibSplitLength: 60,  // Übergangslänge, über die die neuen Rippen auseinanderlaufen [mm]
+  wallRibCrossOn: false,   // Querrippen auf Wellenfronten
+  wallRibCrossCount: 2,
+  wallRibCrossFrom: 150,   // erste und letzte Achsenstelle [mm], dazwischen gleichmäßig
+  wallRibCrossTo: 300,
+  wallRibCrossSpan: "wall", // von Wand zu Wand | zwischen den äußeren Längsrippen ("ribs")
+  wallRibCrossBossOn: false,   // Zylinder an Kreuzungen von Längs- und Querrippen
+  wallRibCrossBossAll: true,   // an allen (true) oder an den ausgewählten wallRibCrossBossIds („L2Q1“)
+  wallRibCrossBossIds: [],
+  wallRibCrossBossD: 12, wallRibCrossBossH: 15, wallRibCrossBoreD: 5.6, wallRibCrossBoreDepth: 8,
+  wallRibFlankHeight: 10,  // seitliche Rippen (flank-ribs.js): Höhe, von der Wand nach außen gemessen [mm]
+  wallRibFlankLongOn: false, // Längsrippen an den Seitenwänden, hochkant auf festem Anteil der Wandhöhe
+  wallRibFlankLongCount: 1,
+  wallRibFlankLongStartMode: "throat", wallRibFlankLongStart: 100,
+  wallRibFlankLongEndMode: "mouth", wallRibFlankLongEnd: 300,
+  wallRibFlankCrossOn: false, // Querrippen an den Seitenwänden: eigene Lage ("own") oder wie die Querrippen auf Deckel/Boden ("deck")
+  wallRibFlankCrossMode: "own",
+  wallRibFlankCrossCount: 2, wallRibFlankCrossFrom: 150, wallRibFlankCrossTo: 300,
+  wallRibConnectOn: false,  // Querrippen von Deckel und Boden über die Seiten verbinden (Ring um das Horn)
+  wallRibCornerR: 10,       // Verbinden: Eckradius außen über der Kantenrundung der Wand [mm] (bis zur Seitenhöhe; 0 und scharfe Kante = eckig)
+  wallRibFlankLongRampStartOn: false, wallRibFlankLongRampStart: 20, wallRibFlankLongRampEndOn: false, wallRibFlankLongRampEnd: 20,
+  wallRibFlankLongRampThrough: false,   // seitliche Längsrippen: Rampen (eigene Werte, wie auf dem Deckel)
+  wallRibFlankCrossRampStartOn: false, wallRibFlankCrossRampStart: 20, wallRibFlankCrossRampEndOn: false, wallRibFlankCrossRampEnd: 20,
+  wallRibFlankCrossRampThrough: false,  // seitliche Querrippen: Rampen an freien Enden (unten = Beginn, oben = Ende)
+  wallRibLongRampShape: "linear",       // Form der Rampen (RAMP_SHAPES): linear, Kreisbogen (Radius = Länge), Viertelellipse
+  wallRibCrossRampShape: "linear", wallRibFlankLongRampShape: "linear", wallRibFlankCrossRampShape: "linear",
+  wallRibFlankBossOn: false,   // Zylinder an Kreuzungen seitlicher Längs- und Querrippen, Achse senkrecht zur Wand
+  wallRibFlankBossAll: true,   // an allen (true) oder an den ausgewählten wallRibFlankBossIds („SL1S2“)
+  wallRibFlankBossIds: [],
+  wallRibFlankBossD: 12, wallRibFlankBossH: 15, wallRibFlankBoreD: 5.6, wallRibFlankBoreDepth: 8,
+  wallRibNodes: [],        // Abzweige und Zylinder: [{ rib, s, spokes: [{ angle, length }], mirror, boss, bossD, bossH, boreD, boreDepth }]
   roundOn: false,          // Verrundungen auf der Hornseite des Flanschs (Plattenkanten, Rippen)
   roundR: 2,
   stepFuse: true,          // STEP: Rippen und Horn zu einem Körper vereinen (OpenCascade im Worker)
@@ -151,6 +210,8 @@ export const DESIGN_DEFAULTS = {
   wallLimit: 5,            // zulässige Nachgiebigkeit der Wand [%]
   ribLength: 30,           // entlang des Horns ab der Plattenfläche, soweit die Wand unter dem Flanschrand bleibt
   abstrahlung: "auto",
+  areaMethod: "assumed",
+  mouthMount: "baffle",
   simTemp: 20,
   driver: PLACEHOLDER_DRIVER,
 };
@@ -159,10 +220,10 @@ export const DESIGN_DEFAULTS = {
 // frühere Verhalten ergibt (runder Throat aus): fehlen sie in einer älteren Datei, wird still der
 // Standard eingesetzt – der Entwurf ist dann genau der gespeicherte, es gibt nichts zu melden.
 // Fehlt dagegen ein Wert, den es von Anfang an gab, ist die Datei beschädigt oder bearbeitet.
-export const ADDED_LATER = new Set(["mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD", "boxCorner", "flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit"]);
+export const ADDED_LATER = new Set(["wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape", "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap", "wallRibLongOn", "wallRibLongCount", "wallRibLongStartMode", "wallRibLongStart", "wallRibLongEndMode", "wallRibLongEnd", "wallRibSplitOn", "wallRibSplitZ", "wallRibSplitInto", "wallRibSplitLength", "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes", "wallRibFlankHeight", "wallRibFlankLongOn", "wallRibFlankLongCount", "wallRibFlankLongStartMode", "wallRibFlankLongStart", "wallRibFlankLongEndMode", "wallRibFlankLongEnd", "wallRibFlankCrossOn", "wallRibFlankCrossMode", "wallRibFlankCrossCount", "wallRibFlankCrossFrom", "wallRibFlankCrossTo", "wallRibConnectOn", "wallRibCornerR", "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth", "mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD", "boxCorner", "flareMode", "flareZ", "crossShape", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "arcOn", "arcRadius", "filletClothoidOn", "filletClothoidLength", "hornShape", "roundAngle", "roundL", "roundLt", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "stepFuse", "ribsOn", "ribThickness", "ribLength", "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength", "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3", "roundOn", "roundR", "wallMaterial", "wallE", "wallRho", "wallLimit", "areaMethod", "mouthMount"]);
 
 // Werte, für die null „automatisch“ bedeutet; sonst ist null ungültig (ein Regler mit null bräche)
-const NULLABLE = new Set(["mouthHoleEdge", "morphLength", "edgeR", "flangeD", "holeCircle"]);
+const NULLABLE = new Set(["wallRibCap", "mouthHoleEdge", "morphLength", "edgeR", "flangeD", "holeCircle"]);
 
 // Werte, die aus einer festen Auswahl kommen müssen (der Code verzweigt danach)
 const CHOICES = {
@@ -178,7 +239,17 @@ const CHOICES = {
   vaneStartMode: VANE_START_MODES,
   vaneEndMode: VANE_END_MODES,
   vaneStageMode: VANE_STAGE_MODES,
+  wallRibSide: WALL_RIB_SIDES,
+  wallRibLongStartMode: WALL_RIB_START_MODES,
+  wallRibLongEndMode: WALL_RIB_END_MODES,
+  wallRibCrossSpan: WALL_RIB_CROSS_SPANS,
+  wallRibFlankLongStartMode: WALL_RIB_START_MODES,
+  wallRibFlankLongEndMode: WALL_RIB_END_MODES,
+  wallRibFlankCrossMode: FLANK_CROSS_MODES,
+  wallRibLongRampShape: RAMP_SHAPES, wallRibCrossRampShape: RAMP_SHAPES, wallRibFlankLongRampShape: RAMP_SHAPES, wallRibFlankCrossRampShape: RAMP_SHAPES,
   abstrahlung: ["auto", "4pi", "2pi", "pi", "pi/2"],
+  areaMethod: ["assumed", "computed"],
+  mouthMount: ["baffle", "free"],
   "driver.massIs": ["Mmd", "Mms"],
   wallMaterial: MATERIAL_KEYS,
 };
@@ -191,6 +262,11 @@ const CHOICES = {
 export function checkDesignValue(key, value) {
   const initial = DESIGN_DEFAULTS[key];
   const choice = (k, v) => !CHOICES[k] || CHOICES[k].includes(v);
+  if (key === "wallRibCrossBossIds" || key === "wallRibFlankBossIds") {
+    const r = checkCrossingIds(value, key === "wallRibFlankBossIds" ? FLANK_CROSSING_ID : undefined);
+    return { value: r.value, invalid: r.invalid ? [key] : [] };
+  }
+  if (key === "wallRibNodes") { const r = checkRibNodes(value); return { value: r.value, invalid: r.invalid ? [key] : [] }; }
   if (value === null) return NULLABLE.has(key) ? { value, invalid: [] } : { value: initial, invalid: [key] };
   if (initial !== null && typeof initial === "object") {
     if (typeof value !== "object" || Array.isArray(value)) return { value: initial, invalid: [key] };

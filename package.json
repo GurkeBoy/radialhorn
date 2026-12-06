@@ -16,7 +16,11 @@
     "lint": "eslint .",
     "hornresp": "node validation/hornresp/referenz.js",
     "hornresp:import": "node validation/hornresp/import.js",
-    "wellenfront": "node validation/wellenfront/empfindlichkeit.js"
+    "wellenfront": "node validation/wellenfront/empfindlichkeit.js",
+    "wellenfront:laplace": "node validation/wellenfront/vergleich.js",
+    "wellenfront:3d": "node validation/wellenfront/vergleich3d.js",
+    "etappen": "node validation/wellenfront/etappen/rechnen.js",
+    "etappen:auswerten": "node validation/wellenfront/etappen/auswerten.js"
   },
   "dependencies": {
     "@tauri-apps/api": "~2.11.1",

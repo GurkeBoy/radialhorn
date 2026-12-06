@@ -57,6 +57,7 @@ export const COLOR = {
   wand:         "#c9af60",               // Wandstärke
   flansch:      "#ada3cf",               // Throat-Flansch
   lamelle:      "#ba7fc3",               // Lamellen (Fuchsia: weder Grün der Wand noch Rosa der Traktrix)
+  wandrippe:    "#8fb3c4",               // Wandrippen und Zylinder (gedecktes Blaugrau: hebt sich von Wand, Flansch und Lamellen ab)
   konflikt:     "#ef4444",               // Flanschbohrung im Konflikt mit der Schale
   dim:          "#7c7c9d",               // allgemeine Bemaßung
   dimL:         "#8e8eb8",               // Gesamtlänge L
@@ -77,6 +78,8 @@ export const COLOR = {
   spl:          "#7fb4ce",               // Frequenzgang: Schalldruckpegel
   imp:          "#9ea6d0",               // Frequenzgang: elektrische Impedanz
   phase:        "#79a2b6",               // Frequenzgang: Phase des Schalldrucks
+  splMost:      "rgba(127,180,206,0.26)", // Frequenzgang: Unsicherheitsband, 9 von 10 (liegt über splWorst)
+  splWorst:     "rgba(127,180,206,0.14)", // Frequenzgang: Unsicherheitsband, größte beobachtete Abweichung
   fill1D:       "rgba(252,165,165,0.06)", // Frequenzgang: Bereich, in dem das 1D-Modell unsicher ist
 };
 

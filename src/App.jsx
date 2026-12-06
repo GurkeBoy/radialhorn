@@ -17,9 +17,12 @@ import { OVAL_RIM_MODES } from "./oval.js";
 import { MOUTH_HOLE_MODES } from "./mouth-flange.js";
 import { Ansicht3D } from "./components/Ansicht3D.jsx";
 import { Frequenzgang } from "./components/Frequenzgang.jsx";
-import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes } from "./hooks.js";
+import { uncertaintyGap } from "./uncertainty.js";
+import { UNCERTAINTY_HORNS } from "./uncertainty-data.js";
+import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes, useWavefront } from "./hooks.js";
 import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
+import { WallRibsCard } from "./components/WallRibsCard.jsx";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
 import { DESIGN_DEFAULTS as D, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName } from "./project.js";
@@ -57,7 +60,7 @@ export default function App() {
   // Entwurfswerte (project.js: DESIGN_DEFAULTS): je Wert gespeichert und geprüft; dieselben Werte gehen in Projektdatei und Verlauf
   const [designValues, set, applyDesign] = usePersistentRecord(D, (key, value) => checkDesignValue(key, value).value);
   const {
-    hornShape, boxCorner, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, mouthFlangeOn, mouthFlangeT, mouthFlangeW, mouthFlangeR, mouthHoleMode, mouthHolesX, mouthHolesY, mouthHoles, mouthHoleAngle, mouthHoleD, mouthHoleEdge, mouthSinkOn, mouthSinkD, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, simTemp, driver,
+    hornShape, boxCorner, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, mouthFlangeOn, mouthFlangeT, mouthFlangeW, mouthFlangeR, mouthHoleMode, mouthHolesX, mouthHolesY, mouthHoles, mouthHoleAngle, mouthHoleD, mouthHoleEdge, mouthSinkOn, mouthSinkD, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, areaMethod, mouthMount, simTemp, driver,
   } = designValues;
   const round = hornShape === "round";                     // Bauform rund: Rotationskörper (kein Höhenprofil, keine Raumecke)
   const boxShape = hornShape === "box";                    // Bauform rechteckig: Rechteck mit gerundeten Ecken aus denselben zwei Profilen
@@ -79,9 +82,10 @@ export default function App() {
   const [simOn,           setSimOn]           = usePersistentState("simOn", false);
   // Abstrahlung: "auto" = π in der Raumecke (zwei Wände; Boden/Decke bei Ohrhöhe im Arbeitsbereich
   // zu weit weg), sonst 2π
-  const mouth = simMouth === "auto" ? (showRaumecke ? "pi" : "2pi") : simMouth;
+  const mouth = simMouth === "auto" ? (radial && showRaumecke ? "pi" : "2pi") : simMouth;   // Raumecke hat nur das Radialhorn
   const [simPhase,        setSimPhase]        = usePersistentState("simPhase", false);
   const [simNoDelay,      setSimNoDelay]      = usePersistentState("simNoDelay", false);
+  const [simBand,         setSimBand]         = usePersistentState("simBand", false);
   const setDriverValue = key => v => set.driver(d => ({ ...d, [key]: v }));
   // L beginnt mit Raumecke an der Hut-Spitze, ohne am Flansch (dh + dw/2 davor): beim
   // Umschalten wird L mit umgerechnet, das Horn bleibt dasselbe
@@ -153,11 +157,29 @@ export default function App() {
   const g = geo.params;
   const rt = g.throatDiam / 2;
   const {
-    s, fillet, morph, flange, mouthFlange, vanes, shellOuter, shellCut, wall, edge,
+    s, fillet, morph, flange, mouthFlange, vanes, wallRibs, shellOuter, shellCut, wall, edge,
     LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped, warnings,
   } = geo.values;
   // Profil als Funktion (nicht übertragbar): hier aus s und Verrundung, billig
   const profile = useMemo(() => s && makeProfile(s, rt, g.hMouth, g.curve, g.hypexT, fillet), [s, rt, g.hMouth, g.curve, g.hypexT, fillet]);
+  // Berechnete Wellenfronten (wavefront/, wählbar): Flächenkurve aus einer 3D-Laplace-Rechnung statt der angenommenen Bögen. Bis das
+  // Ergebnis zur aktuellen Geometrie da ist, gilt die angenommene Kurve. Mit Lamellen nicht möglich.
+  const corners = Boolean(s && g.showRaumecke && !s.round && !s.oval);
+  const wantWave = Boolean(s) && p.areaMethod === "computed" && !vanes?.ok;
+  // Aufstellung der Rechnung: Raumecke (Karte „Aufstellung“), sonst am Mund Schallwand oder frei stehend. Der Raumwinkel folgt daraus.
+  const mount = corners ? "corner" : p.mouthMount;
+  const waveMouth = { corner: "pi", baffle: "2pi", free: "4pi" }[mount];
+  // frei stehend zählen auch die Wand und der Treiber hinter dem Hals
+  const freeParts = mount === "free" ? [wall, g.dw, g.dh] : null;
+  const waveKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, rt, g.hMouth, g.curve, g.hypexT, mount, freeParts]);
+  const waveInput = useMemo(() => wantWave ? {
+    key: waveKey, mount,
+    geometry: { s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, ...(freeParts && { wall, driver: { dw: g.dw, dh: g.dh } }) },
+  } : null, [waveKey, wantWave]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über waveKey
+  const wave = useWavefront(waveInput);
+  const simWave = wave?.curve ?? null;
+  const radiation = wantWave ? waveMouth : p.mouth;   // Raumwinkel des Frequenzgangs
+  const bandGap = uncertaintyGap({ vanes: Boolean(vanes?.ok), mouth: radiation });   // warum es kein Unsicherheitsband gibt
   // 1D-Simulation (Webster, Transfermatrizen) – nur bei eingeschaltetem Frequenzgang, im Web Worker
   // (useSimulation): beim Ziehen folgt die Kurve laufend, der Haupt-Thread zeichnet nur. S(x) hängt
   // nur an der Geometrie (geoKey aus den Versionen der Stufen): Treiber, Abstrahlung und Temperatur
@@ -165,8 +187,8 @@ export default function App() {
   const simGeoKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, geo.versions.vanes, rt, g.hMouth, g.curve, g.hypexT]);
   const simInput = useMemo(() => s && p.simOn ? {
     geoKey: simGeoKey, geometry: { s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, vanes },
-    temp: p.simTemp, mouth: p.mouth, driver: p.driver, freqs: SIM_FREQS,
-  } : null, [simGeoKey, p.simOn, p.simTemp, p.mouth, p.driver]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über simGeoKey
+    temp: p.simTemp, mouth: radiation, driver: p.driver, freqs: SIM_FREQS, wave: simWave,
+  } : null, [simGeoKey, p.simOn, p.simTemp, radiation, p.driver, simWave]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über simGeoKey
   const sim = useSimulation(simInput);
   // Angezeigtes (und als CSV exportiertes) Ergebnis: Phase wahlweise ohne die Laufzeit durch Kammer und Horn
   const simResult = useMemo(() => sim && (simNoDelay
@@ -174,9 +196,9 @@ export default function App() {
     : sim.result), [sim, simNoDelay]);
 
   // Volumen aus den geschlossenen 3D-Netzen, im Web Worker (useVolumes); hängt nur an der Geometrie
-  const volKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, geo.versions.flange, geo.versions.vanes, rt, g.hMouth, g.curve, g.hypexT, wall, edge]);
+  const volKey = JSON.stringify([geo.versions.s, geo.versions.fillet, geo.versions.morph, geo.versions.flange, geo.versions.vanes, geo.versions.wallRibs, rt, g.hMouth, g.curve, g.hypexT, wall, edge]);
   const volInput = useMemo(() => s ? {
-    s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, wall, flange, edgeR: edge, vanes,
+    s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, wall, flange, edgeR: edge, vanes, wallRibs,
   } : null, [volKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über volKey
   const volumes = useVolumes(volInput);
   // Wandstärke-Empfehlung: reine Rechnung (wall-advice.js, ≈ 3 ms), gilt für die Schale; Luftsteifigkeit bei der Simulationstemperatur
@@ -193,7 +215,7 @@ export default function App() {
 
   const flangeOverRaumecke = flange && g.showRaumecke && flange.diameter / 2 > g.dw / 2 + g.dh;
   const design = {
-    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes,
+    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes, wallRibs,
     showRaumecke: g.showRaumecke, showWandstaerke: g.showWandstaerke, wandstaerke: g.wandstaerke, edgeR: edge, morph,
   };
   // Während eines Zugs zeigt der Regler den Live-Wert, sonst den (ggf. begrenzten) gerechneten
@@ -404,17 +426,21 @@ export default function App() {
           </Group>}
         </Card>
 
+        {box && s && <WallRibsCard v={designValues} set={set} ribs={wallRibs} wall={wall} zMouth={s.zApex} capAuto={g.hMouth / 2 + wall} capMin={rt + wall} stats={volumes?.wallRibs} t={t} />}
+
         <Card title={t("card.simulation")} id="simulation">
           <Toggle label={t("sim.frequencyResponse")} checked={simOn} onChange={setSimOn}
             info={t("sim.hint")} />
           {simOn && <>
-            <Group title={t("sim.radiation")} info={simMouth === "auto" || mouth !== "2pi"
-              ? [simMouth === "auto" && t(showRaumecke ? "sim.autoCorner" : "sim.autoBaffle"), mouth !== "2pi" && t("sim.approximation")].filter(Boolean).join(" ")
+            {wantWave ? <Note>{t("sim.followsMount", { mouth: MOUTH_LABELS[waveMouth] })}</Note> : <Group title={t("sim.radiation")} info={simMouth === "auto" || mouth !== "2pi"
+              ? [simMouth === "auto" && t(radial && showRaumecke ? "sim.autoCorner" : "sim.autoBaffle"), mouth !== "2pi" && t("sim.approximation")].filter(Boolean).join(" ")
               : null}>
               <SegmentedButtons options={MOUTH_OPTIONS} labels={{ ...MOUTH_LABELS, auto: t("sim.auto") }} value={simMouth} onChange={set.abstrahlung} />
-            </Group>
+            </Group>}
             <Slider label={t("sim.temperature")} value={simTemp} min={-10} max={40} step={1} unit="°C" onChange={set.simTemp} />
             <Toggle label={t("sim.showPhase")} checked={simPhase} onChange={setSimPhase} />
+            <Toggle label={t("sim.band")} checked={simBand} onChange={setSimBand} info={t("sim.bandInfo", { n: UNCERTAINTY_HORNS })} />
+            {simBand && bandGap && <Note>{t("sim.bandNone." + bandGap)}</Note>}
             {simPhase && <Toggle label={t("sim.removeDelay")} checked={simNoDelay} onChange={setSimNoDelay}
               info={sim && t("sim.delayHint", {
                 ms: (sim.delay * 1e3).toLocaleString(LANGUAGES[lang].locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
@@ -450,12 +476,21 @@ export default function App() {
             material={wallMaterial} onMaterial={set.wallMaterial} customE={wallE} onCustomE={set.wallE}
             customRho={wallRho} onCustomRho={set.wallRho} limit={wallLimit} onLimit={set.wallLimit} />}
           <Card title={t("card.crossSection")} id="querschnitt">
-            <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} />
+            <Group title={t("cs.method")} first info={t("cs.methodHint")}>
+              <SegmentedButtons options={["assumed", "computed"]} labels={{ assumed: t("cs.assumed"), computed: t("cs.computed") }} value={areaMethod} onChange={set.areaMethod} />
+            </Group>
+            {areaMethod === "computed" && vanes?.ok && <Note>{t("cs.vanes")}</Note>}
+            {wantWave && (corners ? <Note>{t("cs.cornerMount")}</Note> : <Group title={t("cs.atMouth")} info={t("cs.mountHint")}>
+              <SegmentedButtons options={["baffle", "free"]} labels={{ baffle: t("cs.baffle"), free: t("cs.free") }} value={mouthMount} onChange={set.mouthMount} />
+            </Group>)}
+            {wantWave && !wave && <Note>{t("cs.pending")}</Note>}
+            {wave?.error && <Warn>{t("cs.error", { msg: wave.error })}</Warn>}
+            <Querschnitt s={s} profile={profile} morph={morph} vanes={vanes} wave={wave?.curve} />
           </Card>
           <Card title={t("card.export")} id="export" info={t(oval ? "oval.dxfHint" : "export.dxfHint")}>
             <Toggle label={t("export.dimensions")} checked={pdfDimensions} onChange={setPdfDimensions} info={t("export.dimensionsHint")} />
             {flange?.invalidHoles > 0 && <Warn>{conflictText(flange.invalidHoles)}: {t("export.conflictCard")}</Warn>}
-            {(flange?.ribs || (wall > 0 && vanes?.ok)) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
+            {(flange?.ribs || (wall > 0 && vanes?.ok) || wallRibs) && <Toggle label={t("export.stepFuse")} checked={stepFuse} onChange={set.stepFuse} info={t("export.stepFuseInfo")} />}
             <div style={{ marginTop: 4 }}>
               <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
               <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
@@ -471,10 +506,10 @@ export default function App() {
         <div style={{ flex: 6, display: "flex", gap: 8, minHeight: 0 }}>
           <ViewPanel flex={1}>
             {oval ? <ProfilAchse s={s} axis="h" title={t("oval.horizontal")} color={COLOR.trak} shell={shellOuter?.h} flange={flange} mouthFlange={mouthFlange} /> : <Draufsicht s={s} rt={rt} dw={s?.round ? 0 : g.dw} dh={s?.round ? 0 : g.dh} L={LClamped}
-              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} mouthFlange={mouthFlange} />}
+              showRaumecke={g.showRaumecke && !s?.round && !s?.oval} showWandstaerke={g.showWandstaerke} wandstaerke={g.wandstaerke} flange={flange} shellOuter={Array.isArray(shellOuter) ? shellOuter : null} vanes={vanes} wallRibs={wallRibs} mouthFlange={mouthFlange} />}
           </ViewPanel>
           <ViewPanel flex={1}>
-            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round && !s?.oval} vanes={vanes}
+            <Ansicht3D s={s} rt={rt} dw={s?.round || s?.oval ? 4 * rt : g.dw} dh={s?.round || s?.oval ? 2 * rt + 10 : g.dh} hMouth={s?.oval ? 2 * Math.max(s.xMouth, s.yMouth) : s?.round ? 2 * s.xMouth : g.hMouth} curve={g.curve} hypexT={g.hypexT} fillet={fillet} wall={wall} edgeR={edge} flange={flange} morph={morph} showRaumecke={g.showRaumecke && !s?.round && !s?.oval} vanes={vanes} wallRibs={wallRibs}
               centroid={volumes?.shellCentroid} />
           </ViewPanel>
         </div>
@@ -486,7 +521,7 @@ export default function App() {
             <ProfilAchse s={s} axis="v" title={t("oval.vertical")} color={COLOR.horn} shell={shellOuter?.v} flange={flange} mouthFlange={mouthFlange} />
           </ViewPanel>}
           {sim && <ViewPanel flex={1}>
-            <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={p.mouth} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} />
+            <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={radiation} computed={sim.computed} pending={wantWave && !wave} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} band={simBand && !bandGap} />
           </ViewPanel>}
         </div>}
       </div>

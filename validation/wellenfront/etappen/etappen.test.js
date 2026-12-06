@@ -1,0 +1,43 @@
+import { describe, it, expect } from "vitest";
+import { ALL_CASES, CHECK_CASES, JOBS } from "./plan.js";
+import { LIMITS, compare, crossCheck } from "./auswerten.js";
+import { hornImpedance, sphericalDelay } from "../fdtd-horn.js";
+
+describe("Etappenrechnung", () => {
+  it("Plan: eindeutige Läufe, Gegenprobe zuerst, jedes Horn des Bandes einmal mit 6 mm", () => {
+    expect(new Set(JOBS.map(j => j.id)).size).toBe(JOBS.length);
+    expect(ALL_CASES).toHaveLength(30);
+    expect(JOBS.slice(0, 3 * CHECK_CASES.length).every(j => j.stage === 1)).toBe(true);
+    for (const name of ALL_CASES) expect(JOBS.filter(j => j.id === `${name}--6mm`)).toHaveLength(1);
+  });
+
+  it("Auswertung: gleiche Läufe bestehen, ein anderer Strahlungswiderstand nicht; fehlende Läufe zählen als offen", () => {
+    const f = [200, 1000, 4000], z = f.map(() => [2e5, 1e5]);
+    const a = { f, z, space: "2pi", tail: 0 }, b = { ...a, z: z.map(([re, im]) => [2 * re, im]) };
+    expect(compare(a, a).every(v => v.max === 0)).toBe(true);
+    expect(compare(a, b).some(v => v.max > LIMITS.max)).toBe(true);
+    expect(crossCheck({}).complete).toBe(false);
+    const all = Object.fromEntries(JOBS.filter(j => j.stage === 1).map(j => [j.id, a]));
+    expect(crossCheck(all)).toMatchObject({ complete: true, grid: true, throat: true });
+    expect(crossCheck({ ...all, "standard--4.5mm": b })).toMatchObject({ grid: false, throat: true });
+  });
+
+  it("gekrümmte Front: in der Mitte keine Verzögerung, am Rand der Weg r·tan(θ/2)", () => {
+    const delay = sphericalDelay({ radius: 0.025, angle: 10 }, 343);
+    expect(delay(0, 0)).toBe(0);
+    expect(delay(0.025, 0) * 343).toBeCloseTo(0.025 * Math.tan(5 * Math.PI / 180), 9);
+    expect(delay(0.04, 0)).toBe(delay(0.025, 0));
+  });
+
+  it("gekrümmte Front im Löser: bei tiefen Frequenzen wie eben, hoch verschieden", () => {
+    const r0 = 0.025, r1 = 0.07, length = 0.1;
+    const radius = z => r0 + (r1 - r0) * z / length;
+    const top = (x, z) => z >= length ? Infinity : x < radius(z) ? Math.sqrt(radius(z) ** 2 - x * x) : 0;
+    const run = throat => hornImpedance({ top, size: { x: r1, y: r1, z: length } }, [600, 6000], { c: 343, rho: 1.2 },
+      { h: 0.01, margin: 0.05, far: 0.1, duration: 0.012, fMax: 6000, throat }).z;
+    const flat = run(), curved = run({ radius: r0, angle: 30 });
+    const change = i => Math.hypot(curved[i].re - flat[i].re, curved[i].im - flat[i].im) / Math.hypot(flat[i].re, flat[i].im);
+    expect(change(0)).toBeLessThan(0.02);
+    expect(change(1)).toBeGreaterThan(change(0));
+  }, 120000);
+});

@@ -310,7 +310,7 @@ export function hornPatches(design) {
 
 /** Flächen des Körpers ohne die Rippen (surfaces aus hornGeometry), in CAD-Achsen. */
 function patchesOf(surfaces) {
-  return surfaces.filter(f => !f.rib).map(f => {
+  return surfaces.filter(f => !f.rib && !f.body).map(f => {
     // nach außen orientiert (toCad dreht nur, die Umlaufrichtung bleibt)
     const triangles = () => triangulate(f).map(tri => tri.map(toCad));
     if (!f.grid) return { name: f.name, triangles: triangles() };
@@ -443,11 +443,12 @@ export function stepFile(model, { name = "Radialhorn", fileName = "radialhorn.st
     const shell = add(`CLOSED_SHELL('',${list(faceRefs)})`);
     return add(`MANIFOLD_SOLID_BREP(${str(solidName)},${shell})`);
   };
-  const counts = { rib: 0, vane: 0 };
+  const counts = { rib: 0, vane: 0, wallRib: 0, boss: 0 };
+  const label = { rib: "Rippe", vane: "Lamelle", wallRib: "Wandrippe", boss: "Zylinder" };
   const solids = breps.map((b, k) => {
     if (k === 0) return writeSolid(b, name);
-    const kind = b.kind === "vane" ? "vane" : "rib";
-    return writeSolid(b, `${name} ${kind === "vane" ? "Lamelle" : "Rippe"} ${++counts[kind]}`);
+    const kind = b.kind in label ? b.kind : "rib";
+    return writeSolid(b, `${name} ${label[kind]} ${++counts[kind]}`);
   });
   const placement = add(`AXIS2_PLACEMENT_3D('',${point([0, 0, 0])},${direction([0, 0, 1])},${direction([1, 0, 0])})`);
   const rep = add(`ADVANCED_BREP_SHAPE_REPRESENTATION(${str(name)},(${placement},${solids.join(",")}),${gctx})`);
@@ -484,12 +485,23 @@ export function hornStep(design, meta) {
   const body = closedBrep(patchesOf(surfaces), "Körper");
   const extras = surfaces.filter(f => f.rib);
   const parts = ribPatchesOf(surfaces).map((patches, k) => {
-    const vane = !!extras[k].vane;
-    const brep = closedBrep(patches, `${vane ? "Lamelle" : "Rippe"} ${k + 1}`);
-    brep.kind = vane ? "vane" : "rib";
+    const kind = extras[k].vane ? "vane" : extras[k].wallRib ? "wallRib" : "rib";
+    const brep = closedBrep(patches, `${kind === "vane" ? "Lamelle" : kind === "wallRib" ? "Wandrippe" : "Rippe"} ${k + 1}`);
+    brep.kind = kind;
     return brep;
   });
-  return stepFile([body, ...parts], meta);
+  // Zylinder der Wandrippen: je einer ein Körper aus Gitter- und ebenen Flächen (Mantel und Bohrung als Zylinderflächen)
+  const groups = new Map();
+  for (const f of surfaces.filter(x => x.body)) {
+    if (!groups.has(f.body)) groups.set(f.body, []);
+    groups.get(f.body).push({ ...f, body: undefined });
+  }
+  const bosses = [...groups.values()].map((group, k) => {
+    const brep = closedBrep(patchesOf(group), `Zylinder ${k + 1}`);
+    brep.kind = "boss";
+    return brep;
+  });
+  return stepFile([body, ...parts, ...bosses], meta);
 }
 
 /**
@@ -505,7 +517,7 @@ export async function exportSTEP(design, { fuse = false } = {}) {
   let warning = null;
   const result = await downloadFile(async () => {
     const step = hornStep(design, { fileName: fname });
-    if (!fuse || !(design.flange?.ribs || design.vanes)) return step;
+    if (!fuse || !(design.flange?.ribs || design.vanes || design.wallRibs)) return step;
     try {
       const { fuseStepInWorker } = await import("./step-fuse-client.js");
       return (await fuseStepInWorker(step, fname)).step;

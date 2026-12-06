@@ -10,6 +10,7 @@ import { FONT_CSS_EMBEDDED } from "../fonts.js";
 import { shellPlanOutline, shellProfileOutline, flangeSectionOutline } from "../horn-mesh.js";
 import { linspace, svgPath, clipFromZ, fmtLength } from "../utils.js";
 import { vaneOutline } from "../vanes.js";
+import { wallRibOutlines } from "../wall-ribs.js";
 import { curvesOf } from "../oval.js";
 import { ovalShellOutline } from "../oval-mesh.js";
 import { downloadFile } from "./download.js";
@@ -118,6 +119,8 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   const { s, rt, L, hMouth, curve, hypexT, fillet, profile, morph, showRaumecke, showWandstaerke, wandstaerke } = design;
   const wall = design.wall ?? 0, flange = wall > 0 ? design.flange ?? null : null;
   const vanes = !s.round && design.vanes?.ok ? design.vanes : null;
+  const wallRibs = !s.round ? design.wallRibs ?? null : null;
+  const ribDraw = wallRibOutlines(wallRibs);
   const trakOn = hasTraktrix(s);
   const round = !!s.round;   // rundes Horn: nur ein Längsschnitt (das Draufsicht-Profil), kein Seitenriss
   const wallPts = planOutline(s);
@@ -155,6 +158,9 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
       ${opts.draufsicht && planOuter ? cuts(cutSections(wallPts, planOuter, flange), (x, z) => [dsOX + x, dsOY + z]) : ""}
       ${opts.draufsicht && mouthFlange ? cuts([mouthFlangeSection(mouthFlange, z => xAt(wallPts, z), mouthFlange.halfW)], (x, z) => [dsOX + x, dsOY + z]) : ""}
       ${opts.draufsicht ? [1, -1].map(sign => path(wallPts.map(([x, z]) => [dsOX + sign * x, dsOY + z]), C.line)).join("") : ""}
+      ${opts.draufsicht ? ribDraw.ribs.map(({ left, right }) => `<path d="${svgPath([...left, ...right.slice().reverse()].map(([x, z]) => [dsOX + x, dsOY + z]), 2)}Z" fill="none" stroke="${C.line}" stroke-width="0.15" stroke-dasharray="1 0.6"/>`).join("")
+        + ribDraw.bosses.map(({ center: [x, z], r, bore }) => `<circle cx="${(dsOX + x).toFixed(2)}" cy="${(dsOY + z).toFixed(2)}" r="${r.toFixed(2)}" fill="none" stroke="${C.line}" stroke-width="0.15"/>`
+          + (bore > 0 ? `<circle cx="${(dsOX + x).toFixed(2)}" cy="${(dsOY + z).toFixed(2)}" r="${bore.toFixed(2)}" fill="none" stroke="${C.line}" stroke-width="0.15"/>` : "")).join("") : ""}
       ${opts.draufsicht && vanes ? vanes.paths.map((p, i) => { const { left, right } = vaneOutline(p, vanes.widths[i]); return `<path d="${svgPath([...left, ...right.slice().reverse()].map(([x, z]) => [dsOX + x, dsOY + z]), 2)}Z" fill="${C.line}" stroke="${C.line}" stroke-width="0.2"/>`; }).join("") : ""}
       ${opts.mundbogen ? path(arcPts, C.arc) : ""}
       ${opts.fokus ? `<circle cx="${dsOX}" cy="${dsOY + s.zFocus}" r="0.7" fill="${C.arc}"/>` : ""}
@@ -215,6 +221,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
     [tr("pdf.wall"),           showWandstaerke ? wandstaerke + " mm" : "–"],
     ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
     ...(vanes ? [[tr("pdf.vanes"), tr("pdf.vanesValue", { n: vanes.count, t: vanes.thickness, z0: vanes.atThroat ? "0" : vanes.zStart.toFixed(0), z1: vanes.zEnd.toFixed(0), sectors: vanes.count + 1 })]] : []),
+    ...(wallRibs ? [[tr("pdf.wallRibs"), tr("pdf.wallRibsValue", { n: wallRibs.ribs.length, t: wallRibs.thickness, h: wallRibs.height, b: wallRibs.bosses.length })]] : []),
   ];
   const kvRows = kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
 

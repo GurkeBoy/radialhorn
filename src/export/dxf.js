@@ -9,6 +9,7 @@ import { buildShell } from "../bodies.js";
 import { curvesOf } from "../oval.js";
 import { ovalShellOutline } from "../oval-mesh.js";
 import { vaneOutline } from "../vanes.js";
+import { wallRibOutlines } from "../wall-ribs.js";
 import { linspace } from "../utils.js";
 import { fitBSpline } from "./bspline.js";
 import { downloadFile } from "./download.js";
@@ -124,10 +125,10 @@ function flangeEntities({ s, rt, flange, morph = null, wall = 0, profile = null,
 /**
  * Erzeugt den DXF-Text.
  * @param design  { s, rt, hMouth, curve, hypexT, fillet, flange, morph, profile, wall, edgeR, vanes } (profile, wall, edgeR
- *                nur für die Stützrippen am Flansch; vanes: aufgelöste Lamellen)
+ *                nur für die Stützrippen am Flansch; vanes: aufgelöste Lamellen; wallRibs: aufgelöste Wandrippen)
  * @param opts    Layer-Auswahl { draufsicht, mundbogen, fokus, seitenprofil, uebergang, flansch }
  */
-function buildRadialDXF({ mouthFlange = null, s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null }, opts) {
+function buildRadialDXF({ mouthFlange = null, s, rt, hMouth, curve, hypexT, fillet, flange = null, morph = null, profile = null, wall = 0, edgeR = 0, vanes = null, wallRibs = null }, opts) {
   const out = [];
   const mirrored = fn => [1, -1].forEach(fn);
 
@@ -151,6 +152,18 @@ function buildRadialDXF({ mouthFlange = null, s, rt, hMouth, curve, hypexT, fill
         const { left, right } = vaneOutline(center, vanes.widths[vanes.paths.indexOf(center)]);
         const box = [...left, ...right.slice().reverse()].map(([x, z]) => [z, x]);   // DXF der Draufsicht: [z, x]
         box.forEach((p, i) => out.push(dxfLine(p, box[(i + 1) % box.length], "Draufsicht_Lamellen")));
+      }
+    }
+    // Wandrippen auf Deckel/Boden: Umriss in der Draufsicht, Zylinder als Kreise (Außen, Bohrung)
+    if (wallRibs && !s.round) {
+      const { ribs, bosses } = wallRibOutlines(wallRibs);
+      for (const { left, right } of ribs) {
+        const box = [...left, ...right.slice().reverse()].map(([x, z]) => [z, x]);
+        box.forEach((p, i) => out.push(dxfLine(p, box[(i + 1) % box.length], "Draufsicht_Wandrippen")));
+      }
+      for (const { center: [x, z], r, bore } of bosses) {
+        out.push(dxfCircle(z, x, r, "Draufsicht_Wandrippen"));
+        if (bore > 0) out.push(dxfCircle(z, x, bore, "Draufsicht_Wandrippen"));
       }
     }
   }
