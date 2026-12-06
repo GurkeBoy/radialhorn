@@ -202,7 +202,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
     [tr("pdf.mouthArea"),      (mouthArea(s, 0) / 1e6).toFixed(4) + " m²"],
     [tr("pdf.arcRadius"),      s.arcR.toFixed(1) + " mm"],
     [tr("pdf.wall"),           showWandstaerke ? wandstaerke + " mm" : "–"],
-    ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
+    ...(flange?.ribs ? [[tr("pdf.ribs"), tr(flange.ribs.end != null ? "pdf.ribsValueTaper" : "pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, r: flange.ribs.end?.rim, s: flange.ribs.end?.tip, l: flange.ribs.length })]] : []),
     ...mouthFlangeRows(mouthFlange, tr),
   ] : [
     [tr("pdf.openingHoriz"),   s.openingAngle + " °"],
@@ -219,7 +219,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
     ...(s.clothoid ? [[tr("pdf.blend"), s.clothoid.kind === "arc" ? tr("pdf.blendArc", { r: (1 / s.clothoid.kappa0).toFixed(1) }) : tr("pdf.blendClothoid", { l: s.clothoid.length.toFixed(1) })]] : []),
     [tr("pdf.corner"),         showRaumecke ? tr("pdf.yes") : tr("pdf.no")],
     [tr("pdf.wall"),           showWandstaerke ? wandstaerke + " mm" : "–"],
-    ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
+    ...(flange?.ribs ? [[tr("pdf.ribs"), tr(flange.ribs.end != null ? "pdf.ribsValueTaper" : "pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, r: flange.ribs.end?.rim, s: flange.ribs.end?.tip, l: flange.ribs.length })]] : []),
     ...(vanes ? [[tr("pdf.vanes"), tr("pdf.vanesValue", { n: vanes.count, t: vanes.thickness, z0: vanes.atThroat ? "0" : vanes.zStart.toFixed(0), z1: vanes.zEnd.toFixed(0), sectors: vanes.count + 1 })]] : []),
     ...(wallRibs ? [[tr("pdf.wallRibs"), tr("pdf.wallRibsValue", { n: wallRibs.ribs.length, t: wallRibs.thickness, h: wallRibs.height, b: wallRibs.bosses.length })]] : []),
   ];
@@ -299,7 +299,7 @@ function buildOvalDatasheet(design, opts, date, lang) {
     ...(wall > 0 && !mouthFlange ? [[tr("oval.rim.title"), rimName]] : []),
     ...mouthFlangeRows(mouthFlange, tr),
     ...(outerW ? [[tr("key.outerWidth"), outerW.toFixed(1) + " mm"], [tr("key.outerHeight"), outerH.toFixed(1) + " mm"]] : []),
-    ...(flange?.ribs ? [[tr("pdf.ribs"), tr("pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, l: flange.ribs.length })]] : []),
+    ...(flange?.ribs ? [[tr("pdf.ribs"), tr(flange.ribs.end != null ? "pdf.ribsValueTaper" : "pdf.ribsValue", { n: flange.holes.count, w: flange.ribs.thickness, r: flange.ribs.end?.rim, s: flange.ribs.end?.tip, l: flange.ribs.length })]] : []),
   ];
   const kvRows = kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
   const body = `${opts.draufsicht ? `<div class="section-label">${tr("oval.horizontal")}</div>

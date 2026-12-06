@@ -24,6 +24,7 @@ const stepOf = (flange) => {
 
 let oc;
 beforeAll(async () => { oc = await initOC(); });
+const openOC = async () => oc;   // dieselbe Instanz genügt für die kleinen Fälle
 
 /** Körper und Rauminhalte einer STEP-Datei, gelesen mit OpenCascade. */
 function bodiesOf(step) {
@@ -35,7 +36,7 @@ function bodiesOf(step) {
   const explorer = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
   for (; explorer.More(); explorer.Next()) {
     const solid = explorer.Current(), props = new oc.GProp_GProps();
-    oc.BRepGProp.VolumeProperties(solid, props, false, false, false);
+    oc.BRepGProp.VolumeProperties(solid, props, 1e-7, false, false);
     volumes.push(props.Mass());
   }
   const valid = new oc.BRepCheck_Analyzer(shape, true, false).IsValid();
@@ -47,7 +48,7 @@ describe("STEP des runden Horns in OpenCascade", () => {
   const s = { ...createHornMath(70).solveHorn(500, 60, RT, 0, 0), round: true };
   const design = (wall, flange = null) => ({ s, rt: RT, profile: null, fillet: null, wall, edgeR: 0, morph: null, flange });
 
-  it("Luftvolumen: ein gültiger Körper, Rauminhalt = Rotation des Profils (Flächen exakt, nicht facettiert)", () => {
+  it("Luftvolumen: ein gültiger Körper, Rauminhalt = Rotation des Profils (Flächen exakt, nicht facettiert)", async () => {
     const { volumes, valid } = bodiesOf(hornStep(design(0), { fileName: "rund.step" }));
     expect(valid).toBe(true);
     expect(volumes).toHaveLength(1);
@@ -58,24 +59,24 @@ describe("STEP des runden Horns in OpenCascade", () => {
     expect(volumes[0] / (wall + Math.PI * h * (3 * a * a + h * h) / 6)).toBeCloseTo(1, 4);
   });
 
-  it("Schale: ein gültiger Körper; mit Flansch und Rippen Horn + 4 Rippen, vereint zu einem", () => {
+  it("Schale: ein gültiger Körper; mit Flansch und Rippen Horn + 4 Rippen, vereint zu einem", async () => {
     expect(bodiesOf(hornStep(design(12), { fileName: "s.step" }))).toMatchObject({ valid: true, volumes: [expect.any(Number)] });
     const flange = layoutFlange(s, RT, null, null, 12, { ...FLANGE, ribs: { thickness: 4, length: 30 } }, 0, null);
     const step = hornStep(design(12, flange), { fileName: "f.step" });
     expect(bodiesOf(step).volumes).toHaveLength(1 + flange.holes.count);
-    const { step: fused } = fuseStepBodies(oc, step, "f.step");
+    const { step: fused } = await fuseStepBodies(openOC, step, "f.step");
     expect(bodiesOf(fused)).toMatchObject({ valid: true, volumes: [expect.any(Number)] });
   });
 }, 180000);   // STEP bauen, einlesen und vereinen: ≈ 10 s, auf einem ausgelasteten Rechner ein Vielfaches
 
 describe("fuseStepBodies", () => {
-  it("vereint Horn und vier Rippen zu einem gültigen Körper; Volumen zwischen Horn und Summe", () => {
+  it("vereint Horn und vier Rippen zu einem gültigen Körper; Volumen zwischen Horn und Summe", async () => {
     const step = stepOf({ ribs: { thickness: 4, length: 30 } });
     const before = bodiesOf(step);
     expect(before.volumes).toHaveLength(5);                                   // Horn + 4 Rippen
     const horn = Math.max(...before.volumes), sum = before.volumes.reduce((a, b) => a + b, 0);
 
-    const { step: fused, bodies, volume } = fuseStepBodies(oc, step, "vereint.step");
+    const { step: fused, bodies, volume } = await fuseStepBodies(openOC, step, "vereint.step");
     expect(bodies).toBe(5);
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
@@ -86,7 +87,7 @@ describe("fuseStepBodies", () => {
     expect(fused).toMatch(/FILE_NAME\('vereint\.step'/);
   });
 
-  it("Wandrippen mit Teilung, Querrippe, Abzweigen und Zylinder: getrennte Körper, vereint ein gültiger Körper, Volumen wie das Netz", () => {
+  it("Wandrippen mit Teilung, Querrippe, Abzweigen und Zylinder: getrennte Körper, vereint ein gültiger Körper, Volumen wie das Netz", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     // klein gehalten (nur oben, eine Rippe mit Teilung, ein Abzweig, ein Zylinder): OpenCascade braucht je Rippenfläche spürbar Zeit
     const wallRibs = resolveWallRibs(s, {
@@ -100,7 +101,7 @@ describe("fuseStepBodies", () => {
     const before = bodiesOf(step);
     expect(before.valid).toBe(true);
     expect(before.volumes.length).toBeGreaterThanOrEqual(5);   // Horn, Stamm, zwei Äste (einer am Zylinder geteilt), Abzweig, Zylinder
-    const { step: fused, volume } = fuseStepBodies(oc, step, "w.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "w.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -108,7 +109,7 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   }, 600000);
 
-  it("seitliche Rippen: Längsrippe und über die Seite verbundene Querrippe mit gerundeter Ecke – vereint ein gültiger Körper", () => {
+  it("seitliche Rippen: Längsrippe und über die Seite verbundene Querrippe mit gerundeter Ecke – vereint ein gültiger Körper", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const wallRibs = resolveWallRibs(s, {
       side: "top", thickness: 4, height: 12, cap: null, long: null, nodes: [],
@@ -120,7 +121,7 @@ describe("fuseStepBodies", () => {
     const before = bodiesOf(step);
     expect(before.valid).toBe(true);
     expect(before.volumes.length).toBe(4);   // Horn, Ring (Deckel-Querrippe über beide Seiten hinunter), je Seite eine Längsrippe
-    const { step: fused, volume } = fuseStepBodies(oc, step, "f.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "f.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -128,13 +129,13 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   }, 600000);
 
-  it("Lamellen: Horn und drei Lamellen werden zu einem gültigen Körper vereint, Volumen = Schale plus Lamellen im Luftkanal", () => {
+  it("Lamellen: Horn und drei Lamellen werden zu einem gültigen Körper vereint, Volumen = Schale plus Lamellen im Luftkanal", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const vanes = resolveVanes(s, { count: 3, thickness: 2, start: { mode: "z", value: 160 }, end: { mode: "mouth", value: 0 } });
     const step = hornStep({ s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, vanes }, { fileName: "l.step" });
     const before = bodiesOf(step);
     expect(before.volumes).toHaveLength(4);
-    const { step: fused, volume } = fuseStepBodies(oc, step, "l.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "l.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -143,12 +144,12 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   });
 
-  it("Lamellen ab dem Throat (gekrümmt im Eingang): ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", () => {
+  it("Lamellen ab dem Throat (gekrümmt im Eingang): ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const vanes = resolveVanes(s, { count: 3, thickness: 2, start: { mode: "z", value: 0 }, end: { mode: "mouth", value: 0 } });
     const step = hornStep({ s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, vanes }, { fileName: "t.step" });
     expect(bodiesOf(step).volumes).toHaveLength(4);
-    const { step: fused, volume } = fuseStepBodies(oc, step, "t.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "t.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -156,11 +157,11 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   });
 
-  it("Lamellen mit Spitzen an beiden Enden: ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", () => {
+  it("Lamellen mit Spitzen an beiden Enden: ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const vanes = resolveVanes(s, { count: 3, thickness: 2, start: { mode: "z", value: 0 }, end: { mode: "mouth", value: 0 }, tip: { start: true, end: true, length: 12 } });
     const step = hornStep({ s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, vanes }, { fileName: "t.step" });
-    const { step: fused, volume } = fuseStepBodies(oc, step, "t.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "t.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -168,12 +169,12 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   });
 
-  it("gestaffelte Lamellen (1 → 3 → 7) mit Spitzen: ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", () => {
+  it("gestaffelte Lamellen (1 → 3 → 7) mit Spitzen: ein gültiger Körper nach dem Vereinen, Volumen wie das Netz", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const vanes = resolveVanes(s, { count: 1, thickness: 2, start: { mode: "z", value: 0 }, end: { mode: "mouth", value: 0 }, tip: { start: true, end: true, length: 10 }, stagger: { stages: 2, mode: "channel", channel: 35, z: [] } });
     expect(vanes.count).toBe(7);
     const step = hornStep({ s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, vanes }, { fileName: "t.step" });
-    const { step: fused, volume } = fuseStepBodies(oc, step, "t.step");
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "t.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
@@ -181,14 +182,25 @@ describe("fuseStepBodies", () => {
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   }, 300000);   // OpenCascade: ≈ 90 s allein, unter der Last der vollen Suite deutlich mehr
 
-  it("ohne Rippen: ein Körper bleibt unverändert", () => {
+  it("in Abschnitten zu zwei Rippen mit je frischer Instanz: dasselbe Ergebnis wie in einem Abschnitt", async () => {
+    const step = stepOf({ ribs: { thickness: 4, length: 30 } });
+    const progress = [];
+    const parts = await fuseStepBodies(() => initOC(), step, "a.step", p => progress.push(p), { chunk: 2 });
+    const whole = await fuseStepBodies(openOC, step, "a.step");
+    expect(bodiesOf(parts.step).volumes).toHaveLength(1);
+    expect(parts.volume / whole.volume).toBeCloseTo(1, 9);
+    expect(progress.filter(p => p.phase === "fuse").map(p => p.done)).toEqual([0, 1, 2, 3, 4]);
+    expect(progress.at(-1).phase).toBe("write");
+  });
+
+  it("ohne Rippen: ein Körper bleibt unverändert", async () => {
     const step = stepOf({});
-    const result = fuseStepBodies(oc, step);
+    const result = await fuseStepBodies(openOC, step);
     expect(result.bodies).toBe(1);
     expect(result.step).toBe(step);
   });
 
-  it("wirft bei einer Datei, die kein STEP ist", () => {
-    expect(() => fuseStepBodies(oc, "kein STEP")).toThrow();
+  it("wirft bei einer Datei, die kein STEP ist", async () => {
+    await expect(fuseStepBodies(openOC, "kein STEP")).rejects.toThrow();
   });
 }, 120000);

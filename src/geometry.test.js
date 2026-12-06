@@ -12,7 +12,7 @@ const BASE = {
   throatDiam: 50.8, openingAngle: 140, L: 700, Lt: 132.3, dw: 182, dh: 90, hMouth: 200, curve: "hypex", hypexT: 0.7,
   showRaumecke: true, showWandstaerke: true, wandstaerke: 10, filletOn: true, filletR: 477, clothoidOn: true, clothoidLength: 30,
   morphOn: true, morphLength: 473, mouthRoundOn: false, mouthRoundR: 20, flangeOn: true, flangeD: 120, flangeT: 10, holeCount: 4, holeCircle: 101.6, holeD: 6.6,
-  holeAngle: 0, ribsOn: false, ribThickness: 4, ribLength: 30, roundOn: false, roundR: 2, edgeOn: true, edgeR: 10,
+  holeAngle: 0, ribsOn: false, ribThickness: 4, ribLength: 30, ribTaperOn: false, ribEndRim: 1, ribEndTip: 1, roundOn: false, roundR: 2, edgeOn: true, edgeR: 10,
   vanesOn: false, vaneCount: 2, vaneThickness: 2, vaneStartMode: "z", vaneStart: 300, vaneEndMode: "mouth", vaneEnd: 500, vaneTipStart: false, vaneTipEnd: false, vaneTipLength: 10,
   wallRibsOn: false, wallRibSide: "both", wallRibThickness: 4, wallRibHeight: 15, wallRibLongRampStartOn: false, wallRibLongRampStart: 20, wallRibLongRampEndOn: false, wallRibLongRampEnd: 20, wallRibCrossRampStartOn: false, wallRibCrossRampStart: 20, wallRibCrossRampEndOn: false, wallRibCrossRampEnd: 20, wallRibLongRampThrough: false, wallRibCrossRampThrough: false,
   wallRibFlankHeight: 10, wallRibFlankLongOn: false, wallRibFlankLongCount: 1, wallRibFlankLongStartMode: "throat", wallRibFlankLongStart: 100, wallRibFlankLongEndMode: "mouth", wallRibFlankLongEnd: 300,
@@ -245,7 +245,9 @@ describe("Rippen und Verrundung im Flansch", () => {
   const flangeOf = over => createGeometryEngine()({ ...BASE, ...over }).values.flange;
 
   it("ribsOn gibt die Rippenvorgabe an den Flansch, aus: keine", () => {
-    expect(flangeOf({ ribsOn: true, ribThickness: 6, ribLength: 45 }).ribs).toEqual({ thickness: 6, length: 45 });
+    expect(flangeOf({ ribsOn: true, ribThickness: 6, ribLength: 45 }).ribs).toEqual({ thickness: 6, length: 45, end: null });
+    expect(flangeOf({ ribsOn: true, ribThickness: 6, ribLength: 45, ribTaperOn: true, ribEndRim: 1.5, ribEndTip: 2 }).ribs).toEqual({ thickness: 6, length: 45, end: { rim: 1.5, tip: 2 } });
+    expect(flangeOf({ ribsOn: true, ribThickness: 2, ribLength: 45, ribTaperOn: true, ribEndRim: 3, ribEndTip: 1 }).ribs.end).toEqual({ rim: 2, tip: 1 });   // höchstens die Dicke
     expect(flangeOf({ ribsOn: false, ribThickness: 6, ribLength: 45 }).ribs).toBeNull();
   });
 
@@ -273,6 +275,9 @@ describe("Rippen und Verrundung im Flansch", () => {
     expect(renewed({ ribThickness: 6 })).toBe(true);
     expect(renewed({ ribThickness: 6 })).toBe(false);
     expect(renewed({ ribThickness: 6, ribLength: 50 })).toBe(true);
+    expect(renewed({ ribThickness: 6, ribLength: 50, ribTaperOn: true })).toBe(true);
+    expect(renewed({ ribThickness: 6, ribLength: 50, ribTaperOn: true, ribEndRim: 2 })).toBe(true);
+    expect(renewed({ ribThickness: 6, ribLength: 50, ribTaperOn: true, ribEndRim: 2, ribEndTip: 3 })).toBe(true);
     expect(renewed({ ribThickness: 6, ribLength: 50, roundR: 3 })).toBe(true);
     expect(renewed({ ribThickness: 6, ribLength: 50, roundR: 3, ribsOn: false })).toBe(true);
     expect(renewed({ ribThickness: 6, ribLength: 50, roundR: 3, ribsOn: false, roundOn: false })).toBe(true);

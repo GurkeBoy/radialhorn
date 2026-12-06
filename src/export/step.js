@@ -8,6 +8,7 @@
 //
 // Achsen wie beim STL: X = Breite, Y = Hornachse, Z = Höhe, mm.
 import { fitBSpline, fitBSplineSurface } from "./bspline.js";
+import { gridArea } from "../plate-body.js";
 import { hornGeometry, toCad } from "./stl.js";
 import { triangulate } from "../horn-mesh.js";
 import { downloadFile } from "./download.js";
@@ -116,7 +117,7 @@ function gridFaces(patch) {
 }
 
 /** Eine Gitterfläche; null ohne Ausdehnung. outward: Punkt ↦ Außenrichtung oder fester Vektor (direction). */
-function gridFace({ name, outward, direction }, grid) {
+function gridFace({ name, outward, direction, along }, grid) {
   if (grid.length < 2 || grid[0].length < 2) return null;
   // Orientierung: Normale Su × Sv (u entlang der Spalten, v entlang der Zeilen) nach außen
   let flux = 0, area = [0, 0, 0];
@@ -143,7 +144,7 @@ function gridFace({ name, outward, direction }, grid) {
     { pts: [...grid[last]].reverse(), dir: "u", reverse: true },
     { pts: grid.map(row => row[0]).reverse(), dir: "v", reverse: true },
   ].filter(({ pts }) => dedupe(pts).length > 1);
-  return { name, grid, planar: planeOf(grid.flat(), area), outer: { sides }, holes: [] };
+  return { name, grid, along, planar: planeOf(grid.flat(), area), outer: { sides }, holes: [] };
 }
 
 /**
@@ -277,6 +278,9 @@ export function buildBrep(patches) {
         }).filter(t => t && t.length === (dir === "u" ? f.grid[0].length : f.grid.length));
         if (known.length) imposed[dir] = known[0].map((_, k) => known.reduce((s, t) => s + t[k], 0) / known.length);
       }
+      // vorgegebene Parameter entlang der Fläche (Regelflächen der Rippen): alle Flächen eines Abschnitts gleich, ihre
+      // gemeinsamen Kanten passen damit genau
+      for (const dir of ["u", "v"]) if (f.along?.length === (dir === "u" ? f.grid[0].length : f.grid.length)) imposed[dir] = f.along;
       fit = fitBSplineSurface(f.grid, imposed);
       for (const sd of f.outer.sides) {
         const t = fit.params[sd.dir];
@@ -333,9 +337,14 @@ export const ribPatches = design => ribPatchesOf(hornGeometry(design).surfaces);
  * verschmilzt sie bei Bedarf.
  */
 function ribPatchesOf(surfaces) {
-  return surfaces.filter(f => f.rib).map(f => f.faces.map((tris, k) => ({
-    name: `${f.name}.${k}`, corners: true, triangles: tris.map(tri => tri.map(toCad)),
-  })));
+  return surfaces.filter(f => f.rib).map(f => f.ruled
+    // Regelflächen (plate-body.js: ruledFaces): Gitter aus zwei Zeilen, Außenseite über das Vorzeichen der Gitternormale
+    ? f.ruled.map((r, k) => {
+      if (!r.grid) return { name: `${f.name}.${k}`, triangles: r.triangles.map(tri => tri.map(toCad)) };   // Ecken kommen von den Gittern
+      const grid = r.grid.map(row => row.map(toCad));
+      return { name: `${f.name}.${k}`, grid, direction: gridArea(grid).map(v => v * r.sign), along: r.along };
+    })
+    : f.faces.map((tris, k) => ({ name: `${f.name}.${k}`, corners: true, triangles: tris.map(tri => tri.map(toCad)) })));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,21 +515,25 @@ export function hornStep(design, meta) {
 
 /**
  * @param design
+ * @param onProgress  optional ({ phase: "build" | "load" | "read" | "fuse" | "unify" | "write", done, total }): Fortschritt nach dem
+ *              Speichern-Dialog (Aufbau des STEP, dann das Vereinen im Worker)
  * @param fuse  true: Rippen, Lamellen und Horn zu einem Körper vereinen (step-fuse.js, im Worker); schlägt das fehl, wird die Datei
  *              mit getrennten Körpern geschrieben und das Ergebnis trägt warning
  * @returns Ergebnis wie downloadFile, bei misslungener Vereinigung zusätzlich { warning }
  */
-export async function exportSTEP(design, { fuse = false } = {}) {
+export async function exportSTEP(design, { fuse = false, onProgress = () => {} } = {}) {
   const { s, rt, wall = 0 } = design;
   const kind = wall > 0 ? `schale_${wall}mm${design.flange ? "_flansch" : ""}` : "luftvolumen";
   const fname = `radialhorn_${s.round ? "rund_" : s.box ? "rechteck_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.step`;
   let warning = null;
   const result = await downloadFile(async () => {
+    onProgress({ phase: "build", done: 0, total: 0 });
+    await new Promise(r => setTimeout(r, 0));   // Meldung zeichnen, bevor der Aufbau den Haupt-Thread belegt
     const step = hornStep(design, { fileName: fname });
     if (!fuse || !(design.flange?.ribs || design.vanes || design.wallRibs)) return step;
     try {
       const { fuseStepInWorker } = await import("./step-fuse-client.js");
-      return (await fuseStepInWorker(step, fname)).step;
+      return (await fuseStepInWorker(step, fname, onProgress)).step;
     } catch (err) {
       warning = err?.message ?? String(err);
       return step;

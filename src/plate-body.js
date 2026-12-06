@@ -4,9 +4,14 @@
 //
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene; der Weg ist [[x, z], …].
 
+import { fitBSpline, evalBSpline } from "./export/bspline.js";
+
 const SAME_NORMAL = 1e-9;      // Normalen gelten als gleich (ebene Fläche)
 const SIMPLIFY_PLAN = 0.2;     // Ausdünnen der Plattenwege: Abweichung im Grundriss höchstens [mm]
 const SIMPLIFY_HEIGHT = 0.2;   // … und an Ober- und Unterkante höchstens [mm]
+const RULED_TOL = 0.2;         // Regelflächen (STEP): Abweichung des Splines von den Sehnen höchstens [mm] (= Ausdünnen)
+const KINK_MIN = 2 * Math.PI / 180;   // Knick: Richtung dreht um mehr als 2° …
+const KINK_RATIO = 3;                 // … und mehr als dreimal so stark wie an beiden Nachbarpunkten
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const crossOf = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -63,9 +68,11 @@ export function plateArea(path, widths) {
  * @param path    Weg [[x, z], …], mindestens zwei Punkte
  * @param widths  Dicke je Punkt [mm]
  * @param rows    je Punkt { top, bottom }: Höhe h der Ober- und Unterkante (top > bottom)
- * @returns {{ triangles, faces }}  faces: ebene Flächen, je eine Liste von Dreiecken (für STEP)
+ * @param options für ruled: { map, flip } (siehe ruledFaces)
+ * @returns {{ triangles, faces, ruled }}  faces: ebene Flächen, je eine Liste von Dreiecken; ruled: dieselbe Platte aus
+ *   Regelflächen (ruledFaces, für STEP)
  */
-export function plateBody(path, widths, rows) {
+export function plateBody(path, widths, rows, options) {
   const { left, right } = plateOutline(path, widths), norms = pathNormals(path);
   const at = (side, k, h) => [side[k][0], h, side[k][1]];
   const rowsP = rows.map((r, k) => ({ top: at(right, k, r.top), bottom: at(right, k, r.bottom) }));
@@ -105,8 +112,130 @@ export function plateBody(path, widths, rows) {
     ...lid("top", up), ...lid("bottom", down),
     cap(0, tangent(0).map(v => -v)), cap(K, tangent(K)),
   ].filter(f => f.length);
-  return { triangles: faces.flat(), faces };
+  return { triangles: faces.flat(), faces, ruled: ruledFaces(rowsP, rowsM, norms, [cap(0, tangent(0).map(v => -v)), cap(K, tangent(K))], options) };
 }
+
+/**
+ * Dieselbe Platte als wenige glatte Flächen für STEP: Seiten, Ober- und Unterseite je Abschnitt eine Regelfläche (Gitter aus
+ * zwei Zeilen; der STEP-Schreiber legt einen kubischen B-Spline durch die Wegpunkte), die Stirnflächen eben. OpenCascade
+ * vereint eine Rippe aus 18 solchen Flächen ≈ 7× schneller als aus 286 ebenen Stücken (Messung: Ringrippe gegen das Horn
+ * 64 → 9,4 s). Abschnitte so, dass der Spline höchstens RULED_TOL von den Sehnen zwischen den Wegpunkten (der Form aus
+ * ebenen Stücken) abweicht und an echten Knicken (ruledCuts) – also an Stufen (Ring über der Hornkante), Rampenenden, Spitzen.
+ * Ein Spline über eine Stufe schwang bis 19 mm über; eine lineare Fläche (exakt die ebenen Stücke, aber nur C0) vereinte
+ * OpenCascade nicht.
+ * @param options.map   Abbildung lokaler Punkte in die Welt (Seitenrippen), sonst unverändert
+ * @param options.flip  die Abbildung dreht die Orientierung um
+ * @returns {({ grid, sign, along } | { triangles })[]}  grid[0], grid[1]: die beiden Zeilen; sign: +1, wenn die Flächennormale
+ *   des Gitters (Su × Sv, u entlang der Zeilen, v quer) nach außen zeigt, sonst −1; along: gemeinsame Parameter (commonParams)
+ */
+function ruledFaces(rowsP, rowsM, norms, caps, { map = p => p, flip = false } = {}) {
+  const up = [0, 1, 0];
+  const local = [rowsP.map(r => r.bottom), rowsP.map(r => r.top), rowsM.map(r => r.top), rowsM.map(r => r.bottom)];
+  const lines = local.map(l => l.map(map));
+  const cuts = ruledCuts(lines);
+
+  // Orientierung lokal bestimmt (dort sind die Richtungen bekannt), die Abbildung kehrt sie höchstens um
+  const sign = (grid, dir) => Math.sign(dot(gridArea(grid), dir)) * (flip ? -1 : 1);
+  const out = [];
+  for (let c = 0; c + 1 < cuts.length; c++) {
+    const a = cuts[c], b = cuts[c + 1], m = Math.floor((a + b) / 2), along = commonParams(lines.map(l => l.slice(a, b + 1)));
+    const n = [norms[m][0] + norms[m + 1][0], 0, norms[m][1] + norms[m + 1][1]];
+    for (const [i, j, dir] of [[0, 1, n], [3, 2, n.map(v => -v)], [1, 2, up], [0, 3, up.map(v => -v)]]) {
+      const grid = [local[i].slice(a, b + 1), local[j].slice(a, b + 1)];
+      out.push({ grid: [lines[i].slice(a, b + 1), lines[j].slice(a, b + 1)], sign: sign(grid, dir), along });
+    }
+  }
+  // Stirnflächen: nach der Abbildung nicht mehr eben → zwei Dreiecke
+  for (const tris of caps.filter(c => c.length)) {
+    const mapped = tris.map(tri => { const q = tri.map(map); return flip ? [q[0], q[2], q[1]] : q; });
+    if (flatTriangles(mapped)) out.push({ triangles: mapped });
+    else for (const tri of mapped) out.push({ triangles: [tri] });
+  }
+  return out;
+}
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/**
+ * Gemeinsame Parameter 0 … 1 entlang gleich langer Punktzüge: Mittel ihrer Sehnenlängen-Parameter. Alle Regelflächen eines
+ * Abschnitts bekommen dieselben (`along`) – mit je eigenen Parametern passten die gemeinsamen Kanten von Seite und Ober- bzw.
+ * Unterseite bei langen Abschnitten mit Rampe nicht genau aufeinander, und OpenCascade konnte die Rippen nicht vereinen.
+ */
+export function commonParams(lines) {
+  const sum = lines[0].map(() => 0);
+  let used = 0;
+  for (const l of lines) {
+    const d = l.map((p, k) => k ? Math.hypot(...sub(p, l[k - 1])) : 0);
+    const total = d.reduce((x, y) => x + y, 0);
+    if (!(total > 0)) continue;
+    let acc = 0;
+    d.forEach((v, k) => { acc += v; sum[k] += acc / total; });
+    used++;
+  }
+  return used ? sum.map(v => v / used) : sum.map((_, k) => k / (sum.length - 1));
+}
+
+/**
+ * Teilungsstellen für Regelflächen durch gleich lange Punktzüge (Zeilen): 0, …, n − 1. Immer an echten Knicken, dazwischen
+ * so, dass ein kubischer Spline je Zug und Abschnitt höchstens RULED_TOL von den Sehnen abweicht (sonst am stärksten Knick).
+ * Die Sehnen selbst liegen bis zur Ausdünn-Toleranz neben der wahren Form (Bogen R 150 mm: 0,1 mm), der Spline durch dieselben
+ * Punkte dagegen auf ≈ 0,0001 mm – gemessen wird deshalb mit derselben Toleranz wie beim Ausdünnen, sonst wird jeder
+ * ausgedünnte Bogen Stück für Stück geteilt (im CAD ließ sich die Kante nicht in einem Zug verrunden).
+ */
+export function ruledCuts(lines) {
+  const K = lines[0].length - 1;
+  const turn = j => Math.max(...lines.map(l => {
+    const u = sub(l[j], l[j - 1]), v = sub(l[j + 1], l[j]);
+    const cos = dot(u, v) / (Math.hypot(...u) * Math.hypot(...v) || 1);
+    return Math.acos(Math.max(-1, Math.min(1, cos)));
+  }));
+  const deviation = (a, b) => Math.max(...lines.map(l => {
+    const pts = l.slice(a, b + 1);
+    if (pts.length < 3) return 0;
+    const fit = fitBSpline(pts);
+    if (!fit || fit.fitPoints.length !== pts.length) return Infinity;   // doppelte Punkte: lieber teilen
+    const t = fit.params;
+    let worst = 0;
+    for (let j = 0; j + 1 < pts.length; j++) for (const f of [0.25, 0.5, 0.75]) {
+      const q = evalBSpline(fit, t[j] + (t[j + 1] - t[j]) * f);
+      worst = Math.max(worst, Math.hypot(...q.map((c, k) => c - (pts[j][k] + (pts[j + 1][k] - pts[j][k]) * f))));
+    }
+    return worst;
+  }));
+  // echte Knicke: dort dreht die Richtung deutlich stärker als an beiden Nachbarn (Stufe, Rampenende, Spitze) – ein gleichmäßig
+  // abgetasteter Bogen dreht an jedem Punkt etwa gleich und bleibt eine Fläche
+  const turns = Array.from({ length: K + 1 }, (_, j) => j > 0 && j < K ? turn(j) : 0);
+  const cuts = [0, K];
+  for (let j = 1; j < K; j++) if (turns[j] > KINK_MIN && turns[j] > KINK_RATIO * Math.max(turns[j - 1], turns[j + 1])) cuts.push(j);
+  const refine = (a, b) => {
+    if (b - a < 2 || deviation(a, b) <= RULED_TOL) return;
+    let at = a + 1;
+    for (let j = a + 2; j < b; j++) if (turns[j] > turns[at]) at = j;
+    cuts.push(at);
+    refine(a, at);
+    refine(at, b);
+  };
+  const sorted = [...cuts].sort((x, y) => x - y);
+  for (let c = 0; c + 1 < sorted.length; c++) refine(sorted[c], sorted[c + 1]);
+  return [...new Set(cuts)].sort((x, y) => x - y);
+}
+
+/** Summe der Zellnormalen eines Gitters (Su × Sv, über die Diagonalen). */
+export function gridArea(grid) {
+  const s = [0, 0, 0];
+  for (let i = 0; i + 1 < grid.length; i++) for (let j = 0; j + 1 < grid[i].length; j++) {
+    const n = crossOf(sub(grid[i][j + 1], grid[i + 1][j]), sub(grid[i + 1][j + 1], grid[i][j]));
+    s[0] += n[0]; s[1] += n[1]; s[2] += n[2];
+  }
+  return s;
+}
+
+/** Liegen die Dreiecke in einer Ebene (Abstand < 1e-6 mm)? */
+function flatTriangles(tris) {
+  const [a, b, c] = tris[0], n = crossOf(sub(b, a), sub(c, a)), l = Math.hypot(...n);
+  return l > 1e-12 && tris.every(t => t.every(p => Math.abs(dot(sub(p, a), n)) / l < 1e-6));
+}
+
 
 /**
  * Höchste und tiefste Höhe über dem Punkt (x, z): senkrechter Strahl gegen die Dreiecke (senkrechte Flächen zählen nicht).

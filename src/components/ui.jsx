@@ -125,6 +125,17 @@ function CollapsibleGroup({ title, id, defaultOpen, info, children }) {
  * Kurze Meldung unten in der Mitte des Fensters (z. B. „Gespeichert: …“); Klick schließt sie.
  * @param notice  { kind: "ok" | "info" | "error", text } oder null
  */
+/** Vergangene Zeit seit since (Date.now()), jede Sekunde neu: „ · m:ss“. */
+function Elapsed({ since }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const sec = Math.max(0, Math.round((now - since) / 1000));
+  return <>{` · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`}</>;
+}
+
 export function Toast({ notice, onClose }) {
   if (!notice) return null;
   const color = notice.kind === "error" || notice.kind === "warn" ? UI.error : notice.kind === "info" ? UI.label : UI.accent;
@@ -134,7 +145,15 @@ export function Toast({ notice, onClose }) {
       maxWidth: "min(560px, calc(100vw - 32px))", padding: "10px 16px", borderRadius: 6, cursor: "pointer",
       background: UI.card, border: `1px solid ${color}`, color, boxShadow: "0 4px 18px rgba(0,0,0,0.5)",
       fontFamily: FONT, fontSize: 12, lineHeight: 1.45, overflowWrap: "anywhere",
-    }}>{notice.kind === "ok" ? "✓ " : notice.kind === "error" || notice.kind === "warn" ? "⚠ " : ""}{notice.text}</div>
+    }}>
+      {notice.kind === "ok" ? "✓ " : notice.kind === "error" || notice.kind === "warn" ? "⚠ " : ""}{notice.text}
+      {notice.since != null && <Elapsed since={notice.since} />}
+      {notice.progress != null && (
+        <div style={{ marginTop: 6, height: 3, borderRadius: 2, background: UI.border, overflow: "hidden" }}>
+          <div style={{ width: `${Math.round(notice.progress * 100)}%`, height: "100%", background: UI.accent }} />
+        </div>
+      )}
+    </div>
   );
 }
 

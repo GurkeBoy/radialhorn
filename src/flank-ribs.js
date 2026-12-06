@@ -147,6 +147,11 @@ function planar(tris) {
   return tris.every(t => t.every(p => Math.abs((p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1] + (p[2] - a[2]) * n[2]) / l < PLANAR));
 }
 
+// Spiegeln an x = 0 kehrt die Orientierung um: Gitter behalten ihre Zeilen, das Vorzeichen dreht sich
+const mirror = p => [-p[0], p[1], p[2]];
+const mirrorRuled = ruled => ruled.map(f => f.grid
+  ? { grid: f.grid.map(row => row.map(mirror)), sign: -f.sign }
+  : { triangles: f.triangles.map(([a, b, c]) => [mirror(a), mirror(c), mirror(b)]) });
 const mirrorFaces = faces => faces.map(f => f.map(([a, b, c]) => [[-a[0], a[1], a[2]], [-c[0], c[1], c[2]], [-b[0], b[1], b[2]]]));
 
 /**
@@ -223,10 +228,10 @@ export function flankRibBodies(flank, probe, wall, o) {
     }
     return null;
   };
-  const push = (name, faces, path, rows) => {
-    for (const [suffix, f] of [["R", faces], ["L", mirrorFaces(faces)]]) {
+  const push = (name, faces, path, rows, ruled) => {
+    for (const [suffix, f, r] of [["R", faces, ruled], ["L", mirrorFaces(faces), mirrorRuled(ruled)]]) {
       const triangles = f.flat();
-      out.surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, triangles, faces: f });
+      out.surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, triangles, faces: f, ruled: r });
       out.volume += volumeOf(triangles);
       out.overlap += embedded(path, rows, t);
       out.count++;
@@ -361,8 +366,8 @@ export function flankRibBodies(flank, probe, wall, o) {
         // ausdünnen in Weltkoordinaten: in Wandkoordinaten (Höhe × Lauflänge) ist der Weg fast gerade, die Abbildung auf die
         // gekrümmte Kontur aber nicht – ausgedünnt vor der Abbildung blieb eine Sehne quer durch die Luft
         const kept = simplifyMapped(path, pr, map, curvedLong ? ARC_TOL : SIMPLIFY);
-        const { faces } = plateBody(kept.path, kept.path.map(() => t), kept.rows);
-        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows);
+        const { faces, ruled } = plateBody(kept.path, kept.path.map(() => t), kept.rows, { map, flip });
+        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled);
       }
     });
   }
@@ -429,8 +434,8 @@ export function flankRibBodies(flank, probe, wall, o) {
       const factor = pieceRamp(ramp, yFrom, yTo, pr[0].y, pr.at(-1).y, free);
       const shaped = pr.map(r => ({ ...r, top: Math.max(r.block ? r.bottom + 0.5 : r.w + 1e-3, W + (r.top - W) * factor(r.y)) }));
       const kept = simplifyPlate(shaped.map(r => [0, r.y]), shaped, undefined, ARC_TOL);
-      const { faces } = plateBody(kept.path, kept.path.map(() => t), kept.rows);
-      push(`flankCross${c.id}_${pieces.length > 1 ? `${pr[0].y.toFixed(0)}_` : ""}`, mapFaces(faces, map, flip), kept.path, kept.rows);
+      const { faces, ruled } = plateBody(kept.path, kept.path.map(() => t), kept.rows, { map, flip });
+      push(`flankCross${c.id}_${pieces.length > 1 ? `${pr[0].y.toFixed(0)}_` : ""}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled);
     }
   }
   return out;

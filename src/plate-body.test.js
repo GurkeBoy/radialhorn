@@ -1,0 +1,85 @@
+import { describe, it, expect } from "vitest";
+import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate } from "./plate-body.js";
+import { buildBrep } from "./export/step.js";
+import { fitBSpline, evalBSpline } from "./export/bspline.js";
+
+// Regelflächen der Platten (STEP): dieselbe Form wie die ebenen Stücke, aber wenige glatte Flächen
+
+/** Dreiecke der Regelflächen (Gitterzellen nach dem Vorzeichen ausgerichtet) und der Stirnflächen. */
+function ruledTriangles(ruled) {
+  const tris = [];
+  for (const f of ruled) {
+    if (!f.grid) { tris.push(...f.triangles); continue; }
+    const [a, b] = f.grid;
+    for (let j = 0; j + 1 < a.length; j++) {
+      // Su × Sv: u entlang der Zeile, v von Zeile 0 nach Zeile 1
+      const cell = [[a[j], a[j + 1], b[j + 1]], [a[j], b[j + 1], b[j]]];
+      tris.push(...cell.map(t => f.sign > 0 ? t : [t[0], t[2], t[1]]));
+    }
+  }
+  return tris;
+}
+
+const patches = ruled => ruled.map((f, k) => f.grid
+  ? { name: `r${k}`, grid: f.grid, direction: gridArea(f.grid).map(v => v * f.sign) }
+  : { name: `r${k}`, triangles: f.triangles });
+
+describe("Platte als Regelflächen", () => {
+  // gebogener Weg, Unterkante mit einer Stufe (wie ein Ring über die Hornkante), Rampe an der Oberkante
+  const path = Array.from({ length: 61 }, (_, k) => { const a = k / 60 * 1.2; return [200 * Math.sin(a), 200 * (1 - Math.cos(a))]; });
+  const rows = path.map((_, k) => ({ bottom: k < 30 ? 2 : 60, top: 80 + Math.min(k, 10) }));
+  const body = plateBody(path, path.map(() => 4), rows);
+
+  it("geschlossen und gleichsinnig, viel weniger Flächen als die ebenen Stücke", () => {
+    const brep = buildBrep(patches(body.ruled));
+    expect(brep.problems).toEqual([]);
+    expect(brep.vertices.length - brep.edges.length + brep.faces.length).toBe(2);
+    expect(brep.faces.length).toBeLessThan(body.faces.length / 4);
+  });
+
+  it("gleiche Punkte wie die ebenen Stücke: gleiches Volumen, nach außen orientiert", () => {
+    expect(volumeOf(ruledTriangles(body.ruled))).toBeCloseTo(volumeOf(body.triangles), 6);
+  });
+
+  it("an der Stufe geteilt; zwischen den Teilungen weicht der Spline höchstens 0,2 mm von den Sehnen ab", () => {
+    const bottom = path.map(([x, z], k) => [x, rows[k].bottom, z]), top = path.map(([x, z], k) => [x, rows[k].top, z]);
+    const cuts = ruledCuts([bottom, top]);
+    expect(cuts).toContain(29);
+    expect(cuts).toContain(30);
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      for (const line of [bottom, top]) {
+        const pts = line.slice(cuts[c], cuts[c + 1] + 1);
+        if (pts.length < 3) continue;
+        const fit = fitBSpline(pts), t = fit.params;
+        for (let j = 0; j + 1 < pts.length; j++) {
+          const q = evalBSpline(fit, (t[j] + t[j + 1]) / 2), m = pts[j].map((v, i) => (v + pts[j + 1][i]) / 2);
+          expect(Math.hypot(...q.map((v, i) => v - m[i]))).toBeLessThanOrEqual(0.2 + 1e-9);
+        }
+      }
+    }
+  });
+
+  it("ausgedünnter Kreisbogen: eine Fläche je Seite, der Spline liegt auf dem Bogen (genauer als die Sehnen)", () => {
+    for (const R of [150, 600]) {
+      const arc = Array.from({ length: 401 }, (_, k) => { const a = -0.6 + 1.2 * k / 400; return [R * Math.sin(a), R * Math.cos(a)]; });
+      const kept = simplifyPlate(arc, arc.map(() => ({ bottom: 0, top: 20 })));
+      expect(kept.path.length).toBeGreaterThan(10);
+      const line = kept.path.map(([x, z]) => [x, 20, z]);
+      expect(ruledCuts([line])).toEqual([0, line.length - 1]);
+      const fit = fitBSpline(line);
+      for (let i = 0; i <= 500; i++) { const q = evalBSpline(fit, i / 500); expect(Math.abs(Math.hypot(q[0], q[2]) - R)).toBeLessThan(0.002); }
+    }
+  });
+
+  it("Knick ohne großes Überschwingen (Rampe in eine ebene Oberkante) wird trotzdem geteilt", () => {
+    const line = Array.from({ length: 41 }, (_, k) => [k * 2, Math.min(k, 20) * 0.2, 0]);
+    expect(ruledCuts([line])).toContain(20);
+  });
+
+  it("mit Abbildung, die die Orientierung umkehrt: weiter geschlossen und nach außen orientiert", () => {
+    const map = ([x, h, z]) => [-x, h, z];
+    const mapped = plateBody(path, path.map(() => 4), rows, { map, flip: true });
+    expect(buildBrep(patches(mapped.ruled)).problems).toEqual([]);
+    expect(volumeOf(ruledTriangles(mapped.ruled))).toBeCloseTo(volumeOf(body.triangles), 6);
+  });
+});

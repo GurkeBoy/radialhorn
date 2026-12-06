@@ -686,8 +686,8 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const part = kept.path, partRows = kept.rows;
         if (part.length < 2 || cumulative(part).at(-1) < MIN_RUN) continue;
         const hRows = partRows.map(r => sign > 0 ? { top: r.top, bottom: r.bottom } : { top: -r.bottom, bottom: -r.top });
-        const { triangles, faces } = plateBody(part, part.map(() => t), hRows);
-        surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles, faces });
+        const { triangles, faces, ruled } = plateBody(part, part.map(() => t), hRows);
+        surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles, faces, ruled });
         bodyVolume += volumeOf(triangles);
         count++;
         // Ring unter einem Zylinder: die Stücke darunter als eigene Körper über die Punkte jenseits der Wand
@@ -702,7 +702,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           for (let j = 0; j + 1 < gr[0].segs.length; j++) {
             const sr = gr.map(r => sign > 0 ? { top: r.segs[j][1], bottom: r.segs[j][0] } : { top: -r.segs[j][0], bottom: -r.segs[j][1] });
             const body = plateBody(gp, gp.map(() => t), sr);
-            surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}_${g}s${j}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles: body.triangles, faces: body.faces });
+            surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}_${g}s${j}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles: body.triangles, faces: body.faces, ruled: body.ruled });
             bodyVolume += volumeOf(body.triangles);
             count++;
           }

@@ -60,7 +60,7 @@ export default function App() {
   // Entwurfswerte (project.js: DESIGN_DEFAULTS): je Wert gespeichert und geprüft; dieselben Werte gehen in Projektdatei und Verlauf
   const [designValues, set, applyDesign] = usePersistentRecord(D, (key, value) => checkDesignValue(key, value).value);
   const {
-    hornShape, boxCorner, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, mouthFlangeOn, mouthFlangeT, mouthFlangeW, mouthFlangeR, mouthHoleMode, mouthHolesX, mouthHolesY, mouthHoles, mouthHoleAngle, mouthHoleD, mouthHoleEdge, mouthSinkOn, mouthSinkD, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, areaMethod, mouthMount, simTemp, driver,
+    hornShape, boxCorner, throatDiam, throatCustom: throatCustomOn, morphOn, mouthRoundOn, mouthRoundR, openingAngle, L, Lt, roundAngle, roundL, roundLt, ovalL, ovalHFamily, ovalHMouth, ovalHAngle, ovalHLt, ovalHT, ovalVFamily, ovalVMouth, ovalVAngle, ovalVLt, ovalVT, ovalRimMode, ovalRimAngle, rimMode, rimAngle, crossShape, flareMode, flareZ, dw, dh, hMouth, curve, hypexT, showRaumecke, showWandstaerke, wandstaerke, filletOn, filletR, clothoidOn, clothoidLength, arcOn, arcRadius, filletClothoidOn, filletClothoidLength, edgeOn, edgeR, flangeOn, flangeT, holeCount, holeD, holeAngle, ribsOn, ribThickness, ribLength, ribTaperOn, ribEndRim, ribEndTip, vanesOn, vaneCount, vaneThickness, vaneStartMode, vaneStart, vaneEndMode, vaneEnd, vaneTipStart, vaneTipEnd, vaneTipLength, vaneStagger, vaneStages, vaneStagesAuto, vaneStageMode, vaneStageChannel, vaneStageZ1, vaneStageZ2, vaneStageZ3, mouthFlangeOn, mouthFlangeT, mouthFlangeW, mouthFlangeR, mouthHoleMode, mouthHolesX, mouthHolesY, mouthHoles, mouthHoleAngle, mouthHoleD, mouthHoleEdge, mouthSinkOn, mouthSinkD, roundOn, roundR, wallMaterial, wallE, wallRho, wallLimit, stepFuse, abstrahlung: simMouth, areaMethod, mouthMount, simTemp, driver,
   } = designValues;
   const round = hornShape === "round";                     // Bauform rund: Rotationskörper (kein Höhenprofil, keine Raumecke)
   const boxShape = hornShape === "box";                    // Bauform rechteckig: Rechteck mit gerundeten Ecken aus denselben zwei Profilen
@@ -115,6 +115,13 @@ export default function App() {
     } catch (err) {
       setNotice({ kind: "error", text: t("save.error", { msg: err?.message ?? String(err) }) });
     }
+  };
+  // Fortschritt des STEP-Exports (Aufbau, Vereinen im Worker); die Meldung zählt die vergangene Zeit selbst weiter (since),
+  // das Vereinen meldet sich nur je Gruppe. Die Abschlussmeldung von reportSave ersetzt sie
+  const stepProgress = () => {
+    const since = Date.now();
+    return ({ phase, done, total }) => setNotice({ kind: "progress", since, progress: phase === "fuse" && total > 0 ? done / total : null,
+      text: t("export.progress." + phase, { done, total }) });
   };
   const conflictText = n => n === 1 ? t("export.conflictOne") : t("export.conflictMany", { n });
   const saveProject = () => {
@@ -419,6 +426,11 @@ export default function App() {
               {ribsOn && <>
                 <Slider label={t("flange.ribThickness")} value={ribThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.ribThickness} />
                 <Slider label={t("flange.ribLength")} value={ribLength} min={5} max={150} step={1} unit="mm" onChange={set.ribLength} />
+                <Toggle label={t("flange.ribTaper")} checked={ribTaperOn} onChange={set.ribTaperOn} info={t("flange.ribTaperInfo")} />
+                {ribTaperOn && <>
+                  <Slider label={t("flange.ribEndRim")} value={Math.min(ribEndRim, ribThickness)} min={0.4} max={ribThickness} step={0.1} unit="mm" onChange={set.ribEndRim} />
+                  <Slider label={t("flange.ribEndTip")} value={Math.min(ribEndTip, ribThickness)} min={0.4} max={ribThickness} step={0.1} unit="mm" onChange={set.ribEndTip} />
+                </>}
               </>}
             </>}
             <Toggle label={t("flange.round")} checked={roundOn} onChange={set.roundOn} info={t("flange.roundHint")} />
@@ -495,7 +507,7 @@ export default function App() {
               <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
               <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
               <Button onClick={() => reportSave(() => exportSTL(design), "3d")}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
-              <Button onClick={() => reportSave(() => exportSTEP(design, { fuse: stepFuse }), "3d")}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
+              <Button onClick={() => reportSave(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() }), "3d")}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
             </div>
           </Card>
         </>}
@@ -549,7 +561,7 @@ function OvalAxisControls({ t, width = false, family, setFamily, mouth, setMouth
 function useNotice(ms) {
   const [notice, setNotice] = useState(null);
   useEffect(() => {
-    if (!notice || notice.kind === "error" || notice.kind === "warn") return;
+    if (!notice || notice.kind === "error" || notice.kind === "warn" || notice.kind === "progress") return;
     const timer = setTimeout(() => setNotice(null), ms);
     return () => clearTimeout(timer);
   }, [notice, ms]);
