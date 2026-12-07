@@ -4,10 +4,10 @@ import { UNCERTAINTY, UNCERTAINTY_F, UNCERTAINTY_HORNS } from "./uncertainty-dat
 import { logFrequencies } from "./simulation.js";
 
 describe("Unsicherheitsband", () => {
-  it("Daten: aufsteigende Frequenzen von 100 Hz bis 3 kHz, 9 von 10 nie über der größten Abweichung", () => {
+  it("Daten: aufsteigende Frequenzen von 100 Hz bis 6 kHz, 9 von 10 nie über der größten Abweichung", () => {
     expect(UNCERTAINTY_HORNS).toBeGreaterThanOrEqual(30);
     expect(UNCERTAINTY_F[0]).toBeCloseTo(100, 0);
-    expect(UNCERTAINTY_F.at(-1)).toBeGreaterThan(2900);
+    expect(UNCERTAINTY_F.at(-1)).toBeGreaterThan(5900);
     expect(UNCERTAINTY_F.every((v, i) => !i || v > UNCERTAINTY_F[i - 1])).toBe(true);
     for (const { most, worst } of Object.values(UNCERTAINTY)) {
       expect(most).toHaveLength(UNCERTAINTY_F.length);

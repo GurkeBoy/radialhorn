@@ -1,6 +1,7 @@
 // Auswertung der Etappenrechnung (README.md): Gegenprobe gegen die vorab festgelegten Kriterien, Stand der Hörner.
 //   npm run etappen:auswerten
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+//   npm run etappen:auswerten -- --referenzen    Etappe 3: ../referenzen.json aus den 6-mm-Läufen neu schreiben
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DRIVERS, siDriver, splFromThroat } from "../treiber.js";
@@ -69,4 +70,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`\n## Hörner mit ${CELL} mm: ${done.length} von ${ALL_CASES.length}`);
   const bad = done.filter(name => !usable(results[job(2, name).id]));
   if (bad.length) console.log("  unbrauchbar (länger rechnen): " + bad.join(", "));
+
+  // Etappe 3: ../referenzen.json aus den 6-mm-Läufen neu schreiben (nur wenn alle da und brauchbar sind)
+  if (process.argv.includes("--referenzen")) {
+    if (done.length < ALL_CASES.length || bad.length || !c.complete || !c.grid) throw new Error("--referenzen: erst alle Läufe vollständig und brauchbar");
+    const round = v => +v.toPrecision(6);
+    const lines = [...done].sort().map(name => {
+      const r = results[job(2, name).id];
+      return `${JSON.stringify(name)}: ${JSON.stringify({ h_mm: r.h_mm, steps: r.steps, f: r.f, z: r.z.map(([re, im]) => [round(re), round(im)]) })}`;
+    });
+    writeFileSync(new URL("../referenzen.json", import.meta.url), `{\n${lines.join(",\n")}\n}\n`);
+    console.log(`\n../referenzen.json neu geschrieben: ${lines.length} Hörner, ${CELL} mm, ${results[job(2, done[0]).id].f.length} Frequenzen bis ${F_MAX} Hz`);
+  }
 }

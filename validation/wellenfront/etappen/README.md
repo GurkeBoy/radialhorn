@@ -23,7 +23,7 @@ Der Nutzer arbeitet auf Deutsch, will kurze Antworten und kennt die Einzelheiten
    starten, nicht auf das Ende warten.
 7. **Sichern** (wenn Läufe fertig sind oder der Nutzer aufhört): nur `validation/wellenfront/etappen/ergebnisse/` committen und pushen –
    vorher fragen. Ohne Push kennt der andere Rechner die Läufe nicht.
-8. **Ist alles gerechnet:** Etappe 3 (unten).
+8. **Ist alles gerechnet:** Etappe 3 (unten). Stand am Ende der Datei: am 2026-12-07 abgeschlossen.
 
 ## Hardware prüfen
 
@@ -132,17 +132,30 @@ Band (100–800, 800–3000, 3000–6000 Hz) Unterschied des Schalldrucks im Mit
 
 **Etappe 2 – alle Hörner** (≈ 20 h): die 30 Hörner ohne Boden mit 6 mm. `standard` und `neu-oval` sind aus Etappe 1 schon fertig.
 
-**Etappe 3 – Band verlängern** (noch nicht gebaut): wenn `npm run etappen:auswerten` 30 von 30 meldet und keinen unbrauchbaren Lauf.
+**Etappe 3 – Band verlängern:** wenn `npm run etappen:auswerten` 30 von 30 meldet und keinen unbrauchbaren Lauf.
 
 1. Plausibilität: die neuen Läufe unter 3 kHz gegen `../referenzen.json` vergleichen (12 mm gegen 6 mm: unter 800 Hz ≤ ≈ 0,1 dB,
    darüber ≤ ≈ 0,2 dB). Größere Abweichungen erst klären.
-2. `../referenzen.json` aus `ergebnisse/*--6mm.json` neu schreiben (Felder je Fall: `h_mm`, `steps`, `f`, `z`; alle Fälle mit
-   denselben Frequenzen).
+2. `../referenzen.json` aus `ergebnisse/*--6mm.json` neu schreiben: `npm run etappen:auswerten -- --referenzen`.
 3. `../unsicherheit.js` liest dann bis 6 kHz: dort die Bänder der Konsolenausgabe um 3000–6000 Hz ergänzen,
    `node validation/wellenfront/unsicherheit.js --app` schreibt `src/uncertainty-data.js`.
 4. In `src/uncertainty.test.js`, den Texten `sim.bandInfo` / `fr.bandTitle` (`src/locales/`) und `CLAUDE.md` die Grenze 3 kHz auf
    6 kHz ändern. Beachten: ab ≈ 3,4 kHz (2″-Hals) sind im Hals Querwellen möglich, das 1D-Modell wird dort ohnehin unsicher.
 5. `npm run lint`, `npm test`, im Browser ansehen.
+
+## Stand: abgeschlossen (2026-12-07)
+
+Alle 34 Läufe auf einer RTX 3090 mit `--gpu`, zusammen ≈ 11 min Rechenzeit; kein Lauf unbrauchbar (Nachklingen höchstens 2·10⁻⁶).
+
+- **Etappe 1:** bestanden. Gitter 6 gegen 4,5 mm: Mittel ≤ 0,07, Größtwert ≤ 0,2 dB; ebene gegen gekrümmte Front: ≤ 0,04 / 0,1 dB –
+  die Wellenfront des Treibers spielt bis 6 kHz keine Rolle.
+- **Etappe 3, Plausibilität:** `standard` und `frei-hochton` (früher schon 6 mm) weichen ≤ 0,01 dB ab, die 8-mm-Fälle ≤ 0,03 dB. Bei den
+  12-mm-Fällen meist im Rahmen; größer bei `blind-1zoll` (über 800 Hz 0,32 dB im Mittel) und unter 800 Hz bei `frei-oval`, `traktrix`,
+  `frei-rund`, `ecke-lang` (0,13–0,24). Geklärt durch zusätzliche 4,5-mm-Läufe dieser fünf (nicht gespeichert): 6 gegen 4,5 mm besteht
+  bei allen die Kriterien (unter 800 Hz ≤ 0,05 dB), also waren die alten 12-mm-Werte zu grob. Knappster Fall `blind-1zoll`, 3–6 kHz
+  0,18 / 0,42 dB.
+- **Band in der App bis 6 kHz**, „berechnet“ 3–6 kHz im Mittel 0,14–0,16 dB, 9 von 10 ≤ 0,3 dB, größte 1,0 dB (`CLAUDE.md`,
+  „Unsicherheitsband“).
 
 ## Grenzen der Referenz
 

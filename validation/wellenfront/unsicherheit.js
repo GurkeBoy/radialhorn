@@ -1,6 +1,6 @@
 // Wie weit liegen die 1D-Rechnungen der App von der 3D-Referenz, je Frequenz über alle Hörner ohne Boden?
 //   node validation/wellenfront/unsicherheit.js [Ausgabe.json] [--app]    --app: Band der App neu schreiben (src/uncertainty-data.js)
-// Referenzen aus referenzen.json (je Fall Zellgröße, Frequenzen und die Impedanz am Hals aus vergleich3d.js, 100 Hz – 3 kHz).
+// Referenzen aus referenzen.json (je Fall Zellgröße, Frequenzen und die Impedanz am Hals aus der Etappenrechnung, 6 mm, 100 Hz – 6 kHz).
 // „angenommen“ und „berechnet“ rechnen mit den Funktionen der App. Der Treiber ist wählbar, weil die Abweichung in dB von ihm abhängt.
 import { readFileSync, writeFileSync } from "node:fs";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
@@ -36,9 +36,9 @@ for (const [label, values] of Object.entries(DRIVERS)) {
   result.drivers[label] = cases;
 
   console.log(`\n## Treiber ${label}: Abweichung von der Referenz [dB], je Frequenz über ${result.cases.length} Hörner, dann über das Band`);
-  console.log("                          100–200      200–800     800–2000    2000–3000   (Mittel | 9 von 10 | größte)");
+  console.log("                          100–200      200–800     800–2000    2000–3000    3000–6000   (Mittel | 9 von 10 | größte)");
   for (const method of ["angenommen", "berechnet"]) {
-    const bands = [[99, 200], [200, 800], [800, 2000], [2000, 3001]].map(([lo, hi]) => {
+    const bands = [[99, 200], [200, 800], [800, 2000], [2000, 3000], [3000, 6001]].map(([lo, hi]) => {
       const all = [];
       for (const c of Object.values(cases)) result.f.forEach((f, i) => { if (f >= lo && f < hi) all.push(Math.abs(c[method][i] - c.ref[i])); });
       all.sort((x, y) => x - y);
