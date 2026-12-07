@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { createHornMath, makeProfile, computeFillet } from "./horn-math.js";
 import { buildShellGeometry, flangeLayout, triangulate, gridLines } from "./horn-mesh.js";
-import { meshBuffers, pack, smoothNormals } from "./mesh-buffers.js";
+import { meshBuffers, pack, smoothNormals, withoutJoints } from "./mesh-buffers.js";
 
 const RT = 25.4;
 const s = createHornMath(140, { clothoid: 30 }).solveHorn(500, 80, RT, 182, 90);
@@ -124,5 +124,23 @@ describe("smoothNormals", () => {
     const n = smoothNormals(pack(strip(90)));
     at(n, 0, 1).forEach((v, i) => expect(v).toBeCloseTo([0, 0, 1][i], 9));
     at(n, 1, 0).forEach((v, i) => expect(v).toBeCloseTo([-1, 0, 0][i], 9));
+  });
+
+  it("aneinanderstoßende Körper (joint): die deckungsgleichen Stirnflächen am Stoß entfallen, sonst nichts", () => {
+    // zwei Würfel, die sich in x = 1 berühren; je Würfel 12 Dreiecke, am Stoß je 2 deckungsgleich (gegenläufig)
+    const cube = x0 => {
+      const v = (x, y, z) => [x0 + x, y, z], q = (a, b, c, d) => [[a, b, c], [a, c, d]];
+      return [
+        ...q(v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0)), ...q(v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)),
+        ...q(v(0, 0, 0), v(1, 0, 0), v(1, 0, 1), v(0, 0, 1)), ...q(v(0, 1, 0), v(0, 1, 1), v(1, 1, 1), v(1, 1, 0)),
+        ...q(v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)), ...q(v(1, 0, 0), v(1, 1, 0), v(1, 1, 1), v(1, 0, 1)),
+      ];
+    };
+    const a = { triangles: cube(0), oriented: true, joint: true }, b = { triangles: cube(1), oriented: true, joint: true };
+    const kept = withoutJoints([a, b]);
+    expect(kept).toHaveLength(20);
+    expect(kept.some(t => t.every(p => p[0] === 1))).toBe(false);
+    // ohne joint bleibt alles
+    expect(withoutJoints([{ triangles: cube(0), oriented: true }, { triangles: cube(1), oriented: true }])).toHaveLength(24);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate } from "./plate-body.js";
+import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate, shapeRow, profileTop } from "./plate-body.js";
 import { buildBrep } from "./export/step.js";
 import { fitBSpline, evalBSpline } from "./export/bspline.js";
 
@@ -71,6 +71,25 @@ describe("Platte als Regelflächen", () => {
     }
   });
 
+  it("Ausdünnen mit Kehle: Fuß auf 0,02 mm genau (ohne Kehle 0,2 mm) – sonst wellt sich die Kante der Kehle auf der Fläche", () => {
+    // gerade Rippe auf einer leicht gewölbten Fläche: Fußhöhe weicht in der Mitte 0,1 mm von der Geraden ab
+    const path = Array.from({ length: 41 }, (_, k) => [k, 0]), h = k => 0.1 * (1 - ((k - 20) / 20) ** 2);
+    const plain = path.map((_, k) => ({ bottom: h(k) - 2, top: h(k) + 10 }));
+    expect(simplifyPlate(path, plain).path).toHaveLength(2);
+    const root = { a: 2, v: 2, slope: 0 };
+    const rounded = path.map((_, k) => ({ ...plain[k], root: [{ ...root, base: h(k) - 0.15 }, { ...root, base: h(k) - 0.15 }] }));
+    const kept = simplifyPlate(path, rounded);
+    expect(kept.path.length).toBeGreaterThan(3);
+    // jede ausgelassene Stützstelle liegt höchstens 0,02 mm neben der Geraden zwischen ihren Nachbarn
+    const xs = kept.path.map(p => p[0]);
+    for (let k = 0; k <= 40; k++) {
+      const i = xs.findIndex(x => x >= k), a = xs[Math.max(0, i - 1)], b = xs[i];
+      if (a === b) continue;
+      const lin = h(a) + (h(b) - h(a)) * (k - a) / (b - a);
+      expect(Math.abs(lin - h(k))).toBeLessThanOrEqual(0.02 + 1e-12);
+    }
+  });
+
   it("Knick ohne großes Überschwingen (Rampe in eine ebene Oberkante) wird trotzdem geteilt", () => {
     const line = Array.from({ length: 41 }, (_, k) => [k * 2, Math.min(k, 20) * 0.2, 0]);
     expect(ruledCuts([line])).toContain(20);
@@ -81,5 +100,92 @@ describe("Platte als Regelflächen", () => {
     const mapped = plateBody(path, path.map(() => 4), rows, { map, flip: true });
     expect(buildBrep(patches(mapped.ruled)).problems).toEqual([]);
     expect(volumeOf(ruledTriangles(mapped.ruled))).toBeCloseTo(volumeOf(body.triangles), 6);
+  });
+});
+
+describe("Platte mit verrundeten Kanten (Kehle, Kopfrundung)", () => {
+  /** Dreiecke aller Gitter (beliebig viele Zeilen) und Stirnflächen, nach dem Vorzeichen ausgerichtet. */
+  const gridTriangles = ruled => ruled.flatMap(f => {
+    if (!f.grid) return f.triangles;
+    const out = [];
+    for (let i = 0; i + 1 < f.grid.length; i++) for (let j = 0; j + 1 < f.grid[i].length; j++) {
+      const a = f.grid[i], b = f.grid[i + 1];
+      const cell = [[a[j], a[j + 1], b[j + 1]], [a[j], b[j + 1], b[j]]];
+      out.push(...cell.map(t => f.sign > 0 ? t : [t[0], t[2], t[1]]));
+    }
+    return out;
+  });
+  /** Jede Kante genau einmal in jeder Richtung (geschlossen, gleichsinnig). */
+  const openEdges = tris => {
+    const key = p => p.map(v => v.toFixed(6)).join(","), count = new Map();
+    for (const t of tris) for (let k = 0; k < 3; k++) {
+      const e = key(t[k]) + ";" + key(t[(k + 1) % 3]);
+      count.set(e, (count.get(e) ?? 0) + 1);
+    }
+    let bad = 0;
+    for (const [e, n] of count) { const [a, b] = e.split(";"); if (n !== 1 || count.get(b + ";" + a) !== 1) bad++; }
+    return bad;
+  };
+  const shoelace = pts => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+
+  const straight = Array.from({ length: 21 }, (_, k) => [0, k * 5]);
+  const row = { bottom: -2, top: 15, root: [{ a: 4, v: 4, base: -0.15 }, { a: 4, v: 4, base: -0.15 }], head: [{ a: 1, b: 1 }, { a: 1, b: 1 }] };
+
+  it("gerade Platte: geschlossen, Volumen = Querschnitt × Länge, Querschnitt breiter um die Kehlen", () => {
+    const body = plateBody(straight, straight.map(() => 4), straight.map(() => row));
+    expect(openEdges(body.triangles)).toBe(0);
+    // Querschnitt wie gebaut: Rechteck 4 × 17, dazu je Seite der Fuß unter der Kehle und die Fläche unter dem Viertelbogen
+    // (Vieleck), ohne die Ecken am Kopf
+    const ang = i => Math.PI / 2 * i / 6;
+    const arcPoly = (a, v) => { const p = [[a, 0]]; for (let i = 0; i <= 6; i++) p.push([a - a * Math.sin(ang(i)), v - v * Math.cos(ang(i))]); p.push([0, 0]); return Math.abs(shoelace(p)); };
+    const fillet = 4 * (-0.15 + 2) + arcPoly(4, 4);
+    const headCut = (() => { const p = [[1, 1]]; for (let i = 0; i <= 6; i++) p.push([Math.cos(ang(i)), Math.sin(ang(i))]); return 1 - Math.abs(shoelace([[0, 0], [1, 0], ...p.slice(1, -1), [0, 1]])); })();
+    const area = 4 * 17 + 2 * fillet - 2 * headCut;
+    expect(volumeOf(body.triangles)).toBeCloseTo(area * 100, 6);
+    expect(volumeOf(gridTriangles(body.ruled))).toBeCloseTo(volumeOf(body.triangles), 6);
+  });
+
+  it("STEP: geschlossen, Bögen als ein Gitter mit sieben Zeilen", () => {
+    const path = Array.from({ length: 41 }, (_, k) => { const a = k / 40; return [150 * Math.sin(a), 150 * (1 - Math.cos(a))]; });
+    const body = plateBody(path, path.map(() => 4), path.map(() => row));
+    const brep = buildBrep(body.ruled.map((f, k) => f.grid
+      ? { name: `r${k}`, grid: f.grid, direction: gridArea(f.grid).map(v => v * f.sign) }
+      : { name: `r${k}`, triangles: f.triangles }));
+    expect(brep.problems).toEqual([]);
+    expect(brep.vertices.length - brep.edges.length + brep.faces.length).toBe(2);
+    expect(body.ruled.filter(f => f.grid?.length === 7)).toHaveLength(4);
+    expect(volumeOf(gridTriangles(body.ruled))).toBeCloseTo(volumeOf(body.triangles), 3);
+  });
+
+  it("Rampe: Höhen gestaucht bis auf null, quer bleibt die Kehle gleich; weiter geschlossen", () => {
+    const rows = straight.map((_, k) => ({ ...row, top: Math.max(1e-3, Math.min(15, k * 1.5)) }));
+    const body = plateBody(straight, straight.map(() => 4), rows);
+    expect(openEdges(body.triangles)).toBe(0);
+    expect(volumeOf(body.triangles)).toBeGreaterThan(0);
+    const s0 = shapeRow(rows[0], 2);
+    expect(s0.root[0].a).toBe(4);
+    expect(s0.root[0].v + s0.head[0].b).toBeLessThanOrEqual(rows[0].top - s0.root[0].base + 1e-12);
+  });
+
+  it("vollrund (Kopfrundung = halbe Dicke): oben eine glatte Fläche, geschlossen", () => {
+    const full = { ...row, head: [{ a: 2, b: 2 }, { a: 2, b: 2 }] };
+    const body = plateBody(straight, straight.map(() => 4), straight.map(() => full));
+    expect(openEdges(body.triangles)).toBe(0);
+    expect(body.ruled.filter(f => f.grid?.length === 13)).toHaveLength(1);
+  });
+
+  it("Höhe der Oberfläche quer zur Rippe: Kehle, Flanke, Kopf", () => {
+    expect(profileTop(row, 2, 6)).toBeCloseTo(-0.15, 9);
+    expect(profileTop(row, 2, 2)).toBeCloseTo(14, 9);   // Flankenkante: Beginn der Kopfrundung
+    expect(profileTop(row, 2, 0)).toBe(15);
+    expect(profileTop(row, 2, 1.999)).toBeLessThan(15);
+    expect(profileTop(row, 2, -2.5)).toBeGreaterThan(-0.15);
+    expect(profileTop(row, 2, 6.5)).toBeNull();
+  });
+
+  it("ohne Radien bitgleich wie bisher (Rechteck)", () => {
+    const plain = straight.map(() => ({ bottom: -2, top: 15 }));
+    const zero = straight.map(() => ({ bottom: -2, top: 15, root: [{ a: 0 }, { a: 0 }], head: [{ a: 0 }, { a: 0 }] }));
+    expect(plateBody(straight, straight.map(() => 4), zero).triangles).toEqual(plateBody(straight, straight.map(() => 4), plain).triangles);
   });
 });

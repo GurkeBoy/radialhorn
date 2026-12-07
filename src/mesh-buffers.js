@@ -25,12 +25,28 @@ export function meshBuffers({ s, rt, hMouth, curve, hypexT, fillet, wall, flange
   for (const section of sections) {
     const surfaces = geometry.surfaces.filter(f => f.section === section);
     if (!surfaces.length) continue;
-    const positions = pack(surfaces.flatMap(triangulate));
+    const positions = pack(withoutJoints(surfaces));
     const normals = draft ? flatNormals(positions) : smoothNormals(positions);
     const lines = pack(surfaces.flatMap(gridLines));
     out.push({ section, positions, normals, lines });
   }
   return { sections: out, buffers: out.flatMap(x => [x.positions.buffer, x.normals.buffer, x.lines.buffer]) };
+}
+
+/**
+ * Dreiecke aller Flächen; bei aneinanderstoßenden Körpern (joint, z.B. Ring über die Kante: Deckel-, Eck- und Seitenstück)
+ * entfallen die Dreiecke, die es dort doppelt gibt – die beiden Stirnflächen am Stoß liegen deckungsgleich im Werkstoff,
+ * ihr Rand rang im Tiefenpuffer mit der Oberfläche und zeichnete eine dunkle Naht. Nur Darstellung.
+ */
+export function withoutJoints(surfaces) {
+  const tris = surfaces.map(triangulate);
+  if (!surfaces.some(f => f.joint)) return tris.flat();
+  // Schlüssel je Dreieck unabhängig von der Eckenfolge: Summe und XOR der Punkt-Hashes (Koordinaten auf 1e-4 mm)
+  const hash = p => (Math.imul(Math.round(p[0] * 1e4), 73856093) ^ Math.imul(Math.round(p[1] * 1e4), 19349663) ^ Math.imul(Math.round(p[2] * 1e4), 83492791)) >>> 0;
+  const key = ([a, b, c]) => { const x = hash(a), y = hash(b), z = hash(c); return (x + y + z) * 4096 + ((x ^ y ^ z) & 4095); };
+  const count = new Map();
+  surfaces.forEach((f, i) => { if (f.joint) for (const t of tris[i]) { const k = key(t); count.set(k, (count.get(k) ?? 0) + 1); } });
+  return tris.flatMap((list, i) => surfaces[i].joint ? list.filter(t => count.get(key(t)) < 2) : list);
 }
 
 /** Dreiecke [[a, b, c], …] oder Strecken [[p, q], …] als Float32Array, je Punkt 3 Werte. */

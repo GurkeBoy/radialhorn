@@ -9,6 +9,10 @@ import { fitBSpline, evalBSpline } from "./export/bspline.js";
 const SAME_NORMAL = 1e-9;      // Normalen gelten als gleich (ebene Fläche)
 const SIMPLIFY_PLAN = 0.2;     // Ausdünnen der Plattenwege: Abweichung im Grundriss höchstens [mm]
 const SIMPLIFY_HEIGHT = 0.2;   // … und an Ober- und Unterkante höchstens [mm]
+const SIMPLIFY_ROOT = 0.02;    // … mit Kehle höchstens (ihr Fuß liegt nur ROOT_DIP unter der Fläche: mit 0,2 tauchte er zwischen
+                               // den Stützstellen tiefer ein oder stand über der Fläche – die Kante der Kehle wellte sich) [mm]
+const SIMPLIFY_ROOT_PLAN = 0.01; // … und im Grundriss (gebogene Querrippe am quer steigenden Deckel: die Sehnen des Vielecks lagen
+                               // bis 0,2 mm neben dem Bogen, am Hang wurde daraus eine Welle der Kehlenkante) [mm]
 const RULED_TOL = 0.2;         // Regelflächen (STEP): Abweichung des Splines von den Sehnen höchstens [mm] (= Ausdünnen)
 const KINK_MIN = 2 * Math.PI / 180;   // Knick: Richtung dreht um mehr als 2° …
 const KINK_RATIO = 3;                 // … und mehr als dreimal so stark wie an beiden Nachbarpunkten
@@ -67,12 +71,14 @@ export function plateArea(path, widths) {
  * Stirnflächen an beiden Enden.
  * @param path    Weg [[x, z], …], mindestens zwei Punkte
  * @param widths  Dicke je Punkt [mm]
- * @param rows    je Punkt { top, bottom }: Höhe h der Ober- und Unterkante (top > bottom)
+ * @param rows    je Punkt { top, bottom }: Höhe h der Ober- und Unterkante (top > bottom); mit verrundeten Kanten dazu
+ *                root und head (siehe shapeRow) – dann baut profileBody den Körper
  * @param options für ruled: { map, flip } (siehe ruledFaces)
  * @returns {{ triangles, faces, ruled }}  faces: ebene Flächen, je eine Liste von Dreiecken; ruled: dieselbe Platte aus
  *   Regelflächen (ruledFaces, für STEP)
  */
 export function plateBody(path, widths, rows, options) {
+  if (rows.some(rounded)) return profileBody(path, widths, rows, options);
   const { left, right } = plateOutline(path, widths), norms = pathNormals(path);
   const at = (side, k, h) => [side[k][0], h, side[k][1]];
   const rowsP = rows.map((r, k) => ({ top: at(right, k, r.top), bottom: at(right, k, r.bottom) }));
@@ -113,6 +119,201 @@ export function plateBody(path, widths, rows, options) {
     cap(0, tangent(0).map(v => -v)), cap(K, tangent(K)),
   ].filter(f => f.length);
   return { triangles: faces.flat(), faces, ruled: ruledFaces(rowsP, rowsM, norms, [cap(0, tangent(0).map(v => -v)), cap(K, tangent(K))], options) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Verrundete Kanten: Kehle an der Wurzel, Rundung am Kopf
+
+export const ARC_SEG = 6;        // Stücke je Viertelbogen (Kehle, Kopf)
+export const ROOT_DIP = 0.15;    // Fuß der Kehle so weit unter der Wandfläche [mm]: sie schneidet die Wand unter flachem Winkel,
+                                 // statt sie nur zu berühren (berührende Flächen vereint OpenCascade schlecht; mit 0,05 und
+                                 // 0,1 scheiterte die Vereinigung je nach Kantenradius, auch mit Toleranz)
+
+/**
+ * Kehle ausblenden, wo sie in einen Zylinder läuft: Anteil 0 … 1 ihrer Höhe im Abstand d vor dem Zylindermantel (d ≤ 0: im
+ * Zylinder, flach in der Wand; ab len voll). Quer bleibt sie gleich, die Fußfläche liegt unter der Wandfläche.
+ */
+const SLOPE_GAP = 0.01;   // Fuß der Kehle an der Flanke mindestens so weit über der Unterkante [mm]
+const SLOPE_MIN_V = 0.05; // geschert erst ab dieser Kehlenhöhe [mm]
+const SLOPE_MAX = 1;      // … und höchstens bis zu dieser Steigung (45°; an der Kantenrundung weicht die Wand quer steiler zurück)
+
+export const rootFade = (d, len) => { const u = Math.max(0, Math.min(1, d / len)); return u * u * (3 - 2 * u); };
+
+/** Hat die Zeile eine Kehle oder Kopfrundung? */
+const rounded = r => !!(r.root?.some(s => s?.a > 0) || r.head?.some(s => s?.a > 0));
+
+/**
+ * Querschnitt einer Zeile auf zulässige Werte bringen. Je Seite (0: links = −Normale, 1: rechts = +Normale):
+ *   root { a, v, base, slope }: Kehle – quer a (von der Flanke nach außen), hoch v (über der Fläche), Fuß auf der Höhe base
+ *     (Wandfläche minus ROOT_DIP); slope: Steigung der Fläche von der Flanke nach außen (dh/da) – die Viertelellipse wird daran
+ *     geschert, sie liegt am Fuß tangential an der geneigten Fläche und oben an der Flanke; darunter senkrecht bis zur
+ *     Unterkante (in der Wand)
+ *   head { a, b }: Kopfrundung – quer a (≤ halbe Dicke; = halbe Dicke: vollrund), hoch b
+ * Quer bleibt a je Körper gleich (keine zusammenfallenden Punkte); wo die Höhe nicht reicht (Rampe, Zylinder), werden die
+ * Höhen v und b anteilig gestaucht – die Kehle wird flach und verschwindet in der Wand.
+ * @param hw  halbe Dicke [mm]
+ * @returns {{ top, bottom, root: { a, v, base, slope }[], head: { a, b }[] }}
+ */
+export function shapeRow(row, hw) {
+  const { top, bottom } = row;
+  const side = s => {
+    const r = row.root?.[s], h = row.head?.[s];
+    const ra = r?.a > 0 ? r.a : 0, ha = h?.a > 0 ? Math.min(h.a, hw) : 0;
+    const base = ra > 0 ? Math.min(Math.max(r.base, bottom), top) : bottom;
+    // Fuß an der Flanke (base − slope·a) zwischen Unterkante und Oberkante
+    let v = ra > 0 ? Math.max(0, r.v ?? ra) : 0, b = ha > 0 ? Math.max(0, h.b ?? ha) : 0;
+    // ohne nennenswerte Kehle ungeschert (fast zusammenfallende Punkte ließen die STEP-Flächen nicht schließen)
+    const slope = v >= SLOPE_MIN_V && Number.isFinite(r.slope)
+      ? Math.min(Math.max(r.slope, -SLOPE_MAX, (base - top) / ra), SLOPE_MAX, (base - bottom - SLOPE_GAP) / ra) : 0;
+    const avail = Math.max(0, top - (base - slope * ra));
+    if (v + b > avail) { const k = avail / (v + b); v *= k; b *= k; }
+    return { root: { a: ra, v, base, slope }, head: { a: ha, b } };
+  };
+  const L = side(0), R = side(1);
+  return { top, bottom, root: [L.root, R.root], head: [L.head, R.head] };
+}
+
+/**
+ * Höhe der Oberfläche des Querschnitts im Abstand o quer zum Weg (−: links, +: rechts) oder null außerhalb – für das Raster
+ * der Überlappung (wall-ribs.js). Über der Kehle die Ellipse, über dem Kopf die Rundung.
+ */
+export function profileTop(row, hw, o) {
+  const s = shapeRow(row, hw), side = o < 0 ? 0 : 1, d = Math.abs(o);
+  const r = s.root[side], h = s.head[side];
+  if (d > hw + r.a) return null;
+  if (d > hw) { const u = (hw + r.a - d) / r.a; return r.base - r.slope * r.a * u + r.v - r.v * Math.sqrt(Math.max(0, 1 - u * u)); }
+  if (h.a > 0 && d > hw - h.a) { const u = (d - (hw - h.a)) / h.a; return s.top - h.b + h.b * Math.sqrt(Math.max(0, 1 - u * u)); }
+  return s.top;
+}
+
+/**
+ * Umlauf des Querschnitts [[o, h], …] gegen den Uhrzeigersinn (o nach rechts, h nach oben), beginnend unten rechts, und
+ * die Ecken (Grenzen zwischen glatten Flächen). Die Punktzahl hängt nur an flags (welche Kehlen und Rundungen es gibt).
+ */
+function profileLoop(row, hw, flags) {
+  const s = shapeRow(row, hw), pts = [], corner = [];
+  const push = (p, c) => { pts.push(p); corner.push(c); };
+  const ang = i => Math.PI / 2 * i / ARC_SEG;
+  // rechts nach oben
+  const R = s.root[1], HR = s.head[1], L = s.root[0], HL = s.head[0];
+  if (flags.root[1]) {
+    push([hw + R.a, s.bottom], true);
+    push([hw + R.a, R.base], true);
+    for (let i = 1; i <= ARC_SEG; i++) push([hw + R.a - R.a * Math.sin(ang(i)), R.base - R.slope * R.a * Math.sin(ang(i)) + R.v - R.v * Math.cos(ang(i))], i === ARC_SEG);
+  } else push([hw, s.bottom], true);
+  if (flags.head[1]) {
+    push([hw, s.top - HR.b], true);
+    for (let j = 1; j <= ARC_SEG; j++) push([hw - HR.a + HR.a * Math.cos(ang(j)), s.top - HR.b + HR.b * Math.sin(ang(j))], j === ARC_SEG && !flags.full);
+  } else push([hw, s.top], true);
+  // links nach unten
+  if (flags.head[0]) {
+    for (let j = flags.full ? ARC_SEG - 1 : ARC_SEG; j >= 0; j--) push([-hw + HL.a - HL.a * Math.cos(ang(j)), s.top - HL.b + HL.b * Math.sin(ang(j))], j === ARC_SEG || j === 0);
+  } else push([-hw, s.top], true);
+  if (flags.root[0]) {
+    for (let i = ARC_SEG; i >= 0; i--) push([-hw - L.a + L.a * Math.sin(ang(i)), L.base - L.slope * L.a * Math.sin(ang(i)) + L.v - L.v * Math.cos(ang(i))], i === ARC_SEG || i === 0);
+    push([-hw - L.a, s.bottom], true);
+  } else push([-hw, s.bottom], true);
+  return { pts, corner };
+}
+
+/** Liegen die Punkte in einer Ebene (Abstand < 1e-7 mm)? Normale aus den Dreiecken. */
+function planeOfTris(tris) {
+  let n = [0, 0, 0];
+  for (const [a, b, c] of tris) { const m = crossOf(sub(b, a), sub(c, a)); n = [n[0] + m[0], n[1] + m[1], n[2] + m[2]]; }
+  const l = Math.hypot(...n);
+  if (!(l > 1e-12)) return null;
+  n = n.map(v => v / l);
+  const o = tris[0][0], off = dot(o, n);
+  return tris.every(t => t.every(p => Math.abs(dot(p, n) - off) < 1e-7)) ? { n, off } : null;
+}
+
+/**
+ * Platte mit verrundetem Querschnitt (Kehle an der Wurzel, Rundung am Kopf; profileLoop). Aufbau wie plateBody: Flächen je
+ * Stück und Seite des Querschnitts (ebene Nachbarstücke zusammengefasst), Stirnflächen als Fächer um einen Punkt knapp über
+ * der Unterkante (der Querschnitt ist von dort aus sternförmig: die Kehlen sind von unten sichtbar). Für STEP je glatter Fläche
+ * des Querschnitts (zwischen zwei Ecken) und Abschnitt ein Gitter: die Bögen als Gitter aus ARC_SEG + 1 Zeilen.
+ */
+function profileBody(path, widths, rows, { map = p => p, flip = false } = {}) {
+  const norms = pathNormals(path), K = path.length - 1;
+  const hws = widths.map(w => w / 2);
+  const flags = {
+    root: [0, 1].map(s => rows.some(r => r.root?.[s]?.a > 0)),
+    head: [0, 1].map(s => rows.some(r => r.head?.[s]?.a > 0)),
+  };
+  // vollrund: beide Rundungen treffen sich oben in der Mitte (überall, a ist je Körper gleich)
+  flags.full = flags.head[0] && flags.head[1] && rows.every((r, k) => Math.min(r.head[0].a, hws[k]) + Math.min(r.head[1].a, hws[k]) >= 2 * hws[k] - 1e-9);
+  // Kehle auf einer Seite nur, wo sie es überall gibt (Punktzahl je Körper gleich)
+  const fixed = rows.map(r => ({
+    ...r,
+    root: [0, 1].map(s => flags.root[s] ? { a: 0, v: 0, base: r.bottom, ...r.root?.[s] } : null),
+    head: [0, 1].map(s => flags.head[s] ? { a: 0, b: 0, ...r.head?.[s] } : null),
+  }));
+  const loops = fixed.map((r, k) => profileLoop(r, hws[k], flags));
+  const corner = loops[0].corner, N = loops[0].pts.length;
+  const at = (k, [o, h]) => [path[k][0] + o * norms[k][0], h, path[k][1] + o * norms[k][1]];
+  const lines = Array.from({ length: N }, (_, i) => loops.map((l, k) => at(k, l.pts[i])));
+  // Außenrichtung des Stücks i → i+1 des Querschnitts in Zeile k (3D); null, wenn es dort keine Länge hat
+  const outDir = (i, k) => {
+    const p = loops[k].pts[i], q = loops[k].pts[(i + 1) % N], dO = q[0] - p[0], dH = q[1] - p[1];
+    if (Math.hypot(dO, dH) < 1e-12) return null;
+    return [dH * norms[k][0], -dO, dH * norms[k][1]];
+  };
+
+  // Flächen je Seite des Querschnitts; ebene Nachbarstücke zusammengefasst
+  const faces = [];
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    let current = null, plane = null;
+    for (let k = 0; k < K; k++) {
+      const d0 = outDir(i, k), d1 = outDir(i, k + 1), dir = d0 && d1 ? d0.map((v, q) => v + d1[q]) : d0 ?? d1;
+      if (!dir) continue;
+      const a = lines[i][k], b = lines[i][k + 1], c = lines[j][k + 1], d = lines[j][k];
+      const tris = quad(a, b, c, d, dir);
+      if (!tris.length) continue;
+      const pl = planeOfTris(tris);
+      if (pl && current && plane && Math.hypot(...pl.n.map((v, q) => v - plane.n[q])) < SAME_NORMAL && Math.abs(pl.off - plane.off) < 1e-7) { current.push(...tris); continue; }
+      if (pl) { faces.push(current = tris); plane = pl; }
+      else { for (const t of tris) faces.push([t]); current = null; plane = null; }
+    }
+  }
+  // Stirnflächen: Fächer um einen Punkt knapp über der Unterkante in der Mitte
+  const tangent = k => { const a = path[Math.max(0, k - 1)], b = path[Math.min(K, k + 1)]; return [b[0] - a[0], 0, b[1] - a[1]]; };
+  const cap = (k, dir) => {
+    const s = shapeRow(fixed[k], hws[k]);
+    const lows = [s.top, ...s.root.filter(r => r && r.a > 0).flatMap(r => [r.base, r.base - r.slope * r.a])].map(h => h - s.bottom);
+    const hub = at(k, [0, s.bottom + Math.min(0.05, ...lows.map(v => v / 2))]);
+    const ring = loops[k].pts.map(p => at(k, p));
+    return ring.flatMap((p, i) => oriented(hub, p, ring[(i + 1) % N], dir));
+  };
+  const caps = [cap(0, tangent(0).map(v => -v)), cap(K, tangent(K))];
+  faces.push(...caps.filter(c => c.length));
+
+  // STEP: je glatter Fläche (zwischen zwei Ecken) und Abschnitt ein Gitter, Stirnflächen wie bei ruledFaces
+  const mapped = lines.map(l => l.map(map));
+  const cornerIdx = corner.flatMap((c, i) => c ? [i] : []);
+  const cuts = ruledCuts(cornerIdx.map(i => mapped[i]));
+  const ruled = [];
+  for (let c = 0; c + 1 < cuts.length; c++) {
+    const a = cuts[c], b = cuts[c + 1], m = Math.floor((a + b) / 2), along = commonParams(cornerIdx.map(i => mapped[i].slice(a, b + 1)));
+    cornerIdx.forEach((from, q) => {
+      const to = cornerIdx[(q + 1) % cornerIdx.length];
+      const idx = [];
+      for (let i = from; ; i = (i + 1) % N) { idx.push(i); if (i === to) break; }
+      // Außenrichtung: Summe über die Stücke dieser Fläche in der mittleren Zeile
+      const dir = idx.slice(0, -1).reduce((s, i) => { const d = outDir(i, m) ?? outDir(i, Math.min(K, m + 1)) ?? [0, 0, 0]; return s.map((v, w) => v + d[w]); }, [0, 0, 0]);
+      const local = idx.map(i => lines[i].slice(a, b + 1));
+      const sign = Math.sign(dot(gridArea(local), dir)) * (flip ? -1 : 1);
+      ruled.push({ grid: idx.map(i => mapped[i].slice(a, b + 1)), sign: sign || 1, along });
+    });
+  }
+  // nicht mehr eben (Seitenrippen an gekrümmter Wand): je Dreieck eine Fläche; corners: jeder Punkt ist eine Ecke (Mittelpunkt
+  // des Fächers, Punkte der Bögen), sonst fänden die Ränder der Gitter keine passenden Kanten
+  for (const tris of caps.filter(t => t.length)) {
+    const m2 = tris.map(tri => { const q = tri.map(map); return flip ? [q[0], q[2], q[1]] : q; });
+    if (flatTriangles(m2)) ruled.push({ triangles: m2 });
+    else for (const tri of m2) ruled.push({ triangles: [tri], corners: true });
+  }
+  return { triangles: faces.flat(), faces, ruled };
 }
 
 /**
@@ -307,12 +508,17 @@ export function arcPosition(path, p) {
   return at;
 }
 
+/** Höhen einer Zeile, die beim Ausdünnen erhalten bleiben sollen: Ober-, Unterkante, Fuß und Höhe der Kehlen, Kopfhöhe. */
+export const rowValues = r => [r.top, r.bottom,
+  ...[0, 1].flatMap(i => [r.root?.[i]?.base ?? r.bottom, r.root?.[i]?.v ?? 0, (r.root?.[i]?.slope ?? 0) * (r.root?.[i]?.a ?? 0), r.head?.[i]?.b ?? 0])];   // immer gleich lang
+
 /**
  * Rippenstück ausdünnen (Douglas-Peucker): ein Punkt entfällt, wenn der Weg ohne ihn im Grundriss höchstens SIMPLIFY_PLAN und
  * Ober-/Unterkante höchstens SIMPLIFY_HEIGHT abweichen. Weniger Flächen je Körper – OpenCascade braucht beim Vereinen
  * (STEP) je Fläche spürbar Zeit (Querrippe mit 181 Punkten: 185 s), die Form bleibt auf 0,2 mm gleich (die Einbettung in die Wand ist ein Vielfaches).
  */
 export function simplifyPlate(path, rows, planTol = SIMPLIFY_PLAN, heightTol = SIMPLIFY_HEIGHT) {
+  if (rows.some(r => r.root?.some(x => x?.a > 0))) { heightTol = Math.min(heightTol, SIMPLIFY_ROOT); planTol = Math.min(planTol, SIMPLIFY_ROOT_PLAN); }
   const keep = new Array(path.length).fill(false);
   keep[0] = keep[path.length - 1] = true;
   const stack = [[0, path.length - 1]];
@@ -324,9 +530,11 @@ export function simplifyPlate(path, rows, planTol = SIMPLIFY_PLAN, heightTol = S
     for (let k = a + 1; k < b; k++) {
       const u = Math.min(1, Math.max(0, ((path[k][0] - ax) * dx + (path[k][1] - az) * dz) / len2));
       const plan = Math.hypot(ax + u * dx - path[k][0], az + u * dz - path[k][1]);
-      // Höhen linear über die Lauflänge zwischen a und b (genähert über die Projektion)
-      const top = rows[a].top + (rows[b].top - rows[a].top) * u, bottom = rows[a].bottom + (rows[b].bottom - rows[a].bottom) * u;
-      const err = Math.max(plan / planTol, Math.abs(top - rows[k].top) / heightTol, Math.abs(bottom - rows[k].bottom) / heightTol);
+      // Höhen linear über die Lauflänge zwischen a und b (genähert über die Projektion); mit verrundeten Kanten auch Fuß und
+      // Höhe der Kehlen und die Höhe der Kopfrundung
+      const va = rowValues(rows[a]), vb = rowValues(rows[b]), vk = rowValues(rows[k]);
+      let err = plan / planTol;
+      for (let q = 0; q < vk.length; q++) err = Math.max(err, Math.abs(va[q] + (vb[q] - va[q]) * u - vk[q]) / heightTol);
       if (err > worst) { worst = err; at = k; }
     }
     if (worst > 1) { keep[at] = true; stack.push([a, at], [at, b]); }

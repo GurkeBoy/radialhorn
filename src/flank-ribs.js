@@ -19,7 +19,7 @@
 // Koordinaten wie horn-mesh.js: [x, h, z]; Kontur der rechten Seite [[x, z], …] vom Throat (bzw. Flansch) bis zum
 // Seitenwandende am Mund (shellPlanOutline). Die linke Seite ist das Spiegelbild.
 import { wavefrontAtAxis } from "./horn-math.js";
-import { plateBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape } from "./plate-body.js";
+import { plateBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFade, rowValues, shapeRow } from "./plate-body.js";
 
 export const FLANK_CROSS_MODES = ["own", "deck"];
 
@@ -37,6 +37,9 @@ const MIN_HEIGHT = 0.5;       // so weit muss ein Zylinder mindestens über die 
 const END_SNAP = 1;           // Längsrippen: so nah am Konturende (Mund, Throat) wird das Ende genau auf die Stirnebene gesetzt [mm]
 const ARC_STEP = 0.5;         // Stützstellen im Eckbogen am Ende der Querrippen [mm]
 const ARC_TOL = 0.02;         // … Ausdünnen der Höhen dort höchstens [mm] (sonst sind die Sehnen als Facetten zu sehen)
+const ROOT_STEP = 1;          // … Stützstellen der Längsrippen mit Kehle [mm]
+const ROOT_TOL = 0.01;        // Ausdünnen mit Kehle: Fußlinien (in der Welt) höchstens so weit neben den Stützstellen [mm] – mit 0,2
+                              // standen sie auf der gekrümmten Seitenwand zwischen zwei Stützstellen über der Wand, die Kante wellte sich
 
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 
@@ -151,16 +154,30 @@ function planar(tris) {
 const mirror = p => [-p[0], p[1], p[2]];
 const mirrorRuled = ruled => ruled.map(f => f.grid
   ? { grid: f.grid.map(row => row.map(mirror)), sign: -f.sign }
-  : { triangles: f.triangles.map(([a, b, c]) => [mirror(a), mirror(c), mirror(b)]) });
+  : { triangles: f.triangles.map(([a, b, c]) => [mirror(a), mirror(c), mirror(b)]), ...(f.corners ? { corners: true } : {}) });
 const mirrorFaces = faces => faces.map(f => f.map(([a, b, c]) => [[-a[0], a[1], a[2]], [-c[0], c[1], c[2]], [-b[0], b[1], b[2]]]));
 
 /**
  * Plattenweg in lokalen Koordinaten ausdünnen (Douglas-Peucker), gemessen an der Lage in der Welt: ein Punkt entfällt, wenn
- * die Sehne seiner Nachbarn die abgebildete Unter- und Oberkante um höchstens SIMPLIFY [mm] verfehlt.
+ * die Sehne seiner Nachbarn die abgebildete Unter- und Oberkante um höchstens SIMPLIFY [mm] verfehlt; mit Kehle auch die
+ * Fußlinien der Kehlen (hw: halbe Dicke), dann höchstens ROOT_TOL.
  */
-function simplifyMapped(path, rows, map, tol = SIMPLIFY) {
+function simplifyMapped(path, rows, map, tol = SIMPLIFY, hw = 0) {
   const edge = key => path.map(([a, b], k) => map([a, rows[k][key], b]));
   const lines = [edge("bottom"), edge("top")];
+  if (rows.some(r => r.root?.some(x => x?.a > 0))) {
+    tol = Math.min(tol, ROOT_TOL);
+    const norms = pathNormals(path), shaped = rows.map(r => shapeRow(r, hw));
+    for (const q of [0, 1]) {
+      const foot = path.map(([a, b], k) => {
+        const r = shaped[k].root?.[q];
+        if (!(r?.a > 0)) return null;
+        const o = (q ? 1 : -1) * (hw + r.a);
+        return map([a + o * norms[k][0], r.base, b + o * norms[k][1]]);
+      });
+      if (foot.every(Boolean)) lines.push(foot);
+    }
+  }
   const keep = new Array(path.length).fill(false);
   keep[0] = keep[path.length - 1] = true;
   const stack = [[0, path.length - 1]];
@@ -168,8 +185,12 @@ function simplifyMapped(path, rows, map, tol = SIMPLIFY) {
     const [a, b] = stack.pop();
     if (b - a < 2) continue;
     let worst = -1, at = -1;
+    const shaped = rows[a].root || rows[a].head, va = rowValues(rows[a]), vb = rowValues(rows[b]), span = path[b][1] - path[a][1] || 1;
     for (let k = a + 1; k < b; k++) {
-      const err = Math.max(...lines.map(line => chordDistance(line[a], line[b], line[k])));
+      let err = Math.max(...lines.map(line => chordDistance(line[a], line[b], line[k])));
+      // verrundete Kanten: Fuß und Höhe der Kehlen, Kopfhöhe linear über die Lauflänge
+      const u = (path[k][1] - path[a][1]) / span, vk = rowValues(rows[k]);
+      if (shaped) for (let q = 2; q < vk.length; q++) err = Math.max(err, Math.abs(va[q] + (vb[q] - va[q]) * u - vk[q]));
       if (err > worst) { worst = err; at = k; }
     }
     if (worst > tol) { keep[at] = true; stack.push([a, at], [at, b]); }
@@ -187,9 +208,10 @@ function chordDistance(a, b, p) {
 /** Eingebettetes Volumen einer Platte: je Stück Dicke × (Wand − Unterkante) × Länge, Trapez [mm³]. */
 function embedded(path, rows, t) {
   let v = 0;
+  const width = r => t + (r.root ?? []).reduce((s, x) => s + (x?.a ?? 0), 0);   // mit Kehlen breiter
   for (let k = 0; k + 1 < path.length; k++) {
     const len = Math.hypot(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1]);
-    v += t * len * (Math.max(0, rows[k].w - rows[k].bottom) + Math.max(0, rows[k + 1].w - rows[k + 1].bottom)) / 2;
+    v += len * (width(rows[k]) * Math.max(0, rows[k].w - rows[k].bottom) + width(rows[k + 1]) * Math.max(0, rows[k + 1].w - rows[k + 1].bottom)) / 2;
   }
   return v;
 }
@@ -199,7 +221,8 @@ function embedded(path, rows, t) {
  * @param flank   resolveFlankRibs-Ergebnis
  * @param probe   Höhenabfrage des Außenkörpers (heightIndex)
  * @param wall    Wandstärke [mm]
- * @param o       { thickness, embed, cap (Bauhöhe oder null), edgeRound (z ↦ Radius der äußeren Längskante, sonst gemessen) };
+ * @param o       { thickness, embed, cap (Bauhöhe oder null), edgeRound (z ↦ Radius der äußeren Längskante, sonst gemessen),
+ *                 edges ({ head, root }: Kopfradius und Kehle [mm], wie auf dem Deckel) };
  *                 Rampen und Zylinder aus flank (ramps, bosses).
  *                 Verbundene Querrippen baut wall-ribs.js als Ring (die Deckelrippe läuft die Seite hinunter).
  * @returns {{ surfaces, count, volume, overlap, bosses, droppedBosses, limitedBores, cylinders }}  volume: Rauminhalt der Körper;
@@ -210,6 +233,14 @@ export function flankRibBodies(flank, probe, wall, o) {
   const out = { surfaces: [], count: 0, volume: 0, overlap: 0, bosses: 0, droppedBosses: 0, limitedBores: 0, cylinders: [] };
   if (!flank || !(wall > 0)) return out;
   const t = o.thickness, e = o.embed, Hs = flank.height, frame = frameOf(flank.outline);
+  // verrundete Kanten: Kehle an der Wand, Rundung am Kopf (außen); Zeilen in lokalen Koordinaten, Höhe = Abstand von der Wand
+  const rW = o.edges?.root > 0 ? o.edges.root : 0, rK = o.edges?.head > 0 ? Math.min(o.edges.head, t / 2) : 0, dip = Math.min(ROOT_DIP, e / 2);
+  const fadeLen = Math.max(1, 1.5 * rW);
+  // flanks: Wand an den Flanken (links, rechts) – die Kehle liegt an der zwischen Flanke und Fuß geneigten Wand tangential an
+  const edgesOf = (feet, f, flanks) => ({
+    ...(rK > 0 ? { head: [{ a: rK, b: rK }, { a: rK, b: rK }] } : {}),
+    ...(rW > 0 ? { root: feet.map((w, s) => ({ a: rW, v: rW * f, base: w - dip, slope: (w - flanks[s]) / rW })) } : {}),
+  });
   const has = (p, y) => { const hs = probe(p[0], p[1]); return !!hs && (y >= 0 ? hs.top >= y : hs.bottom <= y); };
   // Lage der Wand auf der Höhe y entlang der Normalen (0 = Kontur bei h = 0): äußerste Stelle mit Schale auf dieser Höhe
   const wallAt = (P, N, y) => {
@@ -302,7 +333,8 @@ export function flankRibBodies(flank, probe, wall, o) {
   if (flank.long) {
     const { from, to } = flank.long, len = to - from;
     const ramp = flank.ramps?.long ?? { start: 0, end: 0, through: false };
-    const m = Math.max(2, Math.ceil(len / STEP));
+    // mit Kehle dichter: die Fußlinie folgt der gekrümmten Wand (mit 4 mm stand sie zwischen den Stützstellen bis 0,08 mm ab)
+    const m = Math.max(2, Math.ceil(len / (rW > 0 ? ROOT_STEP : STEP)));
     // gebogene Rampe: an den Enden dicht (ARC_STEP), auch an den Zylindern (Rampe endet dort)
     const curvedLong = ramp.shape !== "linear" && (ramp.start > 0 || ramp.end > 0);
     const rampLen = Math.max(ramp.start, ramp.end);
@@ -324,6 +356,8 @@ export function flankRibBodies(flank, probe, wall, o) {
         for (const [a, b] of cuts) { if (b <= sv + 1e-6) lo = Math.max(lo, b); if (a >= sv - 1e-6) hi = Math.min(hi, a); }
         return [lo, hi];
       };
+      // Kehle: in Zylinder hinein flach (Abstand entlang der Rippe vor dem Mantel)
+      const fadeOf = sv => built.filter(b => b.long === ri).reduce((m, b) => Math.min(m, rootFade(Math.abs(sv - b.s) - b.d / 2, fadeLen)), 1);
       const rowAt = (sv, pieceOf = sv) => {
         if (inCut(sv)) return null;
         const { P, N, T } = frame(sv), dk = deckAt(P, N, T), ly = dk && longY(dk, f);
@@ -331,8 +365,10 @@ export function flankRibBodies(flank, probe, wall, o) {
         const y = ly.y;
         const ws = [y, y - t / 2, y + t / 2].map(yy => wallAt(P, N, yy));
         if (ws.some(w => w === null)) return null;
+        // Fuß der Kehlen (links = −y, rechts = +y); über die Deckelkante hinaus: Wand an der Rippe
+        const feet = rW > 0 ? [y - t / 2 - rW, y + t / 2 + rW].map(yy => wallAt(P, N, yy) ?? ws[0]) : [];
         const [lo, hi] = piece(pieceOf), factor = pieceRamp(ramp, from, to, lo, hi, [true, true])(sv);
-        return { y, w: ws[0], bottom: Math.min(...ws) - e, top: Math.max(ws[0] + Hs * factor, Math.max(...ws) + 1e-3) };
+        return { y, w: ws[0], bottom: Math.min(...ws, ...feet) - e, top: Math.max(ws[0] + Hs * factor, Math.max(...ws) + 1e-3), ...edgesOf(feet, fadeOf(sv), [ws[1], ws[2]]) };
       };
       const rows = stations.map(sv => rowAt(sv));
       // Übergänge ohne Zylinder (Mund, Throat, Wand zu Ende) genau suchen: an der letzten Stützstelle direkt auf der Stirnfläche
@@ -365,7 +401,7 @@ export function flankRibBodies(flank, probe, wall, o) {
         if (path.length < 2 || path.at(-1)[1] - path[0][1] < MIN_RUN) continue;
         // ausdünnen in Weltkoordinaten: in Wandkoordinaten (Höhe × Lauflänge) ist der Weg fast gerade, die Abbildung auf die
         // gekrümmte Kontur aber nicht – ausgedünnt vor der Abbildung blieb eine Sehne quer durch die Luft
-        const kept = simplifyMapped(path, pr, map, curvedLong ? ARC_TOL : SIMPLIFY);
+        const kept = simplifyMapped(path, pr, map, curvedLong ? ARC_TOL : SIMPLIFY, t / 2);
         const { faces, ruled } = plateBody(kept.path, kept.path.map(() => t), kept.rows, { map, flip });
         push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled);
       }
@@ -379,7 +415,15 @@ export function flankRibBodies(flank, probe, wall, o) {
     if (!dk) continue;
     const W = wallAt(P, N, 0) ?? 0;
     const across = [-t / 2, 0, t / 2].map(a => [P[0] + a * T[0], P[1] + a * T[1]]);
-    const inner = y => { const ws = across.map(p => wallAt(p, N, y)); return ws.some(w => w === null) ? null : { w: ws[1], bottom: Math.min(...ws) - e }; };
+    const feetAt = rW > 0 ? [-t / 2 - rW, t / 2 + rW].map(a => [P[0] + a * T[0], P[1] + a * T[1]]) : [];
+    // Kehle: in Zylinder hinein flach
+    const fadeOf = y => built.filter(b => b.cross === c.id).reduce((m, b) => Math.min(m, rootFade(Math.abs(y - b.yc) - b.d / 2, fadeLen)), 1);
+    const inner = y => {
+      const ws = across.map(p => wallAt(p, N, y));
+      if (ws.some(w => w === null)) return null;
+      const feet = feetAt.map(p => wallAt(p, N, y) ?? ws[1]);
+      return { w: ws[1], bottom: Math.min(...ws, ...feet) - e, ...edgesOf(feet, fadeOf(y), [ws[0], ws[2]]) };
+    };
     // Ende oben (sign +1) bzw. unten (−1): Zeilen von der Wand nach außen, |y| steigend. Am freien Ende folgt die Außenkante
     // der Kantenrundung der Schale (Radius re), um Hs nach außen versetzt: ein Bogen mit Ro = re + Eckradius, der bündig auf
     // Höhe des Deckels in die Wand läuft (wie der Ring ohne Deckelrippe darüber)
@@ -401,7 +445,7 @@ export function flankRibBodies(flank, probe, wall, o) {
           if (lo - Math.abs(rows.at(-1).y) > 0.05) { y = lo; r = inner(sign * y); }
         }
         if (!r) break;
-        rows.push({ y: sign * y, w: r.w, bottom: r.bottom, top: Math.max(outer(y), r.w + 1e-3) });
+        rows.push({ ...r, y: sign * y, top: Math.max(outer(y), r.w + 1e-3) });
         if (y >= Y - END_GAP) break;
       }
       return rows;
@@ -412,7 +456,7 @@ export function flankRibBodies(flank, probe, wall, o) {
     // Zylinder auf dieser Rippe: Zeilen im Schnitt entfallen, an seinen Grenzen eigene Zeilen
     const cuts = built.filter(b => b.cross === c.id).map(b => [b.yc - b.rc, b.yc + b.rc]).sort((a, b) => a[0] - b[0]);
     for (const [a, b] of cuts) {
-      const edge = [a, b].flatMap(y => { const r = inner(y); return r ? [{ y, w: r.w, bottom: r.bottom, top: W + Hs, cut: true }] : []; });
+      const edge = [a, b].flatMap(y => { const r = inner(y); return r ? [{ ...r, y, top: W + Hs, cut: true }] : []; });
       rows = [...rows.filter(r => r.y <= a - 1e-6 || r.y >= b + 1e-6), ...edge].sort((p, q) => p.y - q.y);
     }
     const free = [!c.connect.bottom, !c.connect.top];

@@ -31,6 +31,29 @@ function partsOf(oc, shape, type) {
   return parts;
 }
 
+// Toleranz der Vereinigung [mm]: Kehlen setzen fast tangential auf, ihre Füße liegen nur Zehntel unter der Fläche – exakt
+// geschnitten entstanden dort je nach Lage ungültige Körper oder abgetrennte Stücke
+const FUZZY = 1e-3;
+
+/** Zwei Formen vereinen (mit Toleranz FUZZY); null, wenn OpenCascade scheitert. */
+function fuseTwo(oc, shape, tool) {
+  const args = new oc.NCollection_List_TopoDS_Shape(), tools = new oc.NCollection_List_TopoDS_Shape();
+  args.Append(shape);
+  tools.Append(tool);
+  const op = new oc.BRepAlgoAPI_Fuse();
+  try {
+    op.SetArguments(args);
+    op.SetTools(tools);
+    if (FUZZY > 0) op.SetFuzzyValue(FUZZY);
+    op.Build(new oc.Message_ProgressRange());
+    return op.IsDone() && !op.HasErrors() ? op.Shape() : null;
+  } finally {
+    op.delete();
+    args.delete();
+    tools.delete();
+  }
+}
+
 /** Form → Binärdaten (BinTools, verlustfrei) und zurück, zur Übergabe zwischen OpenCascade-Instanzen. */
 function saveShape(oc, shape) {
   oc.BinTools.Write(shape, "/shape.bin", new oc.Message_ProgressRange());
@@ -90,10 +113,8 @@ export async function fuseStepBodies(openOC, stepText, fileName = "horn.step", o
     let shape = loadShape(oc, fused);
     for (const bytes of tools.slice(a, a + chunk)) {
       const tool = loadShape(oc, bytes);
-      const op = new oc.BRepAlgoAPI_Fuse(shape, tool, new oc.Message_ProgressRange());
-      if (!op.IsDone() || op.HasErrors()) throw new Error(`Vereinigung von Körper ${done + 2} fehlgeschlagen`);
-      const next = op.Shape();
-      op.delete();
+      const next = fuseTwo(oc, shape, tool);
+      if (!next) throw new Error(`Vereinigung von Körper ${done + 2} fehlgeschlagen`);
       tool.delete();
       shape.delete();
       shape = next;

@@ -37,6 +37,22 @@ function Ramps({ kind, v, set, max, hasBosses, t }) {
 }
 
 /**
+ * Verrundete Kanten einer Rippenart (kind "Long" | "Cross" | "Flank": Schlüssel wallRib<kind>HeadR / RootR): Kopfradius bis zur
+ * halben Dicke (vollrund) und Kehle zur Wand. Querrippen und Seiten wahlweise wie die Längsrippen (wallRib<kind>EdgesLikeLong).
+ */
+function Edges({ kind, v, set, t }) {
+  const like = kind !== "Long" && v.wallRibLongOn ? v[`wallRib${kind}EdgesLikeLong`] : false;
+  const headMax = v.wallRibThickness / 2;
+  return <Group title={t("wallRibs.edges")} info={t("wallRibs.edgesInfo")}>
+    {kind !== "Long" && v.wallRibLongOn && <Toggle label={t("wallRibs.edgesLikeLong")} checked={like} onChange={set[`wallRib${kind}EdgesLikeLong`]} />}
+    {!like && <>
+      <Slider label={t(v[`wallRib${kind}HeadR`] >= headMax ? "wallRibs.headRFull" : "wallRibs.headR")} value={clamp(v[`wallRib${kind}HeadR`], 0, headMax)} min={0} max={headMax} step={0.25} unit="mm" onChange={set[`wallRib${kind}HeadR`]} />
+      <Slider label={t("wallRibs.rootR")} value={v[`wallRib${kind}RootR`]} min={0} max={20} step={0.5} unit="mm" onChange={set[`wallRib${kind}RootR`]} />
+    </>}
+  </Group>;
+}
+
+/**
  * Karte „Wandrippen“ (wall-ribs.js): Längs- und Querrippen auf Deckel und Boden, Abzweige und Zylinder an Knoten.
  * @param v        Entwurfswerte (designValues)
  * @param set      Setter je Entwurfswert
@@ -94,6 +110,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
                 {ribs?.split?.inflections?.length > 0 && <Note>{t("wallRibs.splitInflection", { ribs: ribs.split.inflections.join(", ") })}</Note>}
               </>}
               <Ramps kind="Long" v={v} set={set} max={rampMax} hasBosses={hasBosses} t={t} />
+              <Edges kind="Long" v={v} set={set} t={t} />
             </>}
           </Group>
 
@@ -123,6 +140,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
               <SegmentedButtons options={WALL_RIB_CROSS_SPANS} labels={{ wall: t("wallRibs.span.wall"), ribs: t("wallRibs.span.ribs") }} value={v.wallRibCrossSpan} onChange={set.wallRibCrossSpan} />
             </>}
             {(v.wallRibCrossOn || nodes.length > 0) && <Ramps kind="Cross" v={v} set={set} max={rampMax} hasBosses={hasBosses} t={t} />}
+            {(v.wallRibCrossOn || nodes.length > 0) && <Edges kind="Cross" v={v} set={set} t={t} />}
           </Group>
 
           <Group title={t("wallRibs.flank")} info={t("wallRibs.flankInfo")}>
@@ -167,6 +185,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
               <Toggle label={t("wallRibs.connect")} checked={v.wallRibConnectOn} onChange={set.wallRibConnectOn} info={t("wallRibs.connectInfo")} />
               {v.wallRibConnectOn && v.wallRibCrossSpan !== "wall" && <Note>{t("wallRibs.connectNeedsWall")}</Note>}
             </>}
+            {(v.wallRibFlankLongOn || v.wallRibFlankCrossOn) && <Edges kind="Flank" v={v} set={set} t={t} />}
             {/* Eckradius: an der Kante der verbundenen Querrippen und am freien Ende der eigenständigen seitlichen Querrippen */}
             {(v.wallRibFlankCrossOn || (v.wallRibCrossOn && v.wallRibConnectOn && v.wallRibCrossSpan === "wall")) && (() => {
               const rMax = Math.max(0.5, v.wallRibFlankHeight);

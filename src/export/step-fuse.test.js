@@ -2,7 +2,7 @@
  * Rippen und Horn im STEP zu einem Körper vereinen (step-fuse.js) mit OpenCascade als WebAssembly: ein gültiger Körper,
  * Volumen zwischen Horn und Summe, ohne Rippen keine Änderung, defekte Eingabe wirft.
  */
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import initOC from "replicad-opencascadejs";
 import { solveHorn, makeProfile, createHornMath, entrancePoints, linearWallPoints } from "../horn-math.js";
 import { flangeLayout, shellPlanOutline } from "../horn-mesh.js";
@@ -23,8 +23,10 @@ const stepOf = (flange) => {
 };
 
 let oc;
-beforeAll(async () => { oc = await initOC(); });
-const openOC = async () => oc;   // dieselbe Instanz genügt für die kleinen Fälle
+// je Test eine frische Instanz (der Wasm-Speicher wächst und gibt nicht frei: nach den großen Ring-Vereinigungen liefen die
+// folgenden Tests über); innerhalb eines Tests genügt sie
+beforeEach(async () => { oc = await initOC(); });
+const openOC = async () => oc;
 
 /** Körper und Rauminhalte einer STEP-Datei, gelesen mit OpenCascade. */
 function bodiesOf(step) {
@@ -81,11 +83,26 @@ describe("fuseStepBodies", () => {
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
-    expect(after.volumes[0] / volume).toBeCloseTo(1, 9);                      // beim Einlesen bis auf Rundung gleich
+    expect(after.volumes[0] / volume).toBeCloseTo(1, 7);                      // beim Einlesen bis auf Rundung gleich (Toleranz FUZZY)
     expect(volume).toBeGreaterThan(horn);                                     // Rippen ragen aus der Wand
     expect(volume).toBeLessThan(sum);                                         // …und stecken zum Teil darin
     expect(fused).toMatch(/FILE_NAME\('vereint\.step'/);
   });
+
+  it("verrundete Stützrippen (Kopf vollrund, Kehle zu Platte und Wand, verjüngt): vereint ein gültiger Körper, Volumen wie das Netz", async () => {
+    const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
+    const layout = flangeLayout(s, RT, profile, null, WALL, { ...FLANGE, ribs: { thickness: 4, length: 30, end: { rim: 2, tip: 3 }, edges: { head: 2, root: 3 } } }, 0, null);
+    const step = hornStep({ s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: layout }, { fileName: "r.step" });
+    const before = bodiesOf(step);
+    expect(before.valid).toBe(true);
+    expect(before.volumes).toHaveLength(5);
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "r.step");
+    const after = bodiesOf(fused);
+    expect(after.volumes).toHaveLength(1);
+    expect(after.valid).toBe(true);
+    const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, flange: layout });
+    expect(volume / mesh.shell).toBeCloseTo(1, 2);
+  }, 600000);
 
   it("Wandrippen mit Teilung, Querrippe, Abzweigen und Zylinder: getrennte Körper, vereint ein gültiger Körper, Volumen wie das Netz", async () => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
@@ -126,6 +143,48 @@ describe("fuseStepBodies", () => {
     expect(after.volumes).toHaveLength(1);
     expect(after.valid).toBe(true);
     const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, wallRibs });
+    expect(volume / mesh.shell).toBeCloseTo(1, 2);
+  }, 600000);
+
+  it("verrundete Wandrippen (Kehle, Kopf; Rampe, Abzweig, Zylinder): vereint ein gültiger Körper, Volumen wie das Netz", async () => {
+    const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
+    const wallRibs = resolveWallRibs(s, {
+      side: "top", thickness: 4, height: 12, cap: null,
+      long: { count: 1, start: { mode: "z", value: 150 }, end: { mode: "mouth" }, split: null },
+      cross: null, ramps: { long: { start: 20, end: 0 }, cross: { start: 0, end: 15 } },
+      edges: { long: { head: 1.5, root: 3 }, cross: { head: 2, root: 2 } },
+      nodes: [{ rib: "L1", s: 110, spokes: [{ angle: 70, length: 30 }], mirror: false, boss: { d: 12, h: 14, bore: 5.6, depth: 8 } }],
+    }, shellPlanOutline(s, RT, WALL, 0), 0);
+    const design = { s, rt: RT, profile, fillet: null, wall: WALL, edgeR: 0, morph: null, flange: null, wallRibs };
+    const step = hornStep(design, { fileName: "r.step" });
+    const before = bodiesOf(step);
+    expect(before.valid).toBe(true);
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "r.step");
+    const after = bodiesOf(fused);
+    expect(after.volumes).toHaveLength(1);
+    expect(after.valid).toBe(true);
+    const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, wallRibs });
+    expect(volume / mesh.shell).toBeCloseTo(1, 2);
+  }, 600000);
+
+  // Kantenradius 0 (gemessen), 5 und 10 (Rundung genau als Kreis): exakt vereint scheiterten je nach Radius andere
+  it.each([0, 5, 10])("verrundete seitliche Rippen und Ring über die Kante (Kantenradius %i): vereint ein gültiger Körper", async edgeR => {
+    const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
+    const wallRibs = resolveWallRibs(s, {
+      side: "top", thickness: 4, height: 12, cap: null, long: null, nodes: [],
+      cross: { count: 1, from: 260, to: 260, span: "wall" }, edges: { cross: { head: 1.5, root: 2.5 }, flank: { head: 1, root: 2 } },
+      flank: { height: 10, corner: 5, connect: true, long: { count: 1, start: { mode: "z", value: 200 }, end: { mode: "mouth" } }, cross: null },
+    }, shellPlanOutline(s, RT, WALL, 0), 0);
+    const design = { s, rt: RT, profile, fillet: null, wall: WALL, edgeR, morph: null, flange: null, wallRibs };
+    const step = hornStep(design, { fileName: "rf.step" });
+    const before = bodiesOf(step);
+    expect(before.valid).toBe(true);
+    expect(before.volumes.length).toBe(8);   // Horn, Ring in fünf Stücken (je Seite Seiten- und Eckstück, Deckel), je Seite eine Längsrippe
+    const { step: fused, volume } = await fuseStepBodies(openOC, step, "rf.step");
+    const after = bodiesOf(fused);
+    expect(after.volumes).toHaveLength(1);
+    expect(after.valid).toBe(true);
+    const mesh = computeVolumes({ s, rt: RT, hMouth: H, curve: "exponential", hypexT: 0.5, fillet: null, wall: WALL, edgeR, wallRibs });
     expect(volume / mesh.shell).toBeCloseTo(1, 2);
   }, 600000);
 

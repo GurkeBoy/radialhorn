@@ -10,7 +10,11 @@
 // dieser Überlapp wird im Volumen herausgerechnet (overlap).
 //
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
-import { ruledCuts, gridArea, commonParams } from "./plate-body.js";
+//
+// Mit verrundeten Kanten (Kopf an der Schräge, Kehlen zu Platte und Wand) entsteht die Rippe stattdessen als Profilkörper
+// (plate-body.js) entlang der Schräge: je Station ein Querschnitt senkrecht zur Schräge, oben die Kopfrundung, unten die
+// Kehle dort, wo die Normale auf Platte oder Wand trifft (roundedRib).
+import { ruledCuts, gridArea, commonParams, plateBody, simplifyPlate, profileTop, ROOT_DIP } from "./plate-body.js";
 
 
 export const RIB_SAMPLES = 24;          // Schnittebenen entlang der Rippe
@@ -158,6 +162,132 @@ export function ribWidth(shape, [rho, z], full) {
   return t ? t.a * rho + t.b * z + t.c : full;
 }
 
+const ROUND_STATION_GAP = 0.05;   // Stationen entlang der Schräge: näher beieinander fallen zusammen [mm]
+const ROUND_MIN_DEPTH = 0.2;      // Stationen an der Spitze (in der Wand) entfallen, wo die Rippe dünner ist als das [mm]
+const ROUND_SLANT_MAX = 4;        // Kehle schräg zum Querschnitt: Höhe höchstens das 4-Fache des Radius
+const ROUND_STEP = 0.5;           // Stationen entlang der Schräge höchstens so weit auseinander [mm]
+const ROUND_FOOT_GAP = 0.05;      // Kehlenfuß mindestens so weit über der Unterkante [mm]
+
+/**
+ * Stützrippe mit verrundeten Kanten als Profilkörper entlang der Schräge E → T (Flanschrand → Spitze in der Wand).
+ *
+ * Rippenebene in (ρ, z); u: Richtung der Schräge, m: ihre Normale nach außen. Station s: Punkt H = E + s·u; der Querschnitt
+ * (Profil aus plate-body.js, Höhe h = −Tiefe entlang m, oben die Schräge h = 0) reicht bis zur Unterkante der Rippe (Boden in
+ * der Platte bzw. eingebettete Innenkante, erster Treffer der Geraden H − d·m). Die Kehle sitzt, wo diese Gerade die Platten-
+ * bzw. Wandfläche trifft (je Seite die Wand im Abstand der Kehlenfüße); ihre Höhe entlang m ist r / cos(Winkel zur Fläche)
+ * – der Schnitt einer Kreiskehle längs der Kante. Wird die Rippe zur Spitze bzw. zum Rand niedriger, wird die Kehle flacher,
+ * die Kopfrundung bleibt (sie taucht in Platte und Wand ein).
+ *
+ * Abbildung in die Welt (toWorld): Quer o um die Verjüngung skaliert (|o| ≤ halbe Dicke), Kehlen außen daneben unverändert
+ * breit. Die Seitenflächen bleiben eben.
+ * @returns {{ faces, ruled, overlap } | null}  overlap: Rauminhalt in Platte und Wand [mm³]
+ */
+function roundedRib({ phi, E, T, deep, zb, th, levels, walls, w, taper, rK, rW }) {
+  const c = Math.cos(phi), sn = Math.sin(phi), hw = w / 2, K = levels.length - 1;
+  const L = Math.hypot(T[0] - E[0], T[1] - E[1]);
+  if (!(L > 1)) return null;
+  const u = [(T[0] - E[0]) / L, (T[1] - E[1]) / L];
+  let m = [u[1], -u[0]];
+  if (m[0] * (deep[0][0] - E[0]) + m[1] * (deep[0][1] - E[1]) > 0) m = [-m[0], -m[1]];
+  const H = s => [E[0] + s * u[0], E[1] + s * u[1]];
+  const at = (s, h) => [E[0] + s * u[0] + h * m[0], E[1] + s * u[1] + h * m[1]];
+
+  // erster Treffer der Geraden P − d·m (d > 0) auf dem Linienzug; f = 1 / cos(Winkel zwischen m und Flächennormale)
+  const hit = (P, line) => {
+    let best = null;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], e = [line[i + 1][0] - a[0], line[i + 1][1] - a[1]], g = [a[0] - P[0], a[1] - P[1]];
+      const det = m[0] * e[1] - m[1] * e[0];                   // det[−m, −e]
+      if (Math.abs(det) < 1e-12) continue;
+      const d = (g[1] * e[0] - g[0] * e[1]) / det, t = (m[1] * g[0] - m[0] * g[1]) / det;
+      if (t < -1e-9 || t > 1 + 1e-9 || !(d > 1e-9) || (best && d >= best.d)) continue;
+      const cos = Math.abs(m[0] * -e[1] + m[1] * e[0]) / Math.hypot(...e);
+      best = { d, f: 1 / Math.max(cos, 1 / ROUND_SLANT_MAX) };
+    }
+    return best;
+  };
+  const far = E[0] + 50;
+  const bottomLine = [[far, zb], [deep[0][0], zb], ...deep, T];   // T: Spitze der Schräge, auf Höhe des letzten Punkts
+  const surfaceLine = reach => {
+    const top = [reach[K] + 10 * (reach[K] - reach[K - 1]), levels[K] + 10 * (levels[K] - levels[K - 1])];
+    return [[far, th], [reach[0], th], ...reach.map((r, k) => [r, levels[k]]), top];
+  };
+  const reachAt = (reach, z) => {
+    if (z <= levels[0]) return reach[0];
+    for (let k = 1; k <= K; k++) if (z <= levels[k]) return reach[k - 1] + (reach[k] - reach[k - 1]) * (z - levels[k - 1]) / (levels[k] - levels[k - 1]);
+    return reach[K];
+  };
+  const lines = walls.map(({ reach }) => surfaceLine(reach)), last = walls.length - 1;
+  // Tiefe der Fläche (Platte/Wand) unter H; 0, wenn H schon in der Wand liegt (Spitze)
+  const surface = (P, reach, line) => {
+    if (P[0] < reachAt(reach, P[1])) return { d: 0, f: hit(P, line)?.f ?? 1 };
+    return hit(P, line) ?? { d: 0, f: 1 };
+  };
+
+  const proj = p => (p[0] - E[0]) * u[0] + (p[1] - E[1]) * u[1];
+  // Stationen: alle Knicke der Linienzüge (Projektion auf u) und gleichmäßig dazwischen (Kehle und Kopf ändern sich nicht
+  // linear: flacher werden, Wechsel Platte ↔ Wand); simplifyPlate dünnt danach aus
+  const even = Array.from({ length: Math.ceil(L / ROUND_STEP) + 1 }, (_, k) => Math.min(L, k * ROUND_STEP));
+  const raw = [...even, L, ...[bottomLine, lines[0], lines[last]].flat().map(proj)].filter(s => s >= 0 && s <= L).sort((a, b) => a - b);
+  const stations = raw.filter((s, i) => i === 0 || s - raw[i - 1] > ROUND_STATION_GAP);
+
+  const path = [], rows = [], info = [];
+  for (const s of stations) {
+    const P = H(s), b = hit(P, bottomLine);
+    if (!b || b.d < ROUND_MIN_DEPTH) continue;
+    const depth = walls.map(({ reach }, j) => surface(P, reach, lines[j]));
+    const side = i => {
+      const sf = depth[i ? last : 0], vFull = rW * sf.f, avail = sf.d;
+      const v = avail >= vFull + rK ? vFull : vFull * Math.max(0, avail) / (vFull + rK);
+      // Fuß unter der Fläche und unter Kehle + Kopf, aber über der Unterkante (sonst entartet die Stirnfläche)
+      return { a: rW, v, base: Math.max(Math.min(-(sf.d + ROOT_DIP * sf.f), -(v + rK)), -b.d + ROUND_FOOT_GAP) };
+    };
+    const row = { top: 0, bottom: -b.d };
+    if (rW > 0) row.root = [side(0), side(1)];
+    if (rK > 0) row.head = [{ a: rK, b: rK }, { a: rK, b: rK }];
+    path.push([s, 0]); rows.push(row);
+    info.push({ s, depth: depth.map(q => q.d) });
+  }
+  if (rows.length < 2) return null;
+
+  // lokal [s, h, −o] (plateBody: Weg entlang x, Normale −z) → Welt
+  const scale = P => taper ? ribWidth({ taper }, P, w) / w : 1;
+  const toWorld = ([x, h, zz]) => {
+    const o = -zz, P = at(x, h), k = scale(P), ao = Math.abs(o);
+    const q = ao <= hw ? o * k : Math.sign(o) * (ao - hw + hw * k);
+    return [P[0] * c - q * sn, P[0] * sn + q * c, P[1]];
+  };
+  // Orientierung: Spatprodukt der Bilder der lokalen Achsen (s → u, h → m, z → −V)
+  const ex = [u[0] * c, u[0] * sn, u[1]], ey = [m[0] * c, m[0] * sn, m[1]], ez = [sn, -c, 0];
+  const flip = ex[0] * (ey[1] * ez[2] - ey[2] * ez[1]) - ex[1] * (ey[0] * ez[2] - ey[2] * ez[0]) + ex[2] * (ey[0] * ez[1] - ey[1] * ez[0]) < 0;
+
+  const thin = simplifyPlate(path, rows);
+  const body = plateBody(thin.path, thin.path.map(() => w), thin.rows, { map: toWorld, flip });
+  const faces = body.faces.map(f => f.map(tri => { const q = tri.map(toWorld); return flip ? [q[0], q[2], q[1]] : q; }));
+
+  // Überlapp: je Station der Querschnitt unter der Fläche (Tiefe der Fläche quer linear zwischen den gemessenen Abständen),
+  // quer numerisch über profileTop; der Kern um die Verjüngung skaliert
+  const N = 48, span = hw + rW;
+  const surfaceAt = (depth, o) => {
+    if (o <= walls[0].o) return depth[0];
+    for (let j = 1; j <= last; j++) if (o <= walls[j].o) return depth[j - 1] + (depth[j] - depth[j - 1]) * (o - walls[j - 1].o) / (walls[j].o - walls[j - 1].o);
+    return depth[last];
+  };
+  const area = (row, { s, depth }) => {
+    const k = scale(at(s, (row.bottom - surfaceAt(depth, 0)) / 2));
+    let A = 0;
+    for (let j = 0; j < N; j++) {
+      const o = -span + (j + 0.5) * 2 * span / N, top = profileTop(row, hw, o);
+      if (top === null) continue;
+      A += Math.max(0, Math.min(top, -surfaceAt(depth, o)) - row.bottom) * (Math.abs(o) <= hw ? k : 1);
+    }
+    return A * 2 * span / N;
+  };
+  let overlap = 0;
+  for (let i = 0; i + 1 < rows.length; i++) overlap += (info[i + 1].s - info[i].s) * (area(rows[i], info[i]) + area(rows[i + 1], info[i + 1])) / 2;
+  return { faces, ruled: body.ruled, overlap };
+}
+
 /**
  * Rippen zu einem aufgelösten Flansch.
  * @param surfaces  Flächen des Außenkörpers der Schale (surfacesOf), ab z = Plattendicke
@@ -181,8 +311,11 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
   const endOf = v => v == null ? w : Math.max(0, Math.min(w, v));
   const wRim = endOf(ribs.end?.rim), wTip = endOf(ribs.end?.tip), tapered = Math.min(wRim, wTip) < w - 1e-9;
 
+  // verrundete Kanten: Kopfradius höchstens die halbe Dicke, Kehle zu Platte und Wand
+  const rK = Math.min(Math.max(0, ribs.edges?.head ?? 0), w / 2), rW = Math.max(0, ribs.edges?.root ?? 0), round = rK > 0 || rW > 0;
+
   const rim = (layout.diameter / 2 - rimRound) * Math.cos(Math.PI / nRim);   // Flanschrand (vor der Verrundung): einbeschriebener Kreis
-  const rEnd = Math.sqrt(Math.max(0, rim ** 2 - (w / 2) ** 2)) - 0.05;
+  const rEnd = Math.sqrt(Math.max(0, rim ** 2 - (w / 2 + rW) ** 2)) - 0.05;   // auch die Kehlen bleiben im Rand
   const dPlate = Math.min(RIB_EMBED_PLATE, th / 2);
   const tris = surfaceTriangles(surfaces);
   const levels = Array.from({ length: RIB_SAMPLES + 1 }, (_, k) => th + RIB_START + (ribs.length - RIB_START) * k / RIB_SAMPLES);
@@ -205,8 +338,11 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     // bis in die Wand reichen. Wand in 5 Abständen quer zur Rippe messen (side = −hw … hw).
     const hw = w / 2, sides = [-1, -0.5, 0, 0.5, 1].map(f => f * hw);
     const wallAt = sides.map(side => reach.map((rho, k) => rayReach(slices[k], c, s, side) ?? rho));   // [Seite][Stufe]
+    // Kehlen: Wand auch an ihren Füßen (±(w/2 + rW)) – die Einbettung reicht bis hinter die Fläche dort
+    const feet = rW > 0 ? [-1, 1].map(f => reach.map((rho, k) => rayReach(slices[k], c, s, f * (hw + rW)) ?? rho)) : null;
     const e0 = Math.min(RIB_EMBED_WALL, 0.4 * wall);
     const embed = reach.map((rho, k) => Math.min(e0 + Math.max(0, rho - Math.min(wallAt[0][k], wallAt[4][k])), 0.95 * wall));
+    const embedDeep = feet ? reach.map((rho, k) => Math.max(embed[k], Math.min(e0 + Math.max(0, rho - Math.min(feet[0][k], feet[1][k])), 0.95 * wall))) : embed;
     const inner = reach.map((rho, k) => [rho - embed[k], k === 0 ? th : levels[k]]);   // von der Platte nach oben
     const zb = th - dPlate;
     // gegen den Uhrzeigersinn: Ende unten, Ende oben (= Plattenfläche), Spitze, Innenkante nach unten, Boden
@@ -214,6 +350,18 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     // Verjüngung: Dicke affin in (ρ, z) – voll an der Ecke Wand ↔ Platte (R), eigene Endbreiten am
     // Flanschrand (E) und an der Spitze am Horn (T); dazwischen linear
     const taper = tapered ? taperOf([reach[0], th], [rEnd, th], [reach[K], levels[K]], w, wRim, wTip) : null;
+    if (round) {
+      // Schräge wie ohne Verrundung (Spitze inner[K]); die Unterkante reicht auch hinter die Wand an den Kehlenfüßen (deep)
+      const deep = reach.map((rho, k) => [rho - embedDeep[k], k === 0 ? th : levels[k]]);
+      const walls = [...(feet ? [{ o: -(hw + rW), reach: feet[0] }] : []), ...sides.map((o, j) => ({ o, reach: wallAt[j] })), ...(feet ? [{ o: hw + rW, reach: feet[1] }] : [])];
+      const body = roundedRib({ phi, E: [rEnd, th], T: inner[K], deep, zb, th, levels: levels.slice(0, K + 1), walls, w, taper, rK, rW });
+      if (!body) { shortest = 0; continue; }
+      shapes.push({ phi, poly, taper });
+      out.push({ name: `flangeRib${i}`, section: "flansch", oriented: true, rib: true, triangles: body.faces.flat(), faces: body.faces, ruled: body.ruled });
+      overlap += body.overlap;
+      shortest = Math.min(shortest, levels[K] - th);
+      continue;
+    }
     const width = taper ? p => ribWidth({ taper }, p, w) : w;
     const body = extrude(poly, phi, width, [2, 2 + K]), solid = body?.faces;
     if (!solid) { shortest = 0; continue; }

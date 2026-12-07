@@ -50,7 +50,7 @@ function rimAngleFor(s, mode, angle, t) {
 export const GEOMETRY_KEYS = [
   "hornShape", "boxCorner", "crossShape", "flareMode", "flareZ", "rimMode", "rimAngle", "ovalRimMode", "ovalRimAngle", "ovalL", "ovalHFamily", "ovalHMouth", "ovalHAngle", "ovalHLt", "ovalHT", "ovalVFamily", "ovalVMouth", "ovalVAngle", "ovalVLt", "ovalVT", "throatDiam", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke",
   "wandstaerke", "filletOn", "filletR", "filletClothoidOn", "filletClothoidLength", "clothoidOn", "clothoidLength", "arcOn", "arcRadius", "morphOn", "morphLength", "mouthRoundOn", "mouthRoundR", "flangeOn", "flangeD",
-  "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "roundOn", "roundR", "edgeOn", "edgeR",
+  "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "ribHeadR", "ribRootR", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
   "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap",
@@ -59,6 +59,7 @@ export const GEOMETRY_KEYS = [
   "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth",
   "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes",
   "wallRibFlankHeight", "wallRibFlankLongOn", "wallRibFlankLongCount", "wallRibFlankLongStartMode", "wallRibFlankLongStart", "wallRibFlankLongEndMode", "wallRibFlankLongEnd", "wallRibFlankCrossOn", "wallRibFlankCrossMode", "wallRibFlankCrossCount", "wallRibFlankCrossFrom", "wallRibFlankCrossTo", "wallRibConnectOn", "wallRibCornerR",
+  "wallRibLongHeadR", "wallRibLongRootR", "wallRibCrossEdgesLikeLong", "wallRibCrossHeadR", "wallRibCrossRootR", "wallRibFlankEdgesLikeLong", "wallRibFlankHeadR", "wallRibFlankRootR",
   "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape",
   "mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD",
 ];
@@ -70,12 +71,13 @@ const mouthSpec = p => p.showWandstaerke && p.mouthFlangeOn ? {
 } : null;
 
 /** Reglerwerte des Flanschs (Schlüssel der Stufe) und die Vorgabe daraus; fallback: Ø ohne eigene Vorgabe. */
-const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "roundOn", "roundR"];
+const FLANGE_KEYS = ["flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "ribHeadR", "ribRootR", "roundOn", "roundR"];
 const flangeKey = p => FLANGE_KEYS.map(k => p[k]);
 const flangeSpec = (p, fallback) => ({
   diameter: p.flangeD, fallback, thickness: p.flangeT,
   holes: { count: p.holeCount, circle: p.holeCircle, diameter: p.holeD, angle: p.holeAngle },
-  ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength, end: p.ribTaperOn ? { rim: Math.min(p.ribEndRim, p.ribThickness), tip: Math.min(p.ribEndTip, p.ribThickness) } : null } : null,
+  ribs: p.ribsOn ? { thickness: p.ribThickness, length: p.ribLength, end: p.ribTaperOn ? { rim: Math.min(p.ribEndRim, p.ribThickness), tip: Math.min(p.ribEndTip, p.ribThickness) } : null,
+    ...(p.ribHeadR > 0 || p.ribRootR > 0) && { edges: { head: Math.min(p.ribHeadR, p.ribThickness / 2), root: p.ribRootR } } } : null,
   round: p.roundOn ? p.roundR : 0,
 });
 
@@ -89,6 +91,16 @@ export const wallRibSpec = (p, wall) => ({
     cross: { start: p.wallRibCrossRampStartOn ? p.wallRibCrossRampStart : 0, end: p.wallRibCrossRampEndOn ? p.wallRibCrossRampEnd : 0, through: p.wallRibCrossRampThrough, shape: p.wallRibCrossRampShape },
   },
   cap: p.wallRibCapOn ? p.wallRibCap ?? p.hMouth / 2 + wall : null,
+  // verrundete Kanten: Querrippen und Seiten wahlweise wie die Längsrippen (nur, wenn es die gibt)
+  edges: (() => {
+    const long = { head: p.wallRibLongHeadR, root: p.wallRibLongRootR };
+    const like = on => p.wallRibLongOn && on;
+    return {
+      long,
+      cross: like(p.wallRibCrossEdgesLikeLong) ? long : { head: p.wallRibCrossHeadR, root: p.wallRibCrossRootR },
+      flank: like(p.wallRibFlankEdgesLikeLong) ? long : { head: p.wallRibFlankHeadR, root: p.wallRibFlankRootR },
+    };
+  })(),
   long: p.wallRibLongOn ? {
     count: p.wallRibLongCount, start: { mode: p.wallRibLongStartMode, value: p.wallRibLongStart }, end: { mode: p.wallRibLongEndMode, value: p.wallRibLongEnd },
     split: p.wallRibSplitOn ? { z: p.wallRibSplitZ, into: p.wallRibSplitInto, length: p.wallRibSplitLength } : null,

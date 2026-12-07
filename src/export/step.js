@@ -340,7 +340,7 @@ function ribPatchesOf(surfaces) {
   return surfaces.filter(f => f.rib).map(f => f.ruled
     // Regelflächen (plate-body.js: ruledFaces): Gitter aus zwei Zeilen, Außenseite über das Vorzeichen der Gitternormale
     ? f.ruled.map((r, k) => {
-      if (!r.grid) return { name: `${f.name}.${k}`, triangles: r.triangles.map(tri => tri.map(toCad)) };   // Ecken kommen von den Gittern
+      if (!r.grid) return { name: `${f.name}.${k}`, triangles: r.triangles.map(tri => tri.map(toCad)), ...(r.corners ? { corners: true } : {}) };   // Ecken kommen von den Gittern
       const grid = r.grid.map(row => row.map(toCad));
       return { name: `${f.name}.${k}`, grid, direction: gridArea(grid).map(v => v * r.sign), along: r.along };
     })
