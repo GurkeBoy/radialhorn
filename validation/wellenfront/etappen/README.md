@@ -1,4 +1,4 @@
-# Etappenrechnung: 3D-Referenz bis 6 kHz
+# Etappenrechnung: 3D-Referenz 20 Hz – 20 kHz
 
 Diese Anleitung ist so geschrieben, dass man (Mensch oder Assistent) ohne Vorwissen weiterarbeiten kann. Hintergrund zum Verfahren:
 `CLAUDE.md`, Abschnitte „Berechnete Wellenfronten“ und „Unsicherheitsband“.
@@ -57,9 +57,10 @@ Danach `$env:FDTD_PYTHON = "D:\fdtd-env\Scripts\python.exe"` (gilt nur für dies
 
 ## Worum es geht
 
-Die App zeigt um den Frequenzgang ein **Unsicherheitsband**: wie weit ihre 1D-Rechnung bei 30 Vergleichshörnern von einer 3D-Wellenrechnung
-(`../fdtd.js`) lag. Die vorhandenen Referenzen (`../referenzen.json`) reichen nur von 100 Hz bis 3 kHz. Hier werden sie bis **6 kHz** neu
-gerechnet. Das dauert zusammen grob 25 Stunden, deshalb in Etappen: je Lauf eine Datei in `ergebnisse/`.
+Die App zeigt um den Frequenzgang ein **Unsicherheitsband**: wie weit ihre 1D-Rechnung bei Vergleichshörnern von einer 3D-Wellenrechnung
+(`../fdtd.js`) lag. Die Referenzen (`../referenzen.json`) reichten anfangs nur von 100 Hz bis 3 kHz. Hier wurden sie in Etappen neu
+gerechnet – erst bis 6 kHz, dann ab 20 Hz, dann bis 20 kHz und um neun Hochtonhörner erweitert (Stand am Ende). Je Lauf eine Datei in
+`ergebnisse/`. Auf der CPU dauerte schon die erste Stufe gut einen Tag; bis 20 kHz geht es praktisch nur mit `--gpu`.
 
 ## Einen Rechner einrichten
 
@@ -170,7 +171,51 @@ Puls bis 1,5 kHz, Frequenzen bis 300 Hz; unter 100 Hz gilt der Tieflauf, ab 100 
    6 kHz ändern. Beachten: ab ≈ 3,4 kHz (2″-Hals) sind im Hals Querwellen möglich, das 1D-Modell wird dort ohnehin unsicher.
 5. `npm run lint`, `npm test`, im Browser ansehen.
 
-## Stand: abgeschlossen (2026-12-07, Band 20 Hz – 6 kHz)
+**Etappe 4 – Hochton bis 20 kHz** (2026-12-07, Plan und Kriterien vom Nutzer bestätigt, vor dem ersten Lauf): je Horn ein
+**Hochtonlauf** (`HIGH` in `plan.js`): 1,8 mm Zellen (≈ 9,4 Zellen je Wellenlänge bei 20 kHz, wie 6 mm bei 6 kHz), Außenraum 0,15 m
+(Abstand 0,03 m), 50 ms, Puls bis 26,7 kHz, Frequenzen ab 1 kHz auf dem fortgesetzten Raster bis 20,2 kHz. Ab **3 kHz** gilt der
+Hochtonlauf, darunter der normale Lauf (Ecke unter 100 Hz der Tieflauf). Vorstudie (6 mm, oberhalb 1 kHz gegen 1 m / 200 ms):
+0,15 m und 15–30 ms ≤ 0,04 / 0,15 dB bei Schallwand, Ecke und frei stehend; `standard` mit 1,8 mm: 14 Mio Zellen, 66 s, gegen 6 mm
+1–3 kHz 0,04 / 0,12, 3–6 kHz 0,10 / 0,24 dB (so groß wie der Gitterfehler von 6 mm).
+
+**Kriterien:** Bänder 3–6, 6–12, 12–20 kHz, Grenzen wie oben (Mittel ≤ 0,2 dB, überall ≤ 0,5 dB, ungünstigster von drei Treibern).
+
+| Prüfung (Hochtonlauf) | Hörner | nicht bestanden |
+|---|---|---|
+| Gitter: 1,8 gegen 1,35 mm | `standard`, `neu-oval` | **anhalten**, mit dem Nutzer entscheiden: feiner oder das Band nur bis dorthin, wo die Kriterien halten |
+| Hals: eben gegen 10° | `standard`, `neu-oval` | weiterrechnen; oberhalb der betroffenen Frequenz hängt das Ergebnis vom Treiber ab – dem Nutzer sagen, in App-Hinweis und `CLAUDE.md` festhalten |
+| Außenraum: 0,15 gegen 0,3 m | `ecke-lang`, `frei-radial` | **anhalten** |
+| Laufzeit: 50 gegen 100 ms | `ecke-lang`, `frei-radial` | **anhalten** |
+
+Dazu bei jedem Horn der Übergang Hochtonlauf gegen normalen Lauf bei 1–3 kHz (Ausgabe von `npm run etappen:auswerten`).
+
+**Etappe 5 – Hochtonhörner** (2026-12-07, Hörner und Prüfung vom Nutzer bestätigt, vor dem ersten Lauf): Die 30 Hörner bis dahin
+spiegeln den Anwendungsfall, für den die App entstand (27 mit 2″-Hals, Mitteltonhörner mit 30–70 cm Mund) – für Hochtonhörner sagt das
+Band oberhalb von 6 kHz damit wenig. Deshalb neun Hochtonhörner `hoch-*` (`../faelle3d.js`; 1″, 1,4″ und ¾″ Hals, Radial, rund, oval,
+rechteckig, elliptisch, Schallwand und frei stehend, Treibergehäuse 110 × 60 mm), festgelegt **bevor** einer gerechnet wurde, danach
+nicht geändert (Blindtest). Sie laufen wie alle Hörner (normaler Lauf, Hochtonlauf) und gehen ins Band ein; zusätzlich getrennt
+ausgewertet: wie gut trifft die App Hochtonhörner, die sie vorher nicht gesehen hat.
+
+**Prüfung, vor dem Lauf festgelegt:** `hoch-dreiviertel` (19 mm Hals: mit 1,8 mm nur gut 5 Zellen im Radius) Gitter 1,8 gegen 1,35 mm
+im Hochtonlauf, Bänder und Grenzen wie in Etappe 4. Nicht bestanden: anhalten, mit dem Nutzer entscheiden.
+
+**Laufzeit kleiner Hörner (2026-12-07, vom Nutzer entschieden, vor dem Nachrechnen):** Erster Durchgang: alle Prüfungen bestanden
+(¾″-Gitter 0,07 / 0,1 dB), aber `hoch-ellipse-frei` wich bei 21 Hz mit angenommenen wie berechneten Fronten 4,9 dB ab – ein Fehler der
+Referenz: Bei kleinem Hals ist der Realteil am Hals unter 30 Hz nur 0,01–0,04 % des Imaginärteils (große Luftmasse im engen Hals), der Rest
+des Nachklingens nach 200 ms verfälscht ihn (20 / 21 / 22,5 Hz: 4,6 / 1,6 / 5,2 statt ρω²/(4πc) = 4,4 / 4,9 / 5,6; `frei-radial` trifft
+4,45 / 5,04 / 5,63). Die Laufzeit-Prüfung hatte nur Hörner mit 2″-Hals erfasst. Deshalb:
+
+- **Brauchbarkeitsregel:** ein Lauf gilt nur, wenn Nachklingen ≤ 5·10⁻⁴ × kleinster Anteil Re/|Z| (bekannter Fehlerfall `ecke-lang` mit
+  100 ms: 4·10⁻³; Läufe mit bestandener Laufzeit-Prüfung ≤ 2,3·10⁻⁴). Gewählt nach Sicht der Daten, an diesen Fällen geeicht.
+- Danach zu lang nachklingend: `hoch-ellipse-frei`, `hoch-rund-frei`, `hoch-dreiviertel`, `frei-hochton`, `hoch-oval`, `hoch-rechteck`,
+  `hoch-radial` – deren normaler Lauf mit **800 ms**; die beiden Prüfläufe der Ecke mit 16 m (1,5·10⁻³) mit doppelter Laufzeit.
+- **Prüfung, vor dem Lauf festgelegt:** Laufzeit 800 gegen 1600 ms bei `hoch-ellipse-frei`, alle Bänder, Grenzen wie oben. Nicht bestanden:
+  anhalten.
+- **Ergebnis und Entscheidung (2026-12-07, vom Nutzer):** 800 gegen 1600 ms 20–100 Hz 0,02 / 0,1 dB, und der 800-ms-Lauf trifft
+  ρω²/(4πc) auf 1 % – verletzt die Regel aber knapp (Nachklingen 2,7·10⁻⁷, Grenze 1,7·10⁻⁷), damit formal nicht bestanden. Die Regel
+  bleibt; `hoch-ellipse-frei` rechnet mit **1600 ms** (hält sie ein, 1,2·10⁻⁷), die Prüfung läuft mit 1600 gegen 3200 ms, Grenzen wie oben.
+
+## Stand: abgeschlossen (2026-12-07, Band 20 Hz – 20 kHz, 39 Hörner)
 
 Alle 34 Läufe auf einer RTX 3090 mit `--gpu`, zusammen ≈ 11 min Rechenzeit; kein Lauf unbrauchbar (Nachklingen höchstens 2·10⁻⁶).
 
@@ -191,6 +236,19 @@ bestanden; der erste Durchgang (Ecke mit 1 m) war nicht bestanden, siehe oben. �
 ≤ 0,06 / 0,2 dB bei allen sechs Eckhörnern. Gegen die Referenzen bis dahin (100 ms) ab 100 Hz höchstens 0,17 dB. Nicht mehr im Plan:
 `ecke-lang--6mm-aussen4m.json` (1 gegen 4 m, nicht bestanden; bleibt als Beleg in `ergebnisse/`). **Band in der App ab 20 Hz**,
 „berechnet“ 20–100 Hz im Mittel 0,12 dB, 9 von 10 ≤ 0,3 dB, größte 0,5 dB; „angenommen“ 0,50–0,55 dB, größte 5,4 dB.
+
+**Etappen 4 und 5, Band bis 20 kHz (2026-12-07):** 103 Läufe, alle brauchbar nach der Regel aus Etappe 5. Gegenprobe Hochton, alles
+bestanden: Gitter 1,8 gegen 1,35 mm ≤ 0,08 / 0,2 dB (auch ¾″: 0,07 / 0,1), Hals eben gegen 10° ≤ 0,03 / 0,1 dB – die Wellenfront des
+Treibers spielt auch bis 20 kHz keine Rolle (erwartet war das Gegenteil), Außenraum 0,15 gegen 0,3 m und Laufzeit 50 gegen 100 ms 0,00 dB.
+Laufzeit kleiner Hörner: `hoch-ellipse-frei` 1600 gegen 3200 ms 0,02 / 0,1 dB; die Ecken-Prüfläufe mit 16 m (doppelte Laufzeit) 0,03 / 0,1.
+Übergang normaler Lauf → Hochtonlauf (1–3 kHz) ≤ 0,05 dB bei den großen Hörnern, bis 0,09 / 0,3 bei den flachen Hochtonhörnern (6 mm ist
+bei 45–60 mm Mundhöhe grob; ab 3 kHz gilt der Hochtonlauf). Unterwegs gefunden und behoben: der Vergleich ordnete Frequenzen nach der Stelle
+statt nach dem Wert (traf nur den Übergangsvergleich, nicht die Prüfungen).
+
+- **Blindtest, 9 Hochtonhörner** („berechnet“, ungünstigster Treiber): bis 12 kHz im Mittel 0,04–0,22 dB je Band, 12–20 kHz 0,42–0,46,
+  9 von 10 ≤ 1,0, größte 1,5–1,8 dB (`unsicherheit.js --nur hoch-`).
+- **Band in der App bis 20 kHz, 39 Hörner:** „berechnet“ bis 12 kHz im Mittel 0,10–0,18 dB, 12–20 kHz 0,35–0,37 (9 von 10 ≤ 0,8, größte
+  2,4 dB, `traktrix` bei 15 kHz).
 
 ## Grenzen der Referenz
 

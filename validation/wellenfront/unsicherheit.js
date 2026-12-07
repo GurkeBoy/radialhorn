@@ -1,6 +1,8 @@
 // Wie weit liegen die 1D-Rechnungen der App von der 3D-Referenz, je Frequenz über alle Hörner ohne Boden?
-//   node validation/wellenfront/unsicherheit.js [Ausgabe.json] [--app]    --app: Band der App neu schreiben (src/uncertainty-data.js)
-// Referenzen aus referenzen.json (je Fall Zellgröße, Frequenzen und die Impedanz am Hals aus der Etappenrechnung, 6 mm, 20 Hz – 6 kHz; Eckhörner unter 100 Hz aus dem Tieflauf mit 8 m Außenraum).
+//   node validation/wellenfront/unsicherheit.js [Ausgabe.json] [--app] [--nur <Anfang>]
+//     --app: Band der App neu schreiben (src/uncertainty-data.js); --nur hoch-: nur die Hörner, deren Name so beginnt (Konsole, nicht mit --app)
+// Referenzen aus referenzen.json (je Fall Zellgröße, Frequenzen und die Impedanz am Hals aus der Etappenrechnung: 6 mm, ab 3 kHz der
+// Hochtonlauf mit 1,8 mm, Eckhörner unter 100 Hz der Tieflauf mit 8 m Außenraum; 20 Hz – 20 kHz).
 // „angenommen“ und „berechnet“ rechnen mit den Funktionen der App. Der Treiber ist wählbar, weil die Abweichung in dB von ihm abhängt.
 import { readFileSync, writeFileSync } from "node:fs";
 import { DESIGN_DEFAULTS } from "../../src/project.js";
@@ -10,7 +12,10 @@ import { hornOf } from "./horn.js";
 import { CASES } from "./faelle3d.js";
 import { AIR, DRIVERS, siDriver, spaceOf, splFromThroat } from "./treiber.js";
 
-const references = JSON.parse(readFileSync(new URL("./referenzen.json", import.meta.url), "utf8"));
+const args = process.argv.slice(2), only = args.includes("--nur") ? args[args.indexOf("--nur") + 1] : null;
+if (only && args.includes("--app")) throw new Error("--nur nicht mit --app: das Band der App gilt für alle Hörner");
+const references = Object.fromEntries(Object.entries(JSON.parse(readFileSync(new URL("./referenzen.json", import.meta.url), "utf8")))
+  .filter(([name]) => !only || name.startsWith(only)));
 
 const result = { f: null, drivers: {}, cases: Object.keys(references) };
 const curves = {};
@@ -36,9 +41,9 @@ for (const [label, values] of Object.entries(DRIVERS)) {
   result.drivers[label] = cases;
 
   console.log(`\n## Treiber ${label}: Abweichung von der Referenz [dB], je Frequenz über ${result.cases.length} Hörner, dann über das Band`);
-  console.log("                           20–100      100–200      200–800     800–2000    2000–3000    3000–6000   (Mittel | 9 von 10 | größte)");
+  console.log("                           20–100      100–200      200–800     800–2000    2000–3000    3000–6000   6000–12000  12000–20000  (Mittel | 9 von 10 | größte)");
   for (const method of ["angenommen", "berechnet"]) {
-    const bands = [[19, 100], [100, 200], [200, 800], [800, 2000], [2000, 3000], [3000, 6001]].map(([lo, hi]) => {
+    const bands = [[19, 100], [100, 200], [200, 800], [800, 2000], [2000, 3000], [3000, 6000], [6000, 12000], [12000, 20300]].map(([lo, hi]) => {
       const all = [];
       for (const c of Object.values(cases)) result.f.forEach((f, i) => { if (f >= lo && f < hi) all.push(Math.abs(c[method][i] - c.ref[i])); });
       all.sort((x, y) => x - y);
@@ -52,7 +57,7 @@ for (const [label, values] of Object.entries(DRIVERS)) {
     return { name, max, f: result.f[d.indexOf(max)] };
   }).sort((x, y) => y.max - x.max).slice(0, 5).forEach(o => console.log(`    ${o.name.padEnd(18)} ${o.max.toFixed(1)} dB bei ${o.f.toFixed(0)} Hz`));
 }
-const [out] = process.argv.slice(2).filter(a => a !== "--app");
+const [out] = args.filter((a, i) => a !== "--app" && a !== "--nur" && args[i - 1] !== "--nur");
 if (out) writeFileSync(out, JSON.stringify(result));
 
 if (process.argv.includes("--app")) {
