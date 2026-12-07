@@ -116,19 +116,46 @@ git push
 
 ## Etappen
 
-**Etappe 1 – Gegenprobe** (6 Läufe, ≈ 5 h): `standard` und `neu-oval` jeweils mit
+**Etappe 1 – Gegenprobe** (10 Läufe): `standard` und `neu-oval` jeweils mit
 
 - 6 mm Zellen, ebene Front am Hals
 - 6 mm, gekrümmte Front (Kugelwelle, halber Austrittswinkel 10° – eine **Annahme**, kein Treiberdatum)
 - 4,5 mm, ebene Front
 
+und (seit 2026-12-07, für das Band ab 20 Hz) `ecke-lang` (Raumecke) und `frei-radial` (frei stehend) jeweils mit 6 mm und 1 m bzw. 4 m
+Außenraum bis zur absorbierenden Schicht – gleiches Gitter am Horn, nur der Außenraum länger (bis ≈ 90 Mio Zellen, auf der GPU Minuten).
+
 **Kriterien, vor dem ersten Lauf festgelegt (2026-12-05), nicht nachträglich ändern:** je Horn, ungünstigster von drei Treibern, in jedem
 Band (100–800, 800–3000, 3000–6000 Hz) Unterschied des Schalldrucks im Mittel ≤ 0,2 dB und überall ≤ 0,5 dB.
+**Erweiterung ab 20 Hz, vor dem ersten Lauf festgelegt (2026-12-07, vom Nutzer bestätigt):** zusätzlich das Band 20–100 Hz mit denselben
+Grenzen, für alle drei Prüfungen (Gitter, Hals, Außenraum). Vorstudie (nicht Teil der Kriterien): `standard` mit 1, 2, 4 und 8 m Außenraum
+unter 300 Hz ≤ 0,01 dB verschieden; Realteil am Hals bei 20 Hz 8,71 gegen ρω²/(2πc) = 8,80 (kleiner Strahler in der Schallwand). Das
+frühere „unter 100 Hz unbrauchbar“ (`CLAUDE.md`, 3D-Referenz) kam von zu kurzen Läufen (40 ms).
 
 | Prüfung | bestanden | nicht bestanden |
 |---|---|---|
 | Gitter: 6 gegen 4,5 mm | Etappe 2 läuft mit 6 mm (startet von selbst) | **anhalten.** Mit dem Nutzer entscheiden: feineres Gitter (4,5 mm kostet ≈ 3-mal so viel, dann vorher gegen 3,5 mm prüfen) oder das Band nur bis zu der Frequenz verlängern, bis zu der die Kriterien halten |
 | Hals: eben gegen 10° | die Wellenfront des Treibers spielt bis 6 kHz keine große Rolle | Etappe 2 läuft trotzdem (ebene Front), aber: oberhalb der betroffenen Frequenz hängt das Ergebnis vom Treiber ab. Dem Nutzer sagen und in App-Hinweis und `CLAUDE.md` festhalten |
+| Außenraum: 1 gegen 4 m | 1 m reicht, Etappe 2 läuft (startet von selbst) | **anhalten.** Mit dem Nutzer entscheiden: größerer Außenraum für alle Hörner oder das Band erst ab der Frequenz, ab der die Kriterien halten |
+| Laufzeit: einfach gegen doppelt | die Laufzeit reicht, Etappe 2 läuft (startet von selbst) | **anhalten.** Mit dem Nutzer entscheiden: längere Laufzeiten für alle Hörner oder das Band erst ab der Frequenz, ab der die Kriterien halten |
+
+**Laufzeiten verdoppelt, Prüfung der Laufzeit dazu (2026-12-07, vom Nutzer bestätigt, vor dem Neurechnen):** Der erste Durchgang ab 20 Hz
+fiel bei `ecke-lang` in der Außenraum-Prüfung durch (20–100 Hz: 12 dB im Mittel, negative Leistung bei 21–23 Hz). Ursache war die
+Laufzeit, nicht der Außenraum: Unter 70 Hz ist der Realteil am Hals nur ≈ 0,05 % des Imaginärteils, und ein Rest von 2·10⁻⁶ nach 100 ms
+verfälscht ihn; mit 200 und 400 ms derselbe glatte Verlauf (bei 20 Hz 11,73 statt 6,4), mit 100 ms bei 100 Hz noch 1,7 % daneben. Deshalb
+alle Laufzeiten ×2 (`plan.js`, `DURATION`) und zusätzlich `ecke-lang` und `frei-radial` mit doppelter Laufzeit; Grenzen unverändert.
+
+**Raumecke: Tieflauf mit 8 m Außenraum (2026-12-07, vom Nutzer entschieden, vor dem Neurechnen):** Mit doppelter Laufzeit bestanden
+Laufzeit (beide Hörner) und Außenraum frei stehend (0,00 dB), der Außenraum der **Raumecke** aber nicht (`ecke-lang`, 1 gegen 4 m,
+20–100 Hz: 0,30 / 1,44 dB; ab 110 Hz ≤ 0,1). Studie an `ecke-lang` (200 ms, Puls bis 1,5 kHz, Außenraum 1–16 m): doppelt so dicke absorbierende
+Schicht ändert wenig (0,13 dB), grobe Zellen weit draußen (40 statt 15 mm) nichts (0,03 dB); das Ergebnis konvergiert langsam mit dem
+Außenraum (gegen 16 m bei 20–30 Hz: 1 m 0,70, 2 m 0,31, 4 m 0,21, 8 m 0,16 dB) – die Wände der Ecke sind unbegrenzt, das Feld dazwischen
+reicht weit. 20–100 Hz nach den Kriterien: 4 gegen 8 m 0,06 / 0,17, 8 gegen 16 m 0,06 / 0,45 dB (bestanden).
+
+Deshalb bekommen die **Eckhörner** (`CORNER_CASES` in `plan.js`) zusätzlich einen **Tieflauf**: 8 m Außenraum, außen bis 40 mm Zellen,
+Puls bis 1,5 kHz, Frequenzen bis 300 Hz; unter 100 Hz gilt der Tieflauf, ab 100 Hz der normale Lauf. Schallwand und frei stehend bleiben bei
+1 m. **Prüfung, vor dem Lauf festgelegt:** Tieflauf 8 gegen 16 m (außen bis 60 mm) bei `ecke-lang` und – unabhängig, weil die Einstellung an
+`ecke-lang` gewählt wurde – `neu-ecke-weit`, Band 20–100 Hz, Grenzen wie oben. Nicht bestanden: anhalten, mit dem Nutzer entscheiden.
 
 **Etappe 2 – alle Hörner** (≈ 20 h): die 30 Hörner ohne Boden mit 6 mm. `standard` und `neu-oval` sind aus Etappe 1 schon fertig.
 
@@ -143,7 +170,7 @@ Band (100–800, 800–3000, 3000–6000 Hz) Unterschied des Schalldrucks im Mit
    6 kHz ändern. Beachten: ab ≈ 3,4 kHz (2″-Hals) sind im Hals Querwellen möglich, das 1D-Modell wird dort ohnehin unsicher.
 5. `npm run lint`, `npm test`, im Browser ansehen.
 
-## Stand: abgeschlossen (2026-12-07)
+## Stand: abgeschlossen (2026-12-07, Band 20 Hz – 6 kHz)
 
 Alle 34 Läufe auf einer RTX 3090 mit `--gpu`, zusammen ≈ 11 min Rechenzeit; kein Lauf unbrauchbar (Nachklingen höchstens 2·10⁻⁶).
 
@@ -157,10 +184,18 @@ Alle 34 Läufe auf einer RTX 3090 mit `--gpu`, zusammen ≈ 11 min Rechenzeit; k
 - **Band in der App bis 6 kHz**, „berechnet“ 3–6 kHz im Mittel 0,14–0,16 dB, 9 von 10 ≤ 0,3 dB, größte 1,0 dB (`CLAUDE.md`,
   „Unsicherheitsband“).
 
+**Erweiterung ab 20 Hz (2026-12-07):** 45 Läufe (Laufzeiten ×2, Eckhörner zusätzlich mit Tieflauf), zusammen ≈ 56 min auf der GPU; kein
+Lauf unbrauchbar. Gegenprobe nach den vorab festgelegten Kriterien, 20–100 Hz: Gitter ≤ 0,02 / 0,1 dB, Hals 0,00, Außenraum frei stehend
+0,00, Laufzeit ≤ 0,01, Tieflauf der Ecke 8 gegen 16 m `ecke-lang` 0,06 / 0,4 und `neu-ecke-weit` (unabhängig) 0,03 / 0,1 dB – alles
+bestanden; der erste Durchgang (Ecke mit 1 m) war nicht bestanden, siehe oben. Übergang Tieflauf → normaler Lauf bei 100–300 Hz
+≤ 0,06 / 0,2 dB bei allen sechs Eckhörnern. Gegen die Referenzen bis dahin (100 ms) ab 100 Hz höchstens 0,17 dB. Nicht mehr im Plan:
+`ecke-lang--6mm-aussen4m.json` (1 gegen 4 m, nicht bestanden; bleibt als Beleg in `ergebnisse/`). **Band in der App ab 20 Hz**,
+„berechnet“ 20–100 Hz im Mittel 0,12 dB, 9 von 10 ≤ 0,3 dB, größte 0,5 dB; „angenommen“ 0,50–0,55 dB, größte 5,4 dB.
+
 ## Grenzen der Referenz
 
 Schallharte, verlustfreie Wände; Kolben am Hals (kein Treiber-Innenleben, kein Phaseplug); Schalldruck aus der abgestrahlten
-Leistung, nicht auf Achse. Kein Vergleich mit einer Messung. Unter 100 Hz unbrauchbar. Mit Boden (`boden-*`) nicht Teil der Rechnung.
+Leistung, nicht auf Achse. Kein Vergleich mit einer Messung. Unter 20 Hz nicht gerechnet; die Raumecke unter 100 Hz nur mit dem Tieflauf (8 m Außenraum). Mit Boden (`boden-*`) nicht Teil der Rechnung.
 
 ## Dateien
 

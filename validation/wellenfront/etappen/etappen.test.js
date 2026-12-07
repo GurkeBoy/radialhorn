@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { ALL_CASES, CHECK_CASES, JOBS } from "./plan.js";
-import { LIMITS, compare, crossCheck } from "./auswerten.js";
+import { ALL_CASES, CHECK_CASES, CORNER_CASES, JOBS } from "./plan.js";
+import { LIMITS, compare, crossCheck, merged } from "./auswerten.js";
+import { DESIGN_DEFAULTS } from "../../../src/project.js";
+import { CASES } from "../faelle3d.js";
+import { hornOf } from "../horn.js";
 import { hornImpedance, hornImpedanceGpu, sphericalDelay } from "../fdtd-horn.js";
 
 describe("Etappenrechnung", () => {
@@ -9,17 +12,33 @@ describe("Etappenrechnung", () => {
     expect(ALL_CASES).toHaveLength(30);
     expect(JOBS.slice(0, 3 * CHECK_CASES.length).every(j => j.stage === 1)).toBe(true);
     for (const name of ALL_CASES) expect(JOBS.filter(j => j.id === `${name}--6mm`)).toHaveLength(1);
+    for (const name of CORNER_CASES) expect(JOBS.filter(j => j.id === `${name}--6mm-tief8m`)).toHaveLength(1);
+  });
+
+  it("Eckhörner: die Liste stimmt mit der Aufstellung in horn.js überein", () => {
+    const corner = ALL_CASES.filter(name => hornOf({ ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[name] }).solidAngle === Math.PI);
+    expect([...CORNER_CASES].sort()).toEqual(corner.sort());
   });
 
   it("Auswertung: gleiche Läufe bestehen, ein anderer Strahlungswiderstand nicht; fehlende Läufe zählen als offen", () => {
-    const f = [200, 1000, 4000], z = f.map(() => [2e5, 1e5]);
+    const f = [50, 200, 1000, 4000], z = f.map(() => [2e5, 1e5]);
     const a = { f, z, space: "2pi", tail: 0 }, b = { ...a, z: z.map(([re, im]) => [2 * re, im]) };
     expect(compare(a, a).every(v => v.max === 0)).toBe(true);
     expect(compare(a, b).some(v => v.max > LIMITS.max)).toBe(true);
     expect(crossCheck({}).complete).toBe(false);
     const all = Object.fromEntries(JOBS.filter(j => j.stage === 1).map(j => [j.id, a]));
-    expect(crossCheck(all)).toMatchObject({ complete: true, grid: true, throat: true });
-    expect(crossCheck({ ...all, "standard--4.5mm": b })).toMatchObject({ grid: false, throat: true });
+    expect(crossCheck(all)).toMatchObject({ complete: true, grid: true, throat: true, outer: true, time: true, low: true });
+    expect(crossCheck({ ...all, "standard--4.5mm": b })).toMatchObject({ grid: false, throat: true, outer: true });
+    expect(crossCheck({ ...all, "frei-radial--6mm-aussen4m": b })).toMatchObject({ grid: true, throat: true, outer: false, time: true });
+    expect(crossCheck({ ...all, "ecke-lang--6mm-400ms": b })).toMatchObject({ outer: true, time: false, low: true });
+    expect(crossCheck({ ...all, "neu-ecke-weit--6mm-tief16m": b })).toMatchObject({ time: true, low: false });
+  });
+
+  it("Eckhorn: unter 100 Hz aus dem Tieflauf, darüber aus dem normalen Lauf", () => {
+    const f = [50, 200], normal = { f, z: [[1, 1], [2, 2]], space: "pi", tail: 0 }, low = { f, z: [[9, 9], [8, 8]], space: "pi", tail: 0 };
+    expect(merged({ "ecke--6mm": normal, "ecke--6mm-tief8m": low }, "ecke").z).toEqual([[9, 9], [2, 2]]);
+    expect(merged({ "ecke--6mm": normal }, "ecke")).toBeUndefined();
+    expect(merged({ "standard--6mm": normal }, "standard")).toBe(normal);
   });
 
   it("gekrümmte Front: in der Mitte keine Verzögerung, am Rand der Weg r·tan(θ/2)", () => {

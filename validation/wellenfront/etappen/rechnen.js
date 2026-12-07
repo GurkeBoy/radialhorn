@@ -18,7 +18,7 @@ import { hornImpedance, hornImpedanceGpu } from "../fdtd-horn.js";
 import { hornOf } from "../horn.js";
 import { AIR, spaceOf } from "../treiber.js";
 import { RESULTS, crossCheck, readResults } from "./auswerten.js";
-import { F_MAX, JOBS, PULSE_F_MAX, THROAT_ANGLE, job } from "./plan.js";
+import { F_MAX, F_MIN, JOBS, LOW, PULSE_F_MAX, THROAT_ANGLE, job } from "./plan.js";
 
 const args = process.argv.slice(2);
 const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
@@ -32,10 +32,12 @@ function commit() {
 async function run(j, folder, scale = 1, onGpu = gpu) {
   const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[j.name] };
   const horn = hornOf(input), h = j.cell * scale / 1000;
-  const f = logFrequencies(100, F_MAX, 24);
+  // Tieflauf (Raumecke): großer Außenraum, außen grobe Zellen, langsamer Puls, nur die tiefen Frequenzen desselben Rasters
+  const f = logFrequencies(F_MIN, F_MAX, 24).filter(v => !j.low || v <= LOW.fTop + 0.5);
+  const pulse = j.low ? LOW.pulse : PULSE_F_MAX;
   const started = Date.now();
   const ref = await (onGpu ? hornImpedanceGpu : hornImpedance)(horn, f, AIR, {
-    h, hMax: 2.5 * h, duration: j.duration / 1000, fMax: PULSE_F_MAX,
+    h, hMax: j.low ? j.hMax / 1000 : 2.5 * h, far: j.far, duration: j.duration / 1000, fMax: pulse,
     throat: j.angle ? { radius: input.throatDiam / 2000, angle: j.angle } : undefined,
     progress: (step, steps) => {
       if (!step) return;
@@ -44,7 +46,7 @@ async function run(j, folder, scale = 1, onGpu = gpu) {
     },
   });
   const result = {
-    case: j.name, eingabe: CASES[j.name], h_mm: j.cell * scale, angle: j.angle, duration_ms: j.duration, fMaxPulse: PULSE_F_MAX,
+    case: j.name, eingabe: CASES[j.name], h_mm: j.cell * scale, angle: j.angle, far_m: j.far, hMax_mm: j.low ? j.hMax : 2.5 * j.cell * scale, tief: j.low, duration_ms: j.duration, fMaxPulse: pulse,
     space: spaceOf(horn.solidAngle), cells: ref.cells, steps: ref.steps, seconds: Math.round(ref.seconds), tail: ref.tail, rechner: onGpu ? "gpu" : "cpu", commit: commit(),
     f: f.map(v => +v.toFixed(1)), z: ref.z.map(v => [v.re, v.im]),
   };
@@ -96,6 +98,7 @@ for (const j of mine) {
     const check = crossCheck(results);
     if (!check.complete) { console.log("Etappe 2 wartet: die Gegenprobe ist noch nicht vollständig (andere Rechner? erst git pull)."); break; }
     if (!check.grid) { console.log("Etappe 2 beginnt nicht: die Gegenprobe des Gitters ist nicht bestanden (npm run etappen:auswerten, README.md)."); break; }
+    if (!check.outer || !check.time || !check.low) { console.log("Etappe 2 beginnt nicht: die Gegenprobe von Außenraum, Laufzeit oder Ecke ist nicht bestanden (npm run etappen:auswerten, README.md)."); break; }
   }
   if (Date.now() - start > limit) { console.log("Zeitgrenze erreicht."); break; }
   console.log(`  ${new Date().toLocaleTimeString("de-DE")}  Etappe ${j.stage}: ${j.id}, etwa ${hours(j.minutes)}`);
