@@ -53,7 +53,7 @@ export const GEOMETRY_KEYS = [
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "ribHeadR", "ribRootR", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
-  "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap",
+  "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap", "wallRibNormal", "wallRibBossNormal",
   "wallRibLongOn", "wallRibLongCount", "wallRibLongStartMode", "wallRibLongStart", "wallRibLongEndMode", "wallRibLongEnd",
   "wallRibSplitOn", "wallRibSplitZ", "wallRibSplitInto", "wallRibSplitLength",
   "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth",
@@ -91,6 +91,7 @@ export const wallRibSpec = (p, wall) => ({
     cross: { start: p.wallRibCrossRampStartOn ? p.wallRibCrossRampStart : 0, end: p.wallRibCrossRampEndOn ? p.wallRibCrossRampEnd : 0, through: p.wallRibCrossRampThrough, shape: p.wallRibCrossRampShape },
   },
   cap: p.wallRibCapOn ? p.wallRibCap ?? p.hMouth / 2 + wall : null,
+  normal: !!p.wallRibNormal, bossNormal: !!p.wallRibBossNormal,
   // verrundete Kanten: Querrippen und Seiten wahlweise wie die Längsrippen (nur, wenn es die gibt)
   edges: (() => {
     const long = { head: p.wallRibLongHeadR, root: p.wallRibLongRootR };

@@ -1,8 +1,8 @@
 // Verrundete Kanten der Wandrippen: Kehle an der Wurzel, Rundung am Kopf (plate-body.js: profileBody; wall-ribs.js,
 // flank-ribs.js). Körper geschlossen, Querschnitt wie eingestellt, STEP-Flächen dicht, Volumen stimmig.
 import { describe, it, expect } from "vitest";
-import { solveHorn, makeProfile } from "./horn-math.js";
-import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
+import { solveHorn, makeProfile, throatMorph } from "./horn-math.js";
+import { buildShellGeometry, triangulate, shellPlanOutline, flangeLayout } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
 import { computeVolumes } from "./volume.js";
 import { edgeCheck } from "./test-helpers.js";
@@ -217,4 +217,123 @@ describe("verrundete Kanten: Seitenwände und Ring", () => {
     expect(root).toBeGreaterThan(plain);
     expect(root - plain).toBeLessThan(0.1 * plain);
   }, 120000);
+});
+
+describe("verrundete Kanten: am Throat-Flansch", () => {
+  it("schräg aus dem Flansch laufende Rippen am runden Throat: Kehle endet außen unter der Schale, kein Keil vor dem Flansch", () => {
+    // die äußeren Rippen laufen schräg nach außen: hinter der Flanschfläche liegt ihr äußerer Kehlenfuß noch im Flansch
+    const TH = 10, morph = throatMorph(s, RT, 300);
+    const layout = flangeLayout(s, RT, profile, null, W, { diameter: null, fallback: 182, thickness: TH, holes: { count: 4, circle: 101.6, diameter: 6.6, angle: 0 }, ribs: null }, 0, morph);
+    const spec = { ...SPEC, side: "top", long: LONG, edges: { long: { head: 1, root: 5 } } };
+    const g = buildShellGeometry(s, RT, profile, null, W, layout, 0, morph, undefined, null, resolveWallRibs(s, spec, shellPlanOutline(s, RT, W, TH), TH));
+    const rib = heightIndex(ribsOf(g).flatMap(f => triangulate(f)));
+    const deck = heightIndex(g.surfaces.filter(f => !f.rib && !f.body && !/^flange/.test(f.name)).flatMap(f => triangulate(f)));
+    // quer abtasten: wo eine Rippe beginnt oder endet (ihr Fuß), liegt sie unter der Schale (ROOT_DIP), nicht darüber – auch
+    // knapp vor dem Flansch (dort stand zuvor die Stirnfläche mit der Kehle heraus, 0,5 mm über der Schale)
+    let edges = 0;
+    for (const z of [TH + 0.3, TH + 1, TH + 3]) {
+      let prev = null;
+      for (let x = -60; x <= 60; x += 0.02) {
+        const r = rib(x, z), d = deck(x, z), on = !!(r && d);
+        if (on !== (prev !== null) && d) {
+          const at = on ? [x, r] : prev;
+          expect(at[1].top - deck(at[0], z).top, `z ${z}, x ${at[0].toFixed(2)}`).toBeLessThan(0);
+          edges++;
+        }
+        prev = on ? [x, r] : null;
+      }
+    }
+    expect(edges).toBeGreaterThanOrEqual(3 * 2);   // je Höhe mindestens die beiden äußeren Füße (dazwischen gehen die Kehlen ineinander über)
+  }, 120000);
+});
+
+describe("senkrecht zur Wand (Deckel und Boden)", () => {
+  // Schnitt eines Körpers mit der Ebene x = X: Punkte [y, z]
+  const sliceX = (f, X) => {
+    const pts = [];
+    for (const t of triangulate(f)) for (let i = 0; i < 3; i++) {
+      const a = t[i], b = t[(i + 1) % 3];
+      if ((a[0] - X) * (b[0] - X) < 0) { const u = (X - a[0]) / (b[0] - a[0]); pts.push([a[1] + u * (b[1] - a[1]), a[2] + u * (b[2] - a[2])]); }
+    }
+    return pts;
+  };
+  const cross = { count: 1, from: 380, to: 380, span: "wall" };
+  const flank = patch => ({ height: 12, corner: 0, connect: false, long: null, cross: null, ...patch });
+
+  it("aus: Körper bitgleich wie bisher", () => {
+    const spec = { long: LONG, cross, edges: EDGES };
+    expect(ribsOf(build({ ...spec, normal: false })).map(f => f.triangles)).toEqual(ribsOf(build(spec)).map(f => f.triangles));
+  }, 120000);
+
+  it("Querrippe am steigenden Deckel steht auf der Wandnormalen: Flanken quer zur Normalen genau t auseinander, Höhe entlang der Normalen", () => {
+    for (const side of ["top", "bottom"]) {
+      const g = build({ side, cross, normal: true });
+      const rib = ribsOf(g).find(f => /^wallRib[TB]0_/.test(f.name)), sg = side === "top" ? 1 : -1;
+      const deck = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
+      const surf = z => sg > 0 ? deck(0, z).top : -deck(0, z).bottom;
+      const pts = sliceX(rib, 0).map(([y, z]) => [sg * y, z]);
+      // Fußpunkt: Mitte der Unterkante (die beiden untersten Ecken entlang der Normalen), Normale aus der Neigung dort –
+      // zweimal, beginnend mit dem Mittel aller Punkte
+      let zc = pts.reduce((s, p) => s + p[1], 0) / pts.length, N, Q, along, acr, slope;
+      for (let it = 0; it < 3; it++) {
+        slope = (surf(zc + 1) - surf(zc - 1)) / 2;
+        N = [1 / Math.hypot(1, slope), -slope / Math.hypot(1, slope)]; Q = [-N[1], N[0]];   // (y, z): Normale, quer
+        const y0 = surf(zc), z0 = zc;
+        along = p => (p[0] - y0) * N[0] + (p[1] - z0) * N[1]; acr = p => (p[0] - y0) * Q[0] + (p[1] - z0) * Q[1];
+        const low = [...pts].sort((a, b) => along(a) - along(b)).slice(0, 2);
+        zc = (low[0][1] + low[1][1]) / 2;
+      }
+      expect(Math.abs(slope)).toBeGreaterThan(0.3);   // der Deckel steigt hier deutlich (sonst prüfte der Test nichts)
+      // Quer zur Normalen reicht der Querschnitt über die Dicke (senkrecht im Raum: t/cos β + Höhe·sin β ≈ 14 mm); ± 0,2 mm:
+      // die Neigung ist aus dem facettierten Netz gemessen (Rippe und Test an etwas anderen Stellen, ≈ 0,5°)
+      const w = pts.map(acr);
+      expect(Math.abs(Math.max(...w) - Math.min(...w) - T)).toBeLessThan(0.2);
+      expect(Math.max(...pts.map(along))).toBeCloseTo(RIB_H, 0);
+    }
+  }, 120000);
+
+  it("Zylinder an Kreuzungen senkrecht, Achse durch die Kreuzung der Mittelfasern auf halber Rippenhöhe; Bohrung frei", () => {
+    const boss = { d: 12, h: 20, bore: 5.6, depth: 14 };
+    const spec = { side: "top", long: LONG, cross, normal: true, crossBosses: { all: true, ids: [], boss } };
+    const g = build(spec), resolved = resolveWallRibs(s, { ...SPEC, ...spec }, outline, 0);
+    const deck = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
+    const ribs = ribsOf(g).filter(f => /^wallRibT/.test(f.name)).flatMap(f => triangulate(f).flat());
+    expect(resolved.bosses.length).toBe(3);
+    let shifted = 0;
+    resolved.bosses.forEach((b, bi) => {
+      // Deckfläche des Zylinders (Ring zwischen Mantel und Bohrung, waagerecht): ihr Mittel ist die Achse
+      const top = triangulate(g.surfaces.find(f => f.name === `bossT${bi}.deckel`)).flat(), yTop = top[0][1];
+      expect(Math.max(...top.map(p => Math.abs(p[1] - yTop)))).toBeLessThan(1e-9);
+      const uniq = [...new Map(top.map(p => [p.map(v => v.toFixed(6)).join(), p])).values()];
+      const c = [0, 2].map(i => uniq.reduce((sum, p) => sum + p[i], 0) / uniq.length);
+      // erwartet: Fußpunkt + H/2 · Normale (aus dem Netz gemessen) in der Draufsicht
+      const [x, z] = b.center, u = (dx, dz) => deck(x + dx, z + dz).top;
+      const sx = (u(1, 0) - u(-1, 0)) / 2, sz = (u(0, 1) - u(0, -1)) / 2, l = Math.hypot(1, sx, sz);
+      expect(Math.hypot(c[0] - (x - RIB_H / 2 * sx / l), c[1] - (z - RIB_H / 2 * sz / l))).toBeLessThan(0.15);
+      shifted = Math.max(shifted, Math.hypot(c[0] - x, c[1] - z));
+      // Bohrung frei: keine Ecke einer Rippe innerhalb der Bohrung oberhalb ihres Grunds
+      const floor = yTop - boss.depth;
+      for (const p of ribs) if (p[1] > floor + 0.01) expect(Math.hypot(p[0] - c[0], p[2] - c[1])).toBeGreaterThan(boss.bore / 2 - 1e-3);
+    });
+    expect(shifted).toBeGreaterThan(1);   // der Deckel steigt an den Kreuzungen (sonst prüfte der Test nichts)
+    closed(ribsOf(g));
+  }, 120000);
+
+  it.each([[10, true, false], [0, true, false], [10, false, false], [10, true, true]])("Längs- und Querrippen, Ring über die Kante (Kantenradius %i, 0: scharfe Kante; Kehlen und Kopf: %s) und Zylinder (senkrecht zur Wand: %s): alle Körper geschlossen, STEP dicht, Stöße deckungsgleich", (edgeR, rounded, bossNormal) => {
+    const spec = {
+      // ohne Kehlen ebenfalls Eck- und Seitenstück (sonst ein Körper mit senkrechter Seite: die Rippe müsste sich davor aufrichten)
+      long: LONG, cross: { count: 2, from: 300, to: 400, span: "wall" }, edges: rounded ? EDGES : undefined, normal: true, bossNormal, flank: flank({ connect: true, corner: 6 }),
+      nodes: [{ rib: "L2", s: 330, spokes: [{ angle: 60, length: 40 }], mirror: true, boss: { d: 12, h: 15, bore: 5.6, depth: 8 } }],
+    };
+    const g = build(spec, edgeR), ribs = ribsOf(g).filter(f => !f.flank);
+    closed(ribs);
+    for (const f of ribs.filter(f => f.ruled)) expect(stepOk(f)).toEqual({ name: f.name, problems: [], euler: 2 });
+    // Ring: das Deckelstück richtet sich zum Ende hin auf und übergibt Ecke und Seite seine Endzeile genau
+    const key = p => p.map(v => Math.round(v * 1e5)).join(",");
+    const shared = (a, b) => { const set = new Set(triangulate(a).flat().map(key)); return new Set(triangulate(b).flat().map(key).filter(k => set.has(k))).size; };
+    const rings = ribs.filter(f => /^wallRibT\d+_\d+$/.test(f.name) && ribs.some(c => c.name === `${f.name}x0e`));
+    expect(rings.length).toBe(2);
+    // gemeinsame Punkte: der ganze Querschnitt (ohne Kehlen: vier Ecken und der Mittelpunkt des Fächers)
+    for (const deck of rings) for (const j of [0, 1]) expect(shared(deck, ribs.find(f => f.name === `${deck.name}x${j}e`))).toBeGreaterThanOrEqual(rounded ? 11 : 5);
+  }, 240000);
 });

@@ -72,13 +72,13 @@ export function plateArea(path, widths) {
  * @param path    Weg [[x, z], …], mindestens zwei Punkte
  * @param widths  Dicke je Punkt [mm]
  * @param rows    je Punkt { top, bottom }: Höhe h der Ober- und Unterkante (top > bottom); mit verrundeten Kanten dazu
- *                root und head (siehe shapeRow) – dann baut profileBody den Körper
+ *                root und head (siehe shapeRow), gekippt dazu tilt und pivot (siehe tiltOf) – dann baut profileBody den Körper
  * @param options für ruled: { map, flip } (siehe ruledFaces)
  * @returns {{ triangles, faces, ruled }}  faces: ebene Flächen, je eine Liste von Dreiecken; ruled: dieselbe Platte aus
  *   Regelflächen (ruledFaces, für STEP)
  */
 export function plateBody(path, widths, rows, options) {
-  if (rows.some(rounded)) return profileBody(path, widths, rows, options);
+  if (rows.some(r => rounded(r) || tiltOf(r))) return profileBody(path, widths, rows, options);
   const { left, right } = plateOutline(path, widths), norms = pathNormals(path);
   const at = (side, k, h) => [side[k][0], h, side[k][1]];
   const rowsP = rows.map((r, k) => ({ top: at(right, k, r.top), bottom: at(right, k, r.bottom) }));
@@ -143,6 +143,33 @@ export const rootFade = (d, len) => { const u = Math.max(0, Math.min(1, d / len)
 const rounded = r => !!(r.root?.some(s => s?.a > 0) || r.head?.some(s => s?.a > 0));
 
 /**
+ * Gekippte Zeile (Rippe senkrecht zur Wand): die Hochachse des Querschnitts ist die Wandnormale N = (tilt, lean, c) in
+ * (Normale des Wegs n, Richtung des Wegs t, Höhe) – tilt quer, lean entlang des Wegs, c = √(1 − tilt² − lean²). Der Querschnitt
+ * steht senkrecht zur Richtung der Rippe auf der Fläche T = (0, 1, −lean/c) (dort steigt die Fläche um −lean/c): quer zeigt
+ * B = T × N (nach +n). Ein Punkt (o, h) liegt bei P + o·B + (h − pivot)·N, P = (Weg, pivot). Ohne lean bleibt der Querschnitt
+ * in seiner senkrechten Ebene, um (0, pivot) gedreht. null: nicht gekippt.
+ */
+export function tiltOf(row) {
+  const s = row?.tilt || 0, l = row?.lean || 0;
+  if (!(s || l) || !Number.isFinite(s) || !Number.isFinite(l)) return null;
+  const c = Math.sqrt(Math.max(1e-12, 1 - s * s - l * l));
+  const b = [c + l * l / c, -s * l / c, -s], bl = Math.hypot(...b);
+  return { s, l, c, p: row.pivot ?? 0, B: b.map(v => v / bl) };
+}
+/** Punkt (o, h) des Querschnitts einer gekippten Zeile in (quer, hoch) seiner Ebene – den Versatz entlang des Wegs (lean) ohne;
+ *  ungekippt unverändert. */
+export function tiltPoint(tl, o, h) {
+  if (!tl) return [o, h];
+  const d = h - tl.p;
+  return [o * tl.B[0] + d * tl.s, tl.p + o * tl.B[2] + d * tl.c];
+}
+/** Punkt (o, h) des Querschnitts einer gekippten Zeile als (entlang n, entlang t, Höhe). */
+export function framePoint(tl, o, h) {
+  const d = h - tl.p;
+  return [o * tl.B[0] + d * tl.s, o * tl.B[1] + d * tl.l, tl.p + o * tl.B[2] + d * tl.c];
+}
+
+/**
  * Querschnitt einer Zeile auf zulässige Werte bringen. Je Seite (0: links = −Normale, 1: rechts = +Normale):
  *   root { a, v, base, slope }: Kehle – quer a (von der Flanke nach außen), hoch v (über der Fläche), Fuß auf der Höhe base
  *     (Wandfläche minus ROOT_DIP); slope: Steigung der Fläche von der Flanke nach außen (dh/da) – die Viertelellipse wird daran
@@ -178,12 +205,32 @@ export function shapeRow(row, hw) {
  * der Überlappung (wall-ribs.js). Über der Kehle die Ellipse, über dem Kopf die Rundung.
  */
 export function profileTop(row, hw, o) {
+  const tl = tiltOf(row);
+  if (tl) {
+    // gekippt: oberster Schnitt der Senkrechten bei o mit dem gedrehten Umlauf (ohne den Versatz entlang des Wegs – fürs Raster)
+    const { pts } = profileLoop(row, hw, loopFlags(row, hw));
+    const w = pts.map(([a, h]) => tiltPoint(tl, a, h));
+    let best = null;
+    w.forEach((p, i) => {
+      const q = w[(i + 1) % w.length], lo = Math.min(p[0], q[0]), hi = Math.max(p[0], q[0]);
+      if (o < lo || o > hi || hi - lo < 1e-12) return;
+      const y = p[1] + (q[1] - p[1]) * (o - p[0]) / (q[0] - p[0]);
+      if (best === null || y > best) best = y;
+    });
+    return best;
+  }
   const s = shapeRow(row, hw), side = o < 0 ? 0 : 1, d = Math.abs(o);
   const r = s.root[side], h = s.head[side];
   if (d > hw + r.a) return null;
   if (d > hw) { const u = (hw + r.a - d) / r.a; return r.base - r.slope * r.a * u + r.v - r.v * Math.sqrt(Math.max(0, 1 - u * u)); }
   if (h.a > 0 && d > hw - h.a) { const u = (d - (hw - h.a)) / h.a; return s.top - h.b + h.b * Math.sqrt(Math.max(0, 1 - u * u)); }
   return s.top;
+}
+
+/** Flags für profileLoop aus einer einzelnen Zeile (welche Kehlen und Rundungen sie hat, vollrund). */
+function loopFlags(row, hw) {
+  const root = [0, 1].map(s => row.root?.[s]?.a > 0), head = [0, 1].map(s => row.head?.[s]?.a > 0);
+  return { root, head, full: head[0] && head[1] && Math.min(row.head[0].a, hw) + Math.min(row.head[1].a, hw) >= 2 * hw - 1e-9 };
 }
 
 /**
@@ -250,13 +297,24 @@ function profileBody(path, widths, rows, { map = p => p, flip = false } = {}) {
   }));
   const loops = fixed.map((r, k) => profileLoop(r, hws[k], flags));
   const corner = loops[0].corner, N = loops[0].pts.length;
-  const at = (k, [o, h]) => [path[k][0] + o * norms[k][0], h, path[k][1] + o * norms[k][1]];
+  const tilts = rows.map(tiltOf);
+  // gekippt: entlang n und t (t = Richtung des Wegs im Grundriss) und in der Höhe
+  const at = (k, [o0, h0]) => {
+    const n = norms[k];
+    if (!tilts[k]) return [path[k][0] + o0 * n[0], h0, path[k][1] + o0 * n[1]];
+    const [a, b, h] = framePoint(tilts[k], o0, h0);
+    return [path[k][0] + a * n[0] - b * n[1], h, path[k][1] + a * n[1] + b * n[0]];
+  };
   const lines = Array.from({ length: N }, (_, i) => loops.map((l, k) => at(k, l.pts[i])));
   // Außenrichtung des Stücks i → i+1 des Querschnitts in Zeile k (3D); null, wenn es dort keine Länge hat
   const outDir = (i, k) => {
     const p = loops[k].pts[i], q = loops[k].pts[(i + 1) % N], dO = q[0] - p[0], dH = q[1] - p[1];
     if (Math.hypot(dO, dH) < 1e-12) return null;
-    return [dH * norms[k][0], -dO, dH * norms[k][1]];
+    // (dH, −dO) quer/hoch; gekippt nO·B + nH·N
+    const tl = tilts[k], n = norms[k];
+    if (!tl) return [dH * n[0], -dO, dH * n[1]];
+    const a = dH * tl.B[0] - dO * tl.s, b = dH * tl.B[1] - dO * tl.l, h = dH * tl.B[2] - dO * tl.c;
+    return [a * n[0] - b * n[1], h, a * n[1] + b * n[0]];
   };
 
   // Flächen je Seite des Querschnitts; ebene Nachbarstücke zusammengefasst
@@ -510,7 +568,9 @@ export function arcPosition(path, p) {
 
 /** Höhen einer Zeile, die beim Ausdünnen erhalten bleiben sollen: Ober-, Unterkante, Fuß und Höhe der Kehlen, Kopfhöhe. */
 export const rowValues = r => [r.top, r.bottom,
-  ...[0, 1].flatMap(i => [r.root?.[i]?.base ?? r.bottom, r.root?.[i]?.v ?? 0, (r.root?.[i]?.slope ?? 0) * (r.root?.[i]?.a ?? 0), r.head?.[i]?.b ?? 0])];   // immer gleich lang
+  ...[0, 1].flatMap(i => [r.root?.[i]?.base ?? r.bottom, r.root?.[i]?.v ?? 0, (r.root?.[i]?.slope ?? 0) * (r.root?.[i]?.a ?? 0), r.head?.[i]?.b ?? 0]),
+  // gekippt: Drehpunkt und Versatz durch die Neigung über Höhe und Breite des Querschnitts (Kehlen eingeschlossen)
+  r.pivot ?? r.bottom, ...[r.tilt ?? 0, r.lean ?? 0].map(v => v * (r.top - r.bottom + 2 * Math.max(0, ...(r.root ?? []).map(x => x?.a ?? 0))))];   // immer gleich lang
 
 /**
  * Rippenstück ausdünnen (Douglas-Peucker): ein Punkt entfällt, wenn der Weg ohne ihn im Grundriss höchstens SIMPLIFY_PLAN und

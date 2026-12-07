@@ -22,7 +22,7 @@ const BASE = {
   wallRibFlankCrossRampStartOn: false, wallRibFlankCrossRampStart: 20, wallRibFlankCrossRampEndOn: false, wallRibFlankCrossRampEnd: 20, wallRibFlankCrossRampThrough: false,
   wallRibLongRampShape: "linear", wallRibCrossRampShape: "linear", wallRibFlankLongRampShape: "linear", wallRibFlankCrossRampShape: "linear",
   wallRibFlankBossOn: false, wallRibFlankBossAll: true, wallRibFlankBossIds: [], wallRibFlankBossD: 12, wallRibFlankBossH: 15, wallRibFlankBoreD: 5.6, wallRibFlankBoreDepth: 8,
-  wallRibCapOn: false, wallRibCap: null, wallRibLongOn: true, wallRibLongCount: 3, wallRibLongStartMode: "throat", wallRibLongStart: 100, wallRibLongEndMode: "mouth", wallRibLongEnd: 300,
+  wallRibCapOn: false, wallRibCap: null, wallRibNormal: false, wallRibBossNormal: false, wallRibLongOn: true, wallRibLongCount: 3, wallRibLongStartMode: "throat", wallRibLongStart: 100, wallRibLongEndMode: "mouth", wallRibLongEnd: 300,
   wallRibSplitOn: false, wallRibSplitZ: 150, wallRibSplitInto: 2, wallRibSplitLength: 60, wallRibCrossOn: false, wallRibCrossCount: 2, wallRibCrossFrom: 150, wallRibCrossTo: 300, wallRibCrossSpan: "wall", wallRibNodes: [],
   wallRibCrossBossOn: false, wallRibCrossBossAll: true, wallRibCrossBossIds: [], wallRibCrossBossD: 12, wallRibCrossBossH: 15, wallRibCrossBoreD: 5.6, wallRibCrossBoreDepth: 8,
   vaneStagger: false, vaneStages: 1, vaneStagesAuto: false, vaneStageMode: "channel", vaneStageChannel: 30, vaneStageZ1: 200, vaneStageZ2: 300, vaneStageZ3: 400,

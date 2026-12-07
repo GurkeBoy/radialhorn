@@ -85,6 +85,8 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
           <SegmentedButtons options={WALL_RIB_SIDES} labels={{ both: t("wallRibs.side.both"), top: t("wallRibs.side.top"), bottom: t("wallRibs.side.bottom") }} value={v.wallRibSide} onChange={set.wallRibSide} />
           <Slider label={t("wallRibs.thickness")} value={v.wallRibThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.wallRibThickness} />
           <Slider label={t("wallRibs.height")} value={v.wallRibHeight} min={1} max={80} step={1} unit="mm" onChange={set.wallRibHeight} />
+          <Toggle label={t("wallRibs.normal")} checked={v.wallRibNormal} onChange={set.wallRibNormal} info={t("wallRibs.normalInfo")} />
+          {v.wallRibNormal && hasBosses && <Toggle label={t("wallRibs.bossNormal")} checked={v.wallRibBossNormal} onChange={set.wallRibBossNormal} info={t("wallRibs.bossNormalInfo")} />}
           <Toggle label={t("wallRibs.cap")} checked={v.wallRibCapOn} onChange={set.wallRibCapOn} info={t("wallRibs.capInfo")} />
           {v.wallRibCapOn && <>
             <Toggle label={t("wallRibs.capMouth")} checked={v.wallRibCap === null} onChange={on => set.wallRibCap(on ? null : Math.round(capAuto * 2) / 2)} />

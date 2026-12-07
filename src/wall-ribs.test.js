@@ -341,6 +341,15 @@ describe("Zylinder an Kreuzungen", () => {
     expect(both.bosses).toHaveLength(1);
   });
 
+  it("Äste einer Teilung kreuzen die Querrippe dicht nebeneinander: ein Zylinder in ihrer Mitte (nicht am ersten Ast)", () => {
+    const r = resolve({ long: { ...LONG, count: 1, split: { z: 30, into: 3, length: 60 } }, cross: { count: 1, from: 40, to: 40, span: "wall" }, crossBosses: { all: true, ids: [], boss: BOSS } });
+    const near = r.crossings.filter(c => Math.abs(c.point[0]) < BOSS.d / 2);
+    expect(near.length).toBeGreaterThan(1);
+    expect(Math.max(...near.map(c => Math.abs(c.point[0])))).toBeGreaterThan(3);   // die Äste kreuzen neben der Achse
+    expect(r.bosses).toHaveLength(1);
+    expect(r.bosses[0].center[0]).toBeCloseTo(0, 6);
+  });
+
   it("Körper: Zylinder geschlossen, Rippen enden in ihrer Wand", () => {
     const r = resolve(spec({ all: true, ids: [], boss: BOSS }));
     const g = buildShellGeometry(s, RT, profile, null, W, null, 0, null, undefined, null, r);

@@ -168,11 +168,11 @@ describe("fuseStepBodies", () => {
   }, 600000);
 
   // Kantenradius 0 (gemessen), 5 und 10 (Rundung genau als Kreis): exakt vereint scheiterten je nach Radius andere
-  it.each([0, 5, 10])("verrundete seitliche Rippen und Ring über die Kante (Kantenradius %i): vereint ein gültiger Körper", async edgeR => {
+  it.each([[0, false, true], [5, false, true], [10, false, true], [5, true, true], [5, true, false]])("seitliche Rippen und Ring über die Kante (Kantenradius %i, senkrecht zur Wand: %s, verrundet: %s): vereint ein gültiger Körper", async (edgeR, normal, rounded) => {
     const s = solveHorn(500, 60, RT, 120, 100), profile = makeProfile(s, RT, H, "exponential", 0.5);
     const wallRibs = resolveWallRibs(s, {
-      side: "top", thickness: 4, height: 12, cap: null, long: null, nodes: [],
-      cross: { count: 1, from: 260, to: 260, span: "wall" }, edges: { cross: { head: 1.5, root: 2.5 }, flank: { head: 1, root: 2 } },
+      side: "top", thickness: 4, height: 12, cap: null, long: null, nodes: [], normal,
+      cross: { count: 1, from: 260, to: 260, span: "wall" }, edges: rounded ? { cross: { head: 1.5, root: 2.5 }, flank: { head: 1, root: 2 } } : undefined,
       flank: { height: 10, corner: 5, connect: true, long: { count: 1, start: { mode: "z", value: 200 }, end: { mode: "mouth" } }, cross: null },
     }, shellPlanOutline(s, RT, WALL, 0), 0);
     const design = { s, rt: RT, profile, fillet: null, wall: WALL, edgeR, morph: null, flange: null, wallRibs };
