@@ -19,7 +19,7 @@ Sagt der Nutzer „lass uns an den Etappen weitermachen“ (oder ähnlich): **`v
 | `npm run wellenfront` | Empfindlichkeit des Frequenzgangs auf die Wellenfront-Form (Konsolenausgabe) |
 | `npm run wellenfront:laplace` | App-S(x) und gerechnete Wellenfronten gegen eine Helmholtz-Referenz, runde Hörner (≈ 1 min, Konsole, `validation/wellenfront/fronten.svg`) |
 | `npm run wellenfront:3d -- <Fall>` | Radial, oval, rechteckig, auch frei stehend (`frei-*`): App- und 3D-Flächenkurve gegen eine 3D-Wellenrechnung (Minuten je Fall, Konsole; `FAR=2` verdoppelt den Außenraum) |
-| `npm run etappen` | 3D-Referenz bis 6 kHz in Etappen (zusammen ≈ 25 h, jederzeit abbrechbar); Auswertung: `npm run etappen:auswerten`. **Vorher `validation/wellenfront/etappen/README.md` lesen** (Kriterien, Stand, nächste Schritte) |
+| `npm run etappen` | 3D-Referenz bis 6 kHz in Etappen (auf der CPU zusammen ≈ 25 h, mit `-- --gpu` auf einer NVIDIA-Karte ≈ 20 min; jederzeit abbrechbar); Auswertung: `npm run etappen:auswerten`. **Vorher `validation/wellenfront/etappen/README.md` lesen** (Kriterien, Stand, nächste Schritte) |
 
 Vor jedem Commit: `npm run lint` und `npm test` grün. Dasselbe prüft die CI bei jedem Push auf `master` und jedem PR (`.github/workflows/ci.yml`, Ubuntu, Node 24).
 

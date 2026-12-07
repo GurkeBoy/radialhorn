@@ -6,6 +6,8 @@
 // Gerechnet wird ein Viertel (x ≥ 0 seitlich, y ≥ 0 hoch, z Hornachse), mit Boden eine Hälfte. Die Geometrie ist je Säule (x, z) beschrieben:
 // top(x, z) = Höhe der Luft über der Mittelebene (0: fest, Infinity: offen). Ein Lauf liefert alle Frequenzen.
 
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { cutCellGrid } from "../../src/wavefront/grid.js";
 
 /**
@@ -119,20 +121,9 @@ function updatePressures({ nx, ny, nz, Ax, Ay, Az, invV, px, py, pz, p, ux, uy, 
   }
 }
 
-/**
- * Puls durchlaufen lassen und Druck und Volumenfluss am Hals mitschreiben.
- * @param grid      aus buildGrid
- * @param duration  Rechenzeit [s]
- * @param fMax      höchste Frequenz, die der Puls anregen soll [Hz]
- * @param delay     (x, y) ⇒ Verzögerung der Halszelle mit diesem Mittelpunkt [s, ≥ 0]; ohne: ebene Front. p ist dann das um die
- *   Verzögerungen zurückgeschobene Flächenmittel, so dass p·q* die abgegebene Leistung bleibt
- * @returns {{ dt, p: Float64Array, q: Float64Array, area, dz0 }}  q: Volumenfluss des ganzen Horns zur halben Zeit davor
- */
-export function simulatePulse(grid, { c, rho, duration, fMax, delay, progress }) {
+/** Was CPU- und GPU-Lauf gemeinsam brauchen: Felder, Vorfaktoren, Halszellen, Anregung, Mitschrift am Hals. */
+function setup(grid, { c, rho, duration, fMax, delay }) {
   const { nx, ny, nz, dx, dy, dz, Ax, Ay, Az, invV, dt, axes, k0 } = grid;
-  const n = nx * ny * nz;
-  const px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n), p = new Float64Array(n);
-  const ux = new Float64Array(n), uy = new Float64Array(n), uz = new Float64Array(n);
   const pxA = damping(axes.x, dt, c, false), pyA = damping(axes.y, dt, c, false), pzA = damping(axes.z, dt, c, false);
   const uxA = damping(axes.x, dt, c, true), uyA = damping(axes.y, dt, c, true), uzA = damping(axes.z, dt, c, true);
   const gap = d => d.map((v, i) => i ? (d[i - 1] + v) / 2 : v);
@@ -156,15 +147,48 @@ export function simulatePulse(grid, { c, rho, duration, fMax, delay, progress })
   const f0 = fMax / 3, tau = 1 / (Math.PI * f0 * Math.SQRT2), t0 = 5 * tau;
   const velocity = t => -(t - t0) / tau * Math.exp(-(((t - t0) / tau) ** 2) / 2);
 
-  // Alles, was die beiden Schritte brauchen: Vorfaktoren je Achse, damit die inneren Schleifen nur noch Felder lesen
+  // Alles, was die beiden Schritte brauchen: Vorfaktoren je Achse, damit die inneren Schleifen nur noch Felder lesen (die Felder selbst
+  // legt der jeweilige Lauf an)
   const state = {
-    nx, ny, nz, Ax, Ay, Az, invV, px, py, pz, p, ux, uy, uz,
+    nx, ny, nz, Ax, Ay, Az, invV,
     uxa: uxA.a, uya: uyA.a, uza: uzA.a, pxa: pxA.a, pya: pyA.a, pza: pzA.a,
     uxb: uxA.b.map((v, i) => v * dt / (rho * gx[i])), uyb: uyA.b.map((v, j) => v * dt / (rho * gy[j])), uzb: uzA.b.map((v, k) => v * dt / (rho * gz[k])),
     pxb: pxA.b.map(v => v * dt * K), pyb: pyA.b.map(v => v * dt * K), pzb: pzA.b.map(v => v * dt * K),
   };
 
-  const steps = Math.ceil(duration / dt), pRec = new Float64Array(steps), qRec = new Float64Array(steps);
+  // Druck jeder Halszelle (pAt(n)) um ihre Verzögerung zurückschieben (zwischen zwei Zeitschritten linear verteilt)
+  const record = (pRec, step, pAt) => {
+    let sum = 0;
+    for (let n = 0; n < throat.length; n++) {
+      const value = Az[throat[n]] * pAt(n) / area, shift = delays[n] / dt;
+      const whole = Math.floor(shift), part = shift - whole, at = step - whole;
+      sum += value;
+      if (at >= 0) pRec[at] += (1 - part) * value;
+      if (part > 0 && at >= 1) pRec[at - 1] += part * value;
+    }
+    if (!Number.isFinite(sum)) throw new Error(`Rechnung instabil bei Schritt ${step}`);
+  };
+
+  const steps = Math.ceil(duration / dt);
+  const result = (pRec, qRec) => ({ dt, p: pRec, q: qRec, area: grid.parts * area, dz0: dz[k0] });
+  return { state, throat, delays, velocity, steps, area, record, result };
+}
+
+/**
+ * Puls durchlaufen lassen und Druck und Volumenfluss am Hals mitschreiben.
+ * @param grid      aus buildGrid
+ * @param duration  Rechenzeit [s]
+ * @param fMax      höchste Frequenz, die der Puls anregen soll [Hz]
+ * @param delay     (x, y) ⇒ Verzögerung der Halszelle mit diesem Mittelpunkt [s, ≥ 0]; ohne: ebene Front. p ist dann das um die
+ *   Verzögerungen zurückgeschobene Flächenmittel, so dass p·q* die abgegebene Leistung bleibt
+ * @returns {{ dt, p: Float64Array, q: Float64Array, area, dz0 }}  q: Volumenfluss des ganzen Horns zur halben Zeit davor
+ */
+export function simulatePulse(grid, { c, rho, duration, fMax, delay, progress }) {
+  const { state, throat, delays, velocity, steps, area, record, result } = setup(grid, { c, rho, duration, fMax, delay });
+  const { dt } = grid, n = grid.nx * grid.ny * grid.nz;
+  for (const name of ["px", "py", "pz", "p", "ux", "uy", "uz"]) state[name] = new Float64Array(n);
+  const { uz, p } = state;
+  const pRec = new Float64Array(steps), qRec = new Float64Array(steps);
   for (let step = 0; step < steps; step++) {
     updateVelocities(state);
     const t = (step + 0.5) * dt, v = velocity(t);
@@ -172,20 +196,68 @@ export function simulatePulse(grid, { c, rho, duration, fMax, delay, progress })
 
     updatePressures(state);
 
-    // Druck jeder Halszelle um ihre Verzögerung zurückschieben (zwischen zwei Zeitschritten linear verteilt)
-    let sum = 0;
-    for (let n = 0; n < throat.length; n++) {
-      const m = throat[n], value = Az[m] * p[m] / area, shift = delays[n] / dt;
-      const whole = Math.floor(shift), part = shift - whole, at = step - whole;
-      sum += value;
-      if (at >= 0) pRec[at] += (1 - part) * value;
-      if (part > 0 && at >= 1) pRec[at - 1] += part * value;
-    }
+    record(pRec, step, n => p[throat[n]]);
     qRec[step] = grid.parts * area * v;
-    if (!Number.isFinite(sum)) throw new Error(`Rechnung instabil bei Schritt ${step}`);
     if (progress && step % 500 === 0) progress(step, steps);
   }
-  return { dt, p: pRec, q: qRec, area: grid.parts * area, dz0: dz[k0] };
+  return result(pRec, qRec);
+}
+
+/**
+ * Wie simulatePulse, die Zeitschleife aber auf einer NVIDIA-Karte (fdtd_gpu.py, Python mit numpy und cupy). Gleiche Rechnung in
+ * doppelter Genauigkeit und gleicher Reihenfolge der Rechenschritte; Anregung und Mitschrift am Hals bleiben hier. Python: Umgebungs-
+ * variable FDTD_PYTHON, sonst "python".
+ */
+export async function simulatePulseGpu(grid, { c, rho, duration, fMax, delay, progress }) {
+  const { state, throat, delays, velocity, steps, area, record, result } = setup(grid, { c, rho, duration, fMax, delay });
+  const { dt } = grid, nT = throat.length;
+  // Schnelle jeder Halszelle je Zeitschritt, mit denselben Zahlen wie auf der CPU
+  const drive = new Float64Array(steps * nT), qRec = new Float64Array(steps);
+  for (let step = 0; step < steps; step++) {
+    const t = (step + 0.5) * dt, v = velocity(t);
+    for (let n = 0; n < nT; n++) drive[step * nT + n] = delays[n] ? velocity(t - delays[n]) : v;
+    qRec[step] = grid.parts * area * v;
+  }
+  const { nx, ny, nz, Ax, Ay, Az, invV } = state;
+  const pThroat = await runGpu({ nx, ny, nz, steps, nT }, [
+    Ax, Ay, Az, invV, state.uxa, state.uxb, state.pxa, state.pxb, state.uya, state.uyb, state.pya, state.pyb,
+    state.uza, state.uzb, state.pza, state.pzb, Int32Array.from(throat), drive,
+  ], progress);
+  const pRec = new Float64Array(steps);
+  for (let step = 0; step < steps; step++) record(pRec, step, n => pThroat[step * nT + n]);
+  return result(pRec, qRec);
+}
+
+/** fdtd_gpu.py starten: Kopfzeile und Felder über stdin, Fortschritt über stderr, Druck an den Halszellen über stdout. */
+function runGpu(head, arrays, progress) {
+  const python = process.env.FDTD_PYTHON || "python";
+  const script = fileURLToPath(new URL("./fdtd_gpu.py", import.meta.url));
+  return new Promise((resolve, reject) => {
+    const child = spawn(python, ["-I", script], { stdio: ["pipe", "pipe", "pipe"] });
+    const out = [], messages = [];
+    let rest = "";
+    child.stdout.on("data", chunk => out.push(chunk));
+    child.stderr.on("data", chunk => {
+      const lines = (rest + chunk).split(/\r?\n/);
+      rest = lines.pop();
+      for (const text of lines) {
+        const step = /^schritt (\d+) (\d+)$/.exec(text);
+        if (step) progress?.(Number(step[1]), Number(step[2]));
+        else messages.push(text);
+      }
+    });
+    child.on("error", error => reject(new Error(`GPU-Rechnung: ${python} lässt sich nicht starten (FDTD_PYTHON setzen): ${error.message}`)));
+    child.on("close", code => {
+      if (code !== 0) return reject(new Error(`GPU-Rechnung abgebrochen (Code ${code}):\n${[...messages, rest].join("\n")}`));
+      const bytes = Buffer.concat(out);
+      if (bytes.length !== head.steps * head.nT * 8) return reject(new Error(`GPU-Rechnung: ${bytes.length} Byte statt ${head.steps * head.nT * 8}`));
+      resolve(new Float64Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
+    });
+    child.stdin.on("error", () => {});   // stirbt Python vorher, meldet "close" den Grund
+    child.stdin.write(JSON.stringify(head) + "\n");
+    for (const a of arrays) child.stdin.write(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
+    child.stdin.end();
+  });
 }
 
 /**

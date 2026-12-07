@@ -5,6 +5,8 @@
 //   npm run etappen -- --stunden 6          nach 6 Stunden keinen neuen Lauf mehr beginnen
 //   npm run etappen -- --teil 1/2           auf zwei Rechnern gleichzeitig: dieser nimmt jeden zweiten Lauf (der andere 2/2)
 //   npm run etappen -- --probe              Selbsttest in etwa einer Minute (grobes Gitter, schreibt nicht ins Projekt)
+//   npm run etappen -- --gpu                Zeitschleife auf der NVIDIA-Karte (Python mit cupy, Pfad in FDTD_PYTHON; README.md)
+//   npm run etappen -- --probe --gpu        Selbsttest der GPU: gleiche Probe auf CPU und GPU, Ergebnisse müssen übereinstimmen
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +14,7 @@ import { join } from "node:path";
 import { DESIGN_DEFAULTS } from "../../../src/project.js";
 import { logFrequencies } from "../../../src/simulation.js";
 import { CASES } from "../faelle3d.js";
-import { hornImpedance } from "../fdtd-horn.js";
+import { hornImpedance, hornImpedanceGpu } from "../fdtd-horn.js";
 import { hornOf } from "../horn.js";
 import { AIR, spaceOf } from "../treiber.js";
 import { RESULTS, crossCheck, readResults } from "./auswerten.js";
@@ -20,18 +22,19 @@ import { F_MAX, JOBS, PULSE_F_MAX, THROAT_ANGLE, job } from "./plan.js";
 
 const args = process.argv.slice(2);
 const option = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
+const gpu = args.includes("--gpu");
 const hours = minutes => minutes < 90 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`;
 
 function commit() {
   try { return execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch { return null; }
 }
 
-function run(j, folder, scale = 1) {
+async function run(j, folder, scale = 1, onGpu = gpu) {
   const input = { ...DESIGN_DEFAULTS, showRaumecke: false, ...CASES[j.name] };
   const horn = hornOf(input), h = j.cell * scale / 1000;
   const f = logFrequencies(100, F_MAX, 24);
   const started = Date.now();
-  const ref = hornImpedance(horn, f, AIR, {
+  const ref = await (onGpu ? hornImpedanceGpu : hornImpedance)(horn, f, AIR, {
     h, hMax: 2.5 * h, duration: j.duration / 1000, fMax: PULSE_F_MAX,
     throat: j.angle ? { radius: input.throatDiam / 2000, angle: j.angle } : undefined,
     progress: (step, steps) => {
@@ -42,7 +45,7 @@ function run(j, folder, scale = 1) {
   });
   const result = {
     case: j.name, eingabe: CASES[j.name], h_mm: j.cell * scale, angle: j.angle, duration_ms: j.duration, fMaxPulse: PULSE_F_MAX,
-    space: spaceOf(horn.solidAngle), cells: ref.cells, steps: ref.steps, seconds: Math.round(ref.seconds), tail: ref.tail, commit: commit(),
+    space: spaceOf(horn.solidAngle), cells: ref.cells, steps: ref.steps, seconds: Math.round(ref.seconds), tail: ref.tail, rechner: onGpu ? "gpu" : "cpu", commit: commit(),
     f: f.map(v => +v.toFixed(1)), z: ref.z.map(v => [v.re, v.im]),
   };
   // erst vollständig schreiben, dann umbenennen: ein Abbruch hinterlässt keine halbe Ergebnisdatei
@@ -57,10 +60,16 @@ if (args.includes("--probe")) {
   const folder = mkdtempSync(join(tmpdir(), "etappen-probe-"));
   for (const j of [job(1, "standard"), job(1, "standard", 6, THROAT_ANGLE)]) {
     console.log(`  Probe ${j.id} (4-fach gröber, Ergebnis nicht belastbar)`);
-    const r = run(j, folder, 4);
+    const r = await run(j, folder, 4, false);
     if (!r.z.every(([re, im]) => Number.isFinite(re) && Number.isFinite(im))) throw new Error("Probe: keine gültigen Zahlen");
+    if (!gpu) continue;
+    console.log(`  dieselbe Probe auf der GPU`);
+    const g = await run(j, mkdtempSync(join(tmpdir(), "etappen-probe-gpu-")), 4, true);
+    const diff = Math.max(...r.z.map(([re, im], i) => Math.hypot(re - g.z[i][0], im - g.z[i][1]) / Math.hypot(re, im)));
+    if (!(diff < 1e-9)) throw new Error(`Probe: GPU weicht von der CPU ab (relativ ${diff.toExponential(1)})`);
+    console.log(`  GPU gleich CPU (größte relative Abweichung ${diff.toExponential(1)})`);
   }
-  console.log(`Probe in Ordnung. (Dateien: ${folder})`);
+  console.log(`Probe in Ordnung${gpu ? ", GPU einsatzbereit" : ""}. (Dateien: ${folder})`);
   process.exit(0);
 }
 
@@ -71,7 +80,7 @@ const limit = Number(option("--stunden") ?? Infinity) * 3600000;
 
 const done = readResults();
 const open = JOBS.filter(j => !done[j.id]);
-console.log(`Läufe: ${JOBS.length - open.length} von ${JOBS.length} fertig, offen etwa ${hours(open.reduce((s, j) => s + j.minutes, 0))} Rechenzeit (Schätzung für einen i7-6500U).`);
+console.log(`Läufe: ${JOBS.length - open.length} von ${JOBS.length} fertig, offen etwa ${hours(open.reduce((s, j) => s + j.minutes, 0))} Rechenzeit (Schätzung für einen i7-6500U${gpu ? ", die GPU ist viel schneller" : ""}).`);
 if (args.includes("--liste")) {
   for (const j of JOBS) console.log(`  ${done[j.id] ? "fertig" : "offen "}  Etappe ${j.stage}  ${j.id.padEnd(32)} ${done[j.id] ? "" : "≈ " + hours(j.minutes)}`);
   process.exit(0);
@@ -90,6 +99,6 @@ for (const j of mine) {
   }
   if (Date.now() - start > limit) { console.log("Zeitgrenze erreicht."); break; }
   console.log(`  ${new Date().toLocaleTimeString("de-DE")}  Etappe ${j.stage}: ${j.id}, etwa ${hours(j.minutes)}`);
-  run(j, RESULTS);
+  await run(j, RESULTS);
 }
 console.log("Auswertung: npm run etappen:auswerten. Ergebnisse sichern: git add validation/wellenfront/etappen/ergebnisse, dann committen.");

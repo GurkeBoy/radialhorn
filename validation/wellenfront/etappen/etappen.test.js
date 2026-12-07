@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { ALL_CASES, CHECK_CASES, JOBS } from "./plan.js";
 import { LIMITS, compare, crossCheck } from "./auswerten.js";
-import { hornImpedance, sphericalDelay } from "../fdtd-horn.js";
+import { hornImpedance, hornImpedanceGpu, sphericalDelay } from "../fdtd-horn.js";
 
 describe("Etappenrechnung", () => {
   it("Plan: eindeutige Läufe, Gegenprobe zuerst, jedes Horn des Bandes einmal mit 6 mm", () => {
@@ -39,5 +39,18 @@ describe("Etappenrechnung", () => {
     const change = i => Math.hypot(curved[i].re - flat[i].re, curved[i].im - flat[i].im) / Math.hypot(flat[i].re, flat[i].im);
     expect(change(0)).toBeLessThan(0.02);
     expect(change(1)).toBeGreaterThan(change(0));
+  }, 120000);
+
+  // nur mit einer NVIDIA-Karte und FDTD_PYTHON (README.md, „Hardware prüfen“); die CI überspringt ihn
+  it.skipIf(!process.env.FDTD_PYTHON)("GPU-Lauf gleich CPU-Lauf, auch mit gekrümmter Front", async () => {
+    const r0 = 0.025, r1 = 0.07, length = 0.1;
+    const radius = z => r0 + (r1 - r0) * z / length;
+    const top = (x, z) => z >= length ? Infinity : x < radius(z) ? Math.sqrt(radius(z) ** 2 - x * x) : 0;
+    const horn = { top, size: { x: r1, y: r1, z: length } }, f = [600, 3000, 6000], air = { c: 343, rho: 1.2 };
+    for (const throat of [undefined, { radius: r0, angle: 30 }]) {
+      const options = { h: 0.01, margin: 0.05, far: 0.1, duration: 0.012, fMax: 6000, throat };
+      const cpu = hornImpedance(horn, f, air, options).z, gpu = (await hornImpedanceGpu(horn, f, air, options)).z;
+      cpu.forEach((z, i) => expect(Math.hypot(z.re - gpu[i].re, z.im - gpu[i].im) / Math.hypot(z.re, z.im)).toBeLessThan(1e-9));
+    }
   }, 120000);
 });

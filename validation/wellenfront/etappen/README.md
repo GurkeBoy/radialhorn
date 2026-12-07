@@ -9,18 +9,51 @@ Der Nutzer arbeitet auf Deutsch, will kurze Antworten und kennt die Einzelheiten
 
 1. **Zweig und Stand holen:** `git status` (nichts Ungesichertes überschreiben), `git fetch`, `git switch feature/wellenfront-app`,
    `git pull`. Ist der Zweig in `master` gemergt, genügt `master`.
-2. **Voraussetzungen prüfen:** `node --version` (24). Fehlt `node_modules`: `npm.cmd ci` (lädt Pakete – vorher kurz fragen). Dann
-   `npm.cmd run etappen -- --probe` (≈ 1 min, muss „Probe in Ordnung“ melden). Sind PowerShell-Skripte gesperrt, `npm.cmd` statt `npm`
-   verwenden und die Sperre **nicht** umgehen.
-3. **Festgelegt:** Kriterien und 10° (Etappe 1) hat der Nutzer am 2026-12-05 bestätigt – nicht neu fragen, nicht ändern.
-4. **Stand zeigen:** `npm.cmd run etappen -- --liste`, bei vorhandenen Ergebnissen `npm.cmd run etappen:auswerten`. Dem Nutzer in zwei,
-   drei Sätzen sagen, was fertig ist und wie lange der Rest dauert; fragen, wie lange der Rechner heute laufen soll.
-5. **Starten:** `npm.cmd run etappen` (mit `-- --stunden N`) in einem Terminal, das der Nutzer sieht und das weiterläuft, wenn der Chat
+2. **Voraussetzungen prüfen:** `node --version` (24). Fehlt `node_modules`: `npm.cmd ci` (lädt Pakete – vorher kurz fragen). Sind
+   PowerShell-Skripte gesperrt, `npm.cmd` statt `npm` verwenden und die Sperre **nicht** umgehen.
+3. **Hardware prüfen – auf jedem Gerät, auch wenn es bekannt scheint:** Abschnitt „Hardware prüfen“ unten durchgehen und danach die
+   schnellste Kombination wählen. Nachsehen, nicht raten. Dann die passende Probe (`--probe` bzw. `--probe --gpu`, ≈ 1 min), sie muss
+   „Probe in Ordnung“ melden. Dem Nutzer in einem Satz sagen, was gefunden wurde und womit gerechnet wird.
+4. **Festgelegt:** Kriterien und 10° (Etappe 1) hat der Nutzer am 2026-12-05 bestätigt – nicht neu fragen, nicht ändern.
+5. **Stand zeigen:** `npm.cmd run etappen -- --liste`, bei vorhandenen Ergebnissen `npm.cmd run etappen:auswerten`. Dem Nutzer in zwei,
+   drei Sätzen sagen, was fertig ist und wie lange der Rest dauert (mit GPU: Minuten, nicht die Schätzung der Liste); bei reiner
+   CPU-Rechnung fragen, wie lange der Rechner heute laufen soll.
+6. **Starten:** den in Schritt 3 gewählten Befehl in einem Terminal, das der Nutzer sieht und das weiterläuft, wenn der Chat
    endet – am sichersten gibt man dem Nutzer den Befehl für ein eigenes PowerShell-Fenster. Nicht mit einem Werkzeug mit Zeitgrenze
    starten, nicht auf das Ende warten.
-6. **Sichern** (wenn Läufe fertig sind oder der Nutzer aufhört): nur `validation/wellenfront/etappen/ergebnisse/` committen und pushen –
+7. **Sichern** (wenn Läufe fertig sind oder der Nutzer aufhört): nur `validation/wellenfront/etappen/ergebnisse/` committen und pushen –
    vorher fragen. Ohne Push kennt der andere Rechner die Läufe nicht.
-7. **Ist alles gerechnet:** Etappe 3 (unten).
+8. **Ist alles gerechnet:** Etappe 3 (unten).
+
+## Hardware prüfen
+
+In PowerShell auf dem Gerät, das rechnen soll:
+
+| Was | Befehl | Bedeutung |
+|---|---|---|
+| NVIDIA-Karte | `nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv` | Fehlt der Befehl oder meldet er keine Karte: keine GPU-Rechnung (AMD- und Intel-Grafik zählen nicht) |
+| Python mit cupy | `& $env:FDTD_PYTHON -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"` | Muss ≥ 1 ausgeben. `FDTD_PYTHON` = Pfad zu `python.exe` einer Umgebung mit `numpy` und `cupy-cuda12x`. Ist keine bekannt: erst nach einer vorhandenen suchen, sonst einrichten (unten) |
+| Prozessor | `Get-CimInstance Win32_Processor \| Select-Object Name, NumberOfCores, NumberOfLogicalProcessors` | physische Kerne zählen |
+| freier Speicher | `[math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)` | in GB |
+
+**Wahl, die schnellste zuerst:**
+
+| vorhanden | so rechnen |
+|---|---|
+| NVIDIA-Karte mit ≥ 2 GB freiem Grafikspeicher, cupy läuft, `--probe --gpu` meldet „GPU einsatzbereit“ | **`--gpu`, ein einziger Prozess, sonst nichts.** Gemessen auf einer RTX 3090: `standard` 17 s, frei stehend 36 s, alle 34 Läufe grob 20 min. Keine CPU-Prozesse dazu und keinen zweiten Rechner: die wären langsamer als die GPU allein für alles und hielten nur einzelne Läufe fest, auf die Etappe 2 dann wartet |
+| nur CPU | mehrere Prozesse auf demselben Rechner, je eigenes PowerShell-Fenster mit `-- --teil k/N` (k = 1 … N). N = Zahl der physischen Kerne, höchstens freier Speicher / 2 GB, während Etappe 1 höchstens 6. Ein Prozess, der mit „Etappe 2 wartet“ endet, nach dem Ende der Gegenprobe neu starten (N dann wieder nach Kernen und Speicher) |
+| mehrere Rechner, keiner mit GPU | `--teil` über alle Prozesse aller Rechner durchnummerieren (z. B. Rechner A `1/4` und `2/4`, Rechner B `3/4` und `4/4`); zwischendurch Ergebnisse pushen und auf den anderen pullen, sonst wartet Etappe 2 |
+
+Ein Lauf auf der GPU ergibt dieselben Zahlen wie auf der CPU (die Probe mit `--gpu` prüft das; auf der RTX 3090 bitgleich). Läufe
+beider Arten dürfen gemischt werden; womit gerechnet wurde, steht in der Ergebnisdatei (`rechner`).
+
+**Python-Umgebung für die GPU einrichten** (lädt ≈ 2 GB – vorher fragen; auf ein Laufwerk mit genug Platz):
+
+```powershell
+python -m venv D:\fdtd-env; D:\fdtd-env\Scripts\pip.exe install numpy "cupy-cuda12x[ctk]"
+```
+
+Danach `$env:FDTD_PYTHON = "D:\fdtd-env\Scripts\python.exe"` (gilt nur für dieses Fenster).
 
 ## Worum es geht
 
@@ -54,7 +87,14 @@ In einem **eigenen PowerShell-Fenster** (nicht in einem Werkzeug eines Assistent
 git pull; npm.cmd run etappen
 ```
 
-- Abbrechen jederzeit mit Strg+C. Verloren geht nur der gerade laufende Lauf (0,5–1,5 Stunden, frei stehende Hörner bis etwa 2 Stunden).
+Mit GPU (siehe „Hardware prüfen“):
+
+```powershell
+git pull; $env:FDTD_PYTHON = "<Pfad zu python.exe mit cupy>"; npm.cmd run etappen -- --gpu
+```
+
+- Abbrechen jederzeit mit Strg+C. Verloren geht nur der gerade laufende Lauf (auf der CPU 0,5–1,5 Stunden, frei stehende Hörner bis
+  etwa 2 Stunden; auf der GPU unter einer Minute).
 - `-- --liste` zeigt den Stand, `-- --stunden 6` beginnt nach 6 Stunden keinen neuen Lauf mehr.
 - Der Rechner darf nicht in den Energiesparmodus gehen (Windows-Einstellung, ändert das Skript nicht).
 - Auf zwei Rechnern gleichzeitig: `-- --teil 1/2` auf dem einen, `-- --teil 2/2` auf dem anderen.
@@ -115,6 +155,7 @@ Leistung, nicht auf Achse. Kein Vergleich mit einer Messung. Unter 100 Hz unbrau
 |---|---|
 | `plan.js` | die Läufe: Hörner, Zellgrößen, Anregung, Dauer, Zeitschätzung |
 | `rechnen.js` | `npm run etappen` |
+| `../fdtd_gpu.py` | Zeitschleife auf der GPU (`--gpu`), dieselben Formeln wie `../fdtd.js` |
 | `auswerten.js` | `npm run etappen:auswerten`; Kriterien (`LIMITS`) |
 | `ergebnisse/<id>.json` | ein Lauf: Eingabe, Gitter, Dauer, Nachklingen, Commit, Frequenzen und Impedanz am Hals `[re, im]` |
 
