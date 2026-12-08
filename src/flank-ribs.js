@@ -19,7 +19,7 @@
 // Koordinaten wie horn-mesh.js: [x, h, z]; Kontur der rechten Seite [[x, z], …] vom Throat (bzw. Flansch) bis zum
 // Seitenwandende am Mund (shellPlanOutline). Die linke Seite ist das Spiegelbild.
 import { wavefrontAtAxis } from "./horn-math.js";
-import { plateBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFade, rowValues, shapeRow } from "./plate-body.js";
+import { plateBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFit, rowValues, shapeRow } from "./plate-body.js";
 
 export const FLANK_CROSS_MODES = ["own", "deck"];
 
@@ -32,6 +32,7 @@ const SIMPLIFY = 0.2;          // Ausdünnen: Abweichung der Kanten höchstens [
 const PLANAR = 1e-6;          // Abstand zur Ebene, bis zu dem eine Fläche als eben gilt [mm]
 const CROSS_MOUTH_GAP = 5;    // letzte Querrippe höchstens so nah am Mund [mm] (wie auf dem Deckel)
 const BOSS_MIN_WALL = 0.8;    // Wand des Zylinders um die Bohrung mindestens [mm] (wie auf dem Deckel)
+const BORE_GAP = 0.25;        // Rippenstirn so weit vor der Bohrung eines Zylinders [mm] (wie auf dem Deckel)
 const BOSS_RING = 16;         // Punkte je Kreis beim Abtasten der Wand unter einem Zylinder
 const MIN_HEIGHT = 0.5;       // so weit muss ein Zylinder mindestens über die Wand reichen [mm]
 const END_SNAP = 1;           // Längsrippen: so nah am Konturende (Mund, Throat) wird das Ende genau auf die Stirnebene gesetzt [mm]
@@ -235,11 +236,10 @@ export function flankRibBodies(flank, probe, wall, o) {
   const t = o.thickness, e = o.embed, Hs = flank.height, frame = frameOf(flank.outline);
   // verrundete Kanten: Kehle an der Wand, Rundung am Kopf (außen); Zeilen in lokalen Koordinaten, Höhe = Abstand von der Wand
   const rW = o.edges?.root > 0 ? o.edges.root : 0, rK = o.edges?.head > 0 ? Math.min(o.edges.head, t / 2) : 0, dip = Math.min(ROOT_DIP, e / 2);
-  const fadeLen = Math.max(1, 1.5 * rW);
   // flanks: Wand an den Flanken (links, rechts) – die Kehle liegt an der zwischen Flanke und Fuß geneigten Wand tangential an
   const edgesOf = (feet, f, flanks) => ({
     ...(rK > 0 ? { head: [{ a: rK, b: rK }, { a: rK, b: rK }] } : {}),
-    ...(rW > 0 ? { root: feet.map((w, s) => ({ a: rW, v: rW * f, base: w - dip, slope: (w - flanks[s]) / rW })) } : {}),
+    ...(rW > 0 ? { root: feet.map((w, s) => ({ a: rW * f, v: rW * f, base: w - dip, slope: (w - flanks[s]) / rW })) } : {}),
   });
   const has = (p, y) => { const hs = probe(p[0], p[1]); return !!hs && (y >= 0 ? hs.top >= y : hs.bottom <= y); };
   // Lage der Wand auf der Höhe y entlang der Normalen (0 = Kontur bei h = 0): äußerste Stelle mit Schale auf dieser Höhe
@@ -286,10 +286,17 @@ export function flankRibBodies(flank, probe, wall, o) {
     if (Y < t / 2 + END_GAP) return null;
     return { Y, y: Math.max(-(Y - t / 2 - END_GAP), Math.min(Y - t / 2 - END_GAP, f * Y)) };
   };
-  // Stirn einer Rippe im Zylinder: zwischen Bohrung und Außenwand, die Ecken (± t/2) noch in der Wand (wie auf dem Deckel)
-  const cutRadius = b => {
+  // Stirn einer Rippe im Zylinder: zwischen Bohrung und Außenwand, die Ecken (± t/2) noch in der Wand (wie auf dem Deckel).
+  // Mit Kehle so tief, dass deren Fuß (± (t/2 + rW)) im Mantel liegt – die Kehle läuft voll bis in den Zylinder (vorher wurde
+  // sie zum Mantel hin flach ausgeblendet und hörte sichtbar auf); geht das vor der Bohrung nicht (reicht sie bis in die Höhe
+  // der Rippe), so tief wie möglich und die Kehle an der Stirn verkleinert (fit)
+  const cutRadius = (b, boreFloor, W) => {
     const R = b.d / 2, r = b.bore / 2, c = r > 0 ? r + 0.35 * (R - r) : 0.5 * R;
-    return Math.min(c, Math.sqrt(Math.max(0, R * R - t * t / 4)) - 0.05);
+    const base = Math.min(c, Math.sqrt(Math.max(0, R * R - t * t / 4)) - 0.05);
+    if (!(rW > 0)) return { rc: base, fit: 1 };
+    const lo = r > 0 && boreFloor < W + Hs ? r + BORE_GAP : 0.2, full = Math.sqrt(Math.max(0, (R - 0.05) ** 2 - (t / 2 + rW) ** 2));
+    const rc = full >= lo ? Math.min(base, full) : Math.min(base, lo);
+    return { rc, fit: rootFit(R, rc, t, rW) };
   };
 
   // ---- Zylinder an Kreuzungen: Achse entlang der Wandnormalen, lokal [a, d, y] wie die Querrippen
@@ -321,11 +328,11 @@ export function flankRibBodies(flank, probe, wall, o) {
       out.surfaces.push(...body.surfaces);
       out.volume += body.volume;
       // eingebettet: Kreis × (Wand − Boden); Rippenenden im Zylinder (je Kreuzung vier, Dicke × Rest bis zum Mantel × Höhe)
-      const rc = cutRadius(b);
+      const { rc } = cutRadius(b, bore, W);
       out.overlap += cylinderArea(R) * (W - bottom) + 4 * t * Math.max(0, Math.sqrt(Math.max(0, R * R - t * t / 4)) - rc) * Math.min(Hs, b.h);
       out.bosses++;
     }
-    built.push({ ...b, yc, rc: cutRadius(b) });
+    built.push({ ...b, yc, ...cutRadius(b, bore, W) });
   }
   out.cylinders = built;
 
@@ -356,8 +363,8 @@ export function flankRibBodies(flank, probe, wall, o) {
         for (const [a, b] of cuts) { if (b <= sv + 1e-6) lo = Math.max(lo, b); if (a >= sv - 1e-6) hi = Math.min(hi, a); }
         return [lo, hi];
       };
-      // Kehle: in Zylinder hinein flach (Abstand entlang der Rippe vor dem Mantel)
-      const fadeOf = sv => built.filter(b => b.long === ri).reduce((m, b) => Math.min(m, rootFade(Math.abs(sv - b.s) - b.d / 2, fadeLen)), 1);
+      // Kehle voll bis in den Zylinder, an der Stirn darin so klein, dass sie im Mantel bleibt
+      const fadeOf = sv => built.find(b => b.long === ri && Math.abs(Math.abs(sv - b.s) - b.rc) < 1e-6)?.fit ?? 1;
       const rowAt = (sv, pieceOf = sv) => {
         if (inCut(sv)) return null;
         const { P, N, T } = frame(sv), dk = deckAt(P, N, T), ly = dk && longY(dk, f);
@@ -416,8 +423,8 @@ export function flankRibBodies(flank, probe, wall, o) {
     const W = wallAt(P, N, 0) ?? 0;
     const across = [-t / 2, 0, t / 2].map(a => [P[0] + a * T[0], P[1] + a * T[1]]);
     const feetAt = rW > 0 ? [-t / 2 - rW, t / 2 + rW].map(a => [P[0] + a * T[0], P[1] + a * T[1]]) : [];
-    // Kehle: in Zylinder hinein flach
-    const fadeOf = y => built.filter(b => b.cross === c.id).reduce((m, b) => Math.min(m, rootFade(Math.abs(y - b.yc) - b.d / 2, fadeLen)), 1);
+    // Kehle voll bis in den Zylinder, an der Stirn darin so klein, dass sie im Mantel bleibt
+    const fadeOf = y => built.find(b => b.cross === c.id && Math.abs(Math.abs(y - b.yc) - b.rc) < 1e-6)?.fit ?? 1;
     const inner = y => {
       const ws = across.map(p => wallAt(p, N, y));
       if (ws.some(w => w === null)) return null;

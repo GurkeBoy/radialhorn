@@ -100,19 +100,19 @@ describe("verrundete Kanten: Deckel und Boden", () => {
     expect((b.shell - a.shell) / b.wallRibs.volume).toBeCloseTo(1, 2);
   }, 120000);
 
-  it("Kehle läuft flach in Zylinder: am Mantel keine Kehle über der Wand", () => {
+  it("Kehle läuft voll in den Zylinder: direkt vor dem Mantel dieselbe Kehle wie weit davor", () => {
     const BOSS = { d: 14, h: 15, bore: 5.6, depth: 8 };
     const g = build({ side: "top", long: { ...LONG, count: 1 }, edges: { long: { head: 0, root: 4 } }, nodes: [{ rib: "L1", s: 250, spokes: [], mirror: false, boss: BOSS }] });
     const r = resolveWallRibs(s, { ...SPEC, side: "top", long: { ...LONG, count: 1 }, nodes: [{ rib: "L1", s: 250, spokes: [], mirror: false, boss: BOSS }] }, outline, 0);
     const [cx, cz] = r.bosses[0].center;
     const tris = ribsOf(g).filter(f => !f.body).flatMap(f => f.triangles);
     const deck = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
-    // direkt vor dem Mantel, seitlich neben der Rippe (im Bereich der Kehle): nichts über der Wand
-    const p = [cx + T / 2 + 1, cz - BOSS.d / 2 - 0.2];
-    expect((heightsAt(tris, ...p)?.top ?? -Infinity) - deck(...p).top).toBeLessThan(0.05);
+    // seitlich neben der Rippe (im Bereich der Kehle), 1 mm neben der Flanke: direkt vor dem Mantel wie weit davor (früher
+    // flach ausgeblendet: dort nichts über der Wand)
+    const above = (dx, dz) => { const p = [cx + dx, cz + dz]; return heightsAt(tris, ...p).top - deck(...p).top; };
+    expect(Math.abs(above(T / 2 + 1, -BOSS.d / 2 - 0.2) - above(T / 2 + 1, -BOSS.d / 2 - 20))).toBeLessThan(0.1);
     // weit davor: volle Kehle
-    const q = [cx + T / 2 + 0.01, cz - BOSS.d / 2 - 20];
-    expect(Math.abs(heightsAt(tris, ...q).top - deck(...q).top - (4 - ROOT_DIP))).toBeLessThan(0.25);
+    expect(Math.abs(above(T / 2 + 0.01, -BOSS.d / 2 - 20) - (4 - ROOT_DIP))).toBeLessThan(0.25);
     closed(ribsOf(g));
   }, 120000);
 
@@ -290,6 +290,31 @@ describe("senkrecht zur Wand (Deckel und Boden)", () => {
       expect(Math.abs(Math.max(...w) - Math.min(...w) - T)).toBeLessThan(0.2);
       expect(Math.max(...pts.map(along))).toBeCloseTo(RIB_H, 0);
     }
+  }, 120000);
+
+  it.each([false, true])("Kehle läuft voll bis in den Zylinder (senkrecht zur Wand: %s): kurz vor dem Mantel volle Breite", normal => {
+    // vorher wurde sie zum Mantel hin flach ausgeblendet und hörte vor ihm sichtbar auf
+    const E = { head: 1, root: 3 }, boss = { d: 12, h: 15, bore: 5.6, depth: 8 };
+    const spec = { side: "top", long: { ...LONG, count: 1 }, cross: { count: 1, from: 300, to: 300, span: "wall" }, edges: { long: E, cross: E }, normal, crossBosses: { all: true, ids: [], boss } };
+    const g = build(spec), [b] = resolveWallRibs(s, { ...SPEC, ...spec }, outline, 0).bosses;
+    const deck = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
+    const rib = ribsOf(g).flatMap(f => triangulate(f));
+    // Achse: Mitte der Deckfläche (senkrecht zur Wand gekippte Rippen: zur Kreuzung der Mittelfasern versetzt)
+    const top = [...new Map(triangulate(g.surfaces.find(f => f.name === "bossT0.deckel")).flat().map(p => [p.map(v => v.toFixed(6)).join(), p])).values()];
+    const zc = top.reduce((sum, p) => sum + p[2], 0) / top.length;
+    expect(Math.abs(zc - b.center[1])).toBeLessThan(normal ? 10 : 1e-6);
+    // Längsrippe auf der Achse (x = 0): Schnitt z = konst. 0,3 mm vor dem Mantel, Breite 0,3 mm über der Fläche
+    for (const z of [zc - b.d / 2 - 0.3, zc + b.d / 2 + 0.3]) {
+      const h = deck(0, z).top + 0.3, xs = [];
+      for (const tri of rib) {
+        const cut = [];
+        for (let i = 0; i < 3; i++) { const a = tri[i], c = tri[(i + 1) % 3]; if ((a[2] - z) * (c[2] - z) < 0) { const u = (z - a[2]) / (c[2] - a[2]); cut.push([a[0] + u * (c[0] - a[0]), a[1] + u * (c[1] - a[1])]); } }
+        if (cut.length === 2 && Math.abs(cut[0][0]) < 10 && (cut[0][1] - h) * (cut[1][1] - h) < 0) { const u = (h - cut[0][1]) / (cut[1][1] - cut[0][1]); xs.push(cut[0][0] + u * (cut[1][0] - cut[0][0])); }
+      }
+      // Kreisbogen r = 3 mit Fuß 0,15 mm unter der Fläche: in 0,45 mm über dem Fuß ≈ 1,4 mm neben der Flanke
+      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(T + 2 * 1.2);
+    }
+    closed(ribsOf(g));
   }, 120000);
 
   it("Zylinder an Kreuzungen senkrecht, Achse durch die Kreuzung der Mittelfasern auf halber Rippenhöhe; Bohrung frei", () => {

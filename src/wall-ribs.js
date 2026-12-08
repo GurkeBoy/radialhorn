@@ -25,7 +25,7 @@
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { wavefrontAtAxis } from "./horn-math.js";
 import { resolveFlankRibs, flankRibBodies, flankOutlines, crossAxes } from "./flank-ribs.js";
-import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFade, tiltPoint, tiltOf, framePoint } from "./plate-body.js";
+import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFit, tiltPoint, tiltOf, framePoint } from "./plate-body.js";
 
 export const WALL_RIB_SIDES = ["both", "top", "bottom"];
 export const WALL_RIB_START_MODES = ["throat", "z"];
@@ -44,8 +44,9 @@ const EMBED_FRACTION = 0.4;   // … und höchstens dieser Anteil der Wandstärk
 const THROAT_OVERLAP = 0.5;   // so weit reicht eine Rippe am Throat-Flansch in die Platte [mm]
 const FACE_STEP = 1e-3;       // Seitenpunkte im Throat-Flansch messen so knapp vor dessen Fläche [mm]
 const TILT_PROBE = 1;         // senkrecht zur Wand: Neigung quer zur Rippe aus der Fläche ± so weit neben der Mitte [mm]
-const TILT_ITER = 8;
-const BORE_GAP = 0.25;     // Rippenstirn vor der Bohrung eines senkrechten Zylinders (gekippte Rippen) [mm]          // … Sekantenschritte für die Lage der Fläche im gekippten Querschnitt
+const TILT_ITER = 8;          // … Sekantenschritte für die Lage der Fläche im gekippten Querschnitt
+const BORE_GAP = 0.25;        // Rippenstirn so weit vor der Bohrung eines Zylinders [mm]
+const MIN_FIT = 0.05;         // Kehle an der Stirn im Zylinder höchstens so weit verkleinert (Anteil)
 const SPLIT_OVERLAP = 1;      // neue Rippen beginnen so weit vor der Teilungsstelle (in der alten) [mm]
 const BOSS_MIN_WALL = 0.8;    // Wand des Zylinders um die Bohrung mindestens [mm]
 const RASTER = 0.5;           // Zellgröße des Rasters für den Überlapp [mm]
@@ -668,52 +669,65 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
     // Zylinder bei senkrecht zur Wand gekippten Rippen: beide Mittelebenen enthalten die Wandnormale im Kreuzungspunkt, die
     // Mittelfasern kreuzen sich auf halber Rippenhöhe auf ihr. Standard: Zylinder senkrecht, die Achse durch diesen Punkt
     // (np: Normale in der Draufsicht, ny: senkrechter Anteil, hm: halbe Höhe); bossNormal: Achse entlang der Normalen durch den
-    // Fußpunkt – die Stirn der Rippen liegt dann in jeder Höhe gleich weit von ihr
+    // Fußpunkt – die Stirn der Rippen liegt dann in jeder Höhe gleich weit von ihr (wie bei senkrechten Rippen: np = 0)
     const axes = resolved.bosses.map(b => {
       const [cx, cz] = b.center, uc = surfaceU(sign, cx, cz);
-      if (!resolved.normal || resolved.bossNormal || uc === null) return { center: b.center };
-      const [sx, sz] = slopeAt(sign, cx, cz, uc), l = Math.hypot(1, sx, sz), ny = 1 / l;
+      if (uc === null) return { center: b.center, np: [0, 0], ny: 1, hm: H / 2 };
+      const tilted = resolved.normal && !resolved.bossNormal;
+      const [sx, sz] = tilted ? slopeAt(sign, cx, cz, uc) : [0, 0], l = Math.hypot(1, sx, sz), ny = 1 / l;
       const top = cap === null ? H : Math.min(H, (cap - uc - t / 2 * Math.sqrt(Math.max(0, 1 - ny * ny))) / ny);
       const hm = Math.max(0, top) / 2;
-      return { center: [cx - hm * sx / l, cz - hm * sz / l], np: [-sx / l, -sz / l], ny, hm };
+      return { center: [cx - hm * sx / l, cz - hm * sz / l], np: [-sx / l, -sz / l], ny: tilted ? ny : 1, hm };
     });
-    // Rippenenden am senkrechten Zylinder: die Stirn wandert mit der Höhe (gekippt quer, mit Neigung längs auch entlang der
-    // Rippe). Auf halber Höhe im Abstand cut von der Achse wie ohne Kippung, aber in jeder Höhe in der Wand des Zylinders (die
-    // Ecken ± t/2 innerhalb des Mantels) und von der Bohrung frei; geht beides nicht, bleibt die Bohrung frei
+    // Rippenenden an Zylindern: auf halber Höhe im Abstand cut von der Achse, aber in jeder Höhe in der Wand des Zylinders (die
+    // Ecken ± t/2 innerhalb des Mantels), mit Kehle tief genug, dass ihr Fuß im Mantel liegt (sonst endete sie davor – sie wurde
+    // bisher zum Mantel hin flach ausgeblendet und hörte sichtbar auf), und von der Bohrung frei; geht das nicht, bleibt die
+    // Bohrung frei und die Kehle wird an der Stirn flach (endFade). Gekippte Rippen am senkrechten Zylinder: die Stirn wandert
+    // mit der Höhe (quer um tilt, mit Neigung längs auch entlang der Rippe)
     const fitEnds = rib => {
-      if (!axes.some(a => a.np)) return rib;
+      const endFade = [1, 1];
+      if (!resolved.bosses.length) return { ...rib, endFade };
+      const edge = resolved.edges?.[rib.kind === "long" ? "long" : "cross"], rW = edge?.root > 0 ? edge.root : 0;
       let path = rib.path, whole = rib.whole;
       for (const end of [0, 1]) {
         if (rib.free[end]) continue;
         const E = end === 0 ? path[0] : path.at(-1);
         const bi = resolved.bosses.findIndex(b => Math.abs(dist(E, b.center) - b.cut) < 0.05), ax = axes[bi];
-        if (bi < 0 || !ax.np) continue;
+        if (bi < 0) continue;
         const b = resolved.bosses[bi], C = b.center, rho0 = dist(E, C);
         if (!(rho0 > 1e-6)) continue;
         const dir = [(E[0] - C[0]) / rho0, (E[1] - C[1]) / rho0];
         // Ringe neigen sich nicht entlang der Rippe (lean 0): ihre Stirn bleibt längs an der Stelle
         const a = rib.corner ? 0 : ax.np[0] * dir[0] + ax.np[1] * dir[1], q = ax.np[1] * dir[0] - ax.np[0] * dir[1];
         const R = b.d / 2 - 0.05, r = b.bore / 2;
+        const inside = (h, w) => { const d = h - ax.hm; return Math.sqrt(Math.max(0, R * R - (Math.abs(d * q) + w) ** 2)) - d * a; };
         let lo = 0.2, hi = Infinity;
         for (let i = 0; i <= 8; i++) {
           const h = 2 * ax.hm * i / 8, d = h - ax.hm, lat = Math.abs(d * q);
-          hi = Math.min(hi, Math.sqrt(Math.max(0, R * R - (lat + t / 2) ** 2)) - d * a);
+          hi = Math.min(hi, inside(h, t / 2));
           if (r > 0 && h * ax.ny >= b.h - b.depth - 0.5) {
             const lm = Math.max(0, lat - t / 2);
             lo = Math.max(lo, Math.sqrt(Math.max(0, (r + BORE_GAP) ** 2 - lm * lm)) - d * a);
           }
         }
-        const rho = lo > hi ? lo : Math.min(hi, Math.max(lo, b.cut));
+        // Kehle: ihr Fuß (± (t/2 + rW)) auf der Fläche
+        const hiRoot = rW > 0 ? Math.min(hi, inside(0, t / 2 + rW)) : hi, fits = lo <= hiRoot;
+        // passt die volle Kehle nicht: so tief wie möglich, an der Stirn so weit verkleinert, dass sie im Mantel liegt
+        const top = fits ? hiRoot : hi, rho = fits ? Math.min(top, Math.max(lo, b.cut)) : lo > hi ? lo : Math.min(lo, hi);
+        if (!fits && rW > 0) {
+          const d = -ax.hm, w = Math.sqrt(Math.max(0, R * R - (rho + d * a) ** 2)) - Math.abs(d * q);
+          endFade[end] = Math.max(MIN_FIT, Math.min(1, (w - t / 2) / rW));
+        }
         if (Math.abs(rho - rho0) < 1e-6) continue;
         const pts = end === 0 ? path : [...path].reverse(), proj = p => (p[0] - C[0]) * dir[0] + (p[1] - C[1]) * dir[1];
         let j = 1;
         while (j < pts.length - 1 && proj(pts[j]) <= rho + 0.01) j++;
         if (proj(pts[j]) <= rho + 0.01) continue;   // Stück zu kurz
-        const moved = [[C[0] + rho * dir[0], C[1] + rho * dir[1]], ...pts.slice(j)];
+      const moved = [[C[0] + rho * dir[0], C[1] + rho * dir[1]], ...pts.slice(j)];
         path = end === 0 ? moved : moved.reverse();
         if (end === 0 && whole) whole = { ...whole, offset: whole.offset + rho - rho0 };
       }
-      return path === rib.path ? rib : { ...rib, path, whole };
+      return { ...rib, path, whole, endFade };
     };
     resolved.ribs.forEach((ribIn, ri) => {
       const rib0 = fitEnds(ribIn);
@@ -723,18 +737,13 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       const curved = !ring && ramp.shape !== "linear" && (ramp.start > 0 || ramp.end > 0);
       const rib = ring ? { ...rib0, path: ring.pts.map(q => q.p) } : curved ? { ...rib0, path: densifyEnds(rib0.path, Math.max(ramp.start, ramp.end) + 1) } : rib0;
       const normals = pathNormals(rib.path);
-      const ringCuts = ring ? flank.cylinders.filter(b => b.cross === rib0.id).map(b => [sign * b.yc - b.rc, sign * b.yc + b.rc]).sort((a, b) => a[0] - b[0]) : [];
+      const ringCuts = ring ? flank.cylinders.filter(b => b.cross === rib0.id).map(b => [sign * b.yc - b.rc, sign * b.yc + b.rc, b.d / 2, b.rc]).sort((a, b) => a[0] - b[0]) : [];
       const factors = taperFactors(rib.path, rib.free, ramp.start, ramp.end, ramp.through ? rib.whole : null, ramp.shape, H);
       // verrundete Kanten: Kehle (Wurzel) und Kopfrundung je Rippenart
       const edge = resolved.edges?.[rib0.kind === "long" ? "long" : "cross"] ?? { head: 0, root: 0 };
       const rW = edge.root, rK = Math.min(edge.head, t / 2), dip = Math.min(ROOT_DIP, e / 2);
-      // Kehle flach auslaufen lassen: in Zylinder hinein (bis zum Mantel)
-      const fadeAt = p => {
-        let f = 1;
-        if (!(rW > 0)) return f;
-        resolved.bosses.forEach((b, bi) => { f = Math.min(f, rootFade(dist(p, axes[bi].center) - b.d / 2, Math.max(1, 1.5 * rW))); });
-        return f;
-      };
+      // Kehle voll bis in den Zylinder (fitEnds); nur wo die Stirn sie nicht im Mantel unterbringt, an der Stirnzeile flach
+      const fadeAt = k => k === 0 ? rib0.endFade[0] : k === rib.path.length - 1 ? rib0.endFade[1] : 1;
       // Fläche in der Mitte und an beiden Seiten (± t/2 entlang der Normalen), mit Kehle auch an ihrem Fuß; null ohne Deckel
       // unter der Mitte
       // Punkte hinter dem Beginn der Schale (im Throat-Flansch) messen an dessen Fläche: der Punkt der Rippe im Flansch selbst
@@ -820,7 +829,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const dMax = u => u <= yFlat ? end.Hs : end.Hs - end.Ro + Math.sqrt(Math.max(0, end.Ro * end.Ro - (u - yFlat) ** 2));
         const inOuter = (d, u) => u <= uTop && u - yFlat <= end.Ro && d <= dMax(u);
         const flip = sign < 0;
-        const feet = [-hw - rW, hw + rW], flanks = [-hw, hw], fadeLen = Math.max(1, 1.5 * rW), span = hw + rW, da = 2 * span / RING_SAMPLES;
+        const feet = [-hw - rW, hw + rW], flanks = [-hw, hw], span = hw + rW, da = 2 * span / RING_SAMPLES;
         const toWorld = (a, d, u) => { const [x, z] = pt(a, d); return [x, sign * u, z]; };
         const emit = (suffix, path, rows, map, extra) => {
           const body = plateBody(path, path.map(() => t), rows, { map, flip });
@@ -834,7 +843,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // dipAt(a): Abstand des Fußes entlang der Messrichtung (Ecke: so, dass er senkrecht zur Fläche dip beträgt)
         const rootOf = (shell, floor, f, dipAt = () => dip) => {
           const fl = flanks.map(a => shell(a)), ft = feet.map((a, q) => shell(a) ?? fl[q]);
-          return ft.map((w, q) => ({ a: rW, v: rW * f, base: Math.max((w ?? floor) - dipAt(feet[q]), floor + RING_FOOT), slope: fl[q] === null || w === null ? 0 : (w - fl[q]) / rW }));
+          return ft.map((w, q) => ({ a: rW * f, v: rW * f, base: Math.max((w ?? floor) - dipAt(feet[q]), floor + RING_FOOT), slope: fl[q] === null || w === null ? 0 : (w - fl[q]) / rW }));
         };
 
         // Neigung quer zur Rippe aus der Lage der Fläche shell(a) (nach außen) ± TILT_PROBE neben der Mitte: { s, c, p } (p: Lage
@@ -857,10 +866,10 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const sideRow = u => {
           const tl = tiltFrom(a => wallAt(a, u));
           const row = { c: -e, top: Math.max(dMax(u), -e + RING_FOOT), bottom: -e, ...headOf(), ...(tl ? { tilt: tl.s, pivot: tl.p } : {}) };
+          // Kehle voll bis in den Zylinder; an der Stirn im Zylinder so klein, dass sie im Mantel bleibt (fit)
           if (rW > 0) {
-            let f = 1;
-            for (const [a, b] of ringCuts) f = Math.min(f, rootFade(Math.max(a - u, u - b), fadeLen));
-            row.root = rootOf(a => wallAtT(a, u, tl), -e, f);
+            const at = ringCuts.find(([a, b]) => Math.abs(u - a) < 1e-6 || Math.abs(u - b) < 1e-6);
+            row.root = rootOf(a => wallAtT(a, u, tl), -e, at ? rootFit(at[2], at[3], t, rW) : 1);
           }
           return row;
         };
@@ -898,8 +907,13 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // Schritt aus der Sehnenhöhe: außen (R) für die Oberkante, mit Kehle am Fuß (rv) feiner – sonst tauchte er zwischen
         // zwei Zeilen 0,03 mm tiefer ein, die Kante der Kehle wanderte mit
         const step = Math.min(2 * Math.sqrt(2 * RING_TOL / R), rW > 0 ? 2 * Math.sqrt(2 * RING_ROOT_TOL / rv) : Infinity);
-        const n = Math.max(2, Math.ceil(Math.PI / 2 / step));
-        const phis = Array.from({ length: n + 1 }, (_, i) => Math.PI / 2 * i / n);
+        // Zylinder einer Seitenlängsrippe, dessen Aussparung über den Beginn der Kantenrundung reicht (großer Radius am runden
+        // Throat): die Ecke beginnt erst über ihr – sonst stand sie in seiner Bohrung. Ihre Zeile liegt in der Ebene durch C, am
+        // Fuß (bottom) auf der Höhe der Aussparung, nach außen höher
+        const cutTop = Math.max(-Infinity, ...ringCuts.filter(([a, b]) => b > cu && a < cu + bottom).map(([, b]) => b));
+        const phi0 = cutTop > cu ? Math.asin(Math.min(0.9, (cutTop - cu) / bottom)) : 0;
+        const n = Math.max(2, Math.ceil((Math.PI / 2 - phi0) / step));
+        const phis = Array.from({ length: n + 1 }, (_, i) => phi0 + (Math.PI / 2 - phi0) * i / n);
         // senkrecht zur Wand: an den Stößen die gemessenen Normalen von Seitenwand (oberste Seitenzeile, φ = 0) und Deckel (Endzeile
         // des Deckelstücks, φ = 90°); dazwischen dreht die Normale um die Kante von der einen zur anderen, N(φ) = cos φ·N0 + sin φ·NJ –
         // auf einer Kantenrundung ist das ihre Flächennormale (einzeln gemessen ≈ 1° gleich, aber von Facette zu Facette um ≈ 0,5°
@@ -914,7 +928,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           return p !== null ? tiltOf({ tilt: s2, pivot: p }) : null;
         });
         const rows = phis.map((phi, i) => {
-          if (i === 0) return shift(joint, rv);
+          if (i === 0 && phi0 === 0) return shift(joint, rv);
           if (i === n && deck) return shift(deck, -cu, swap);
           const tl = tilts[i];
           // gekippt: Oberkante an der Außenkontur entlang der Hochachse (die Kontur ist ein Bogen um C: genähert über den Radius)
@@ -948,7 +962,8 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const fr = v.frame, limit = cap === null ? Infinity : fr ? v.c + (cap - v.c - t / 2 * Math.abs(fr.B[2])) / fr.c : cap;
         const row = { c: v.c, top: Math.max(Math.min(base + H * factor, limit), low + 1e-3), bottom: low - e, ...headOf(), ...(fr ? { tilt: fr.s, lean: fr.l, pivot: v.c } : {}) };
         // Kehle tangential an der quer geneigten Fläche (Steigung von der Flanke zum Fuß)
-        if (rW > 0) row.root = [[v.fl, v.l], [v.fr, v.r]].map(([s, fl]) => ({ a: rW, v: rW * f, base: s - dip, slope: (s - fl) / rW }));
+        // f < 1 nur an der Stirn im Zylinder (fitEnds): Kehle verkleinert, damit sie im Mantel bleibt
+        if (rW > 0) row.root = [[v.fl, v.l], [v.fr, v.r]].map(([s, fl]) => ({ a: rW * f, v: rW * f, base: s - dip, slope: (s - fl) / rW }));
         return row;
       };
       // je Punkt; ein Punkt genau am Rand (Außenkontur, Mundbogen als Sehnen) oder im Flansch trifft den Deckel nicht:
@@ -970,7 +985,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           if (!segs.length) return null;
           return { c: top, top, bottom: segs.at(-1)[0], side: true, surf: raw[k]?.c ?? null, low: q.end.low, segs, dOut: q.dOut, end: q.end, ...headOf() };
         }
-        return v && rowOf(v, factors[k], base?.[k] ?? v.c, fadeAt(rib.path[k]));
+        return v && rowOf(v, factors[k], base?.[k] ?? v.c, fadeAt(k));
       });
       // Übergänge (Höhenbegrenzung erreicht, Deckel zu Ende) genau suchen und dort einen Endpunkt setzen: die Rippe läuft bis an
       // den Rand bzw. als Keil bündig in die Fläche der Begrenzung aus, statt eine Stützstelle davor stumpf zu enden
@@ -981,7 +996,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         let lo = 0, hi = 1, best = null;
         for (let it = 0; it < EDGE_BISECTIONS; it++) {
           const u = (lo + hi) / 2, p = lerp2(path[a], path[b], u), v = surfaceAt(p, n);
-          const row = v && rowOf(v, fa + (fb - fa) * u, base ? Math.max(v.c, base[a] ?? v.c) : v.c, fadeAt(p));
+          const row = v && rowOf(v, fa + (fb - fa) * u, base ? Math.max(v.c, base[a] ?? v.c) : v.c);
           if (row) { lo = u; best = { p, row }; } else hi = u;
         }
         if (!best || dist(best.p, path[a]) < 1e-3) continue;

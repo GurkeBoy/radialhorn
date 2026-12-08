@@ -137,7 +137,12 @@ const SLOPE_GAP = 0.01;   // Fuß der Kehle an der Flanke mindestens so weit üb
 const SLOPE_MIN_V = 0.05; // geschert erst ab dieser Kehlenhöhe [mm]
 const SLOPE_MAX = 1;      // … und höchstens bis zu dieser Steigung (45°; an der Kantenrundung weicht die Wand quer steiler zurück)
 
-export const rootFade = (d, len) => { const u = Math.max(0, Math.min(1, d / len)); return u * u * (3 - 2 * u); };
+/**
+ * Kehle an der Stirn einer Rippe im Zylinder (Radius R, Stirn im Abstand rho von der Achse, Dicke t, Kehle rW): Anteil, auf den
+ * sie verkleinert wird, damit ihr Fuß (± (t/2 + rW·f)) im Mantel liegt; höchstens 1, mindestens MIN_FIT.
+ */
+export const rootFit = (R, rho, t, rW) => !(rW > 0) ? 1
+  : Math.max(0.05, Math.min(1, (Math.sqrt(Math.max(0, (R - 0.05) ** 2 - rho * rho)) - t / 2) / rW));
 
 /** Hat die Zeile eine Kehle oder Kopfrundung? */
 const rounded = r => !!(r.root?.some(s => s?.a > 0) || r.head?.some(s => s?.a > 0));

@@ -1,6 +1,6 @@
 // Seitliche Wandrippen (flank-ribs.js): Lage auf der Kontur, geschlossene Körper, Wandlage, verbundene Querrippen
 import { describe, it, expect } from "vitest";
-import { solveHorn, makeProfile } from "./horn-math.js";
+import { solveHorn, makeProfile, throatMorph } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
 import { crossAxes } from "./flank-ribs.js";
@@ -189,6 +189,22 @@ describe("seitliche Wandrippen", () => {
     // weniger Werkstoff als ohne Aussparung (Zylinder ausgenommen: dieselben)
     const g0 = build(resolve({ cross }, { connect: true, corner: HS, long: { ...FLANK_LONG, count: 2 } }), W);
     expect(g.wallRibs.volume).toBeGreaterThan(g0.wallRibs.volume);   // Zylinder kommen dazu
+  }, 120000);
+
+  it("Ring am runden Throat (große Kantenrundung): die Ecke beginnt über der Aussparung, die Bohrung bleibt frei", () => {
+    // Übergang rund → eckig: die Kantenrundung ist am Throat so groß, dass die Ecke des Rings knapp über der Achshöhe beginnt –
+    // die Aussparung des Seitenstücks reichte nicht in sie hinein, sie stand in der Bohrung (vorher |y| = 1,92 < 2)
+    const E = { head: 2.5, root: 2.5 }, boss = { d: 10, h: 8, bore: 4, depth: 8 };
+    const r = resolveWallRibs(s, { ...SPEC, thickness: 5, height: 10, normal: true, edges: { long: E, cross: E, flank: E }, cross: { count: 1, from: 28, to: 28, span: "wall" },
+      flank: { height: 5, corner: 5, connect: true, long: FLANK_LONG, cross: null, bosses: { all: true, ids: [], boss } } }, outline, 0);
+    const g = buildShellGeometry(s, RT, profile, null, W, null, 10, throatMorph(s, RT, 300), undefined, null, r);
+    expect(g.wallRibs.bosses).toBe(2);
+    const corners = g.surfaces.filter(f => f.wallRib && !f.flank && /x\de$/.test(f.name));
+    expect(corners.length).toBe(4);
+    const ys = corners.flatMap(f => triangulate(f).flat().map(p => Math.abs(p[1])));
+    expect(Math.min(...ys)).toBeGreaterThan(boss.bore / 2);
+    expect(Math.min(...ys)).toBeLessThan(3);   // die Ecke reicht hier bis an die Aussparung (sonst prüfte der Test nichts)
+    for (const f of g.surfaces.filter(x => x.wallRib && !x.body)) expect({ name: f.name, ...edgeCheck(triangulate(f)) }).toEqual({ name: f.name, open: 0, flipped: 0 });
   }, 120000);
 
   it("gerundete Längskanten und Seitenlängsrippe: Ring geschlossen, Volumen plausibel", () => {
