@@ -1,0 +1,18 @@
+{
+ "material": "PLA",
+ "material_werte": null,
+ "pegel_db_1m": 110,
+ "trennfrequenz_hz": 400,
+ "f_min_hz": null,
+ "f_max_hz": null,
+ "auflage": "unten",
+ "befestigung": "auto",
+ "achse": "auto",
+ "oben": "auto",
+ "moden": 500,
+ "fem_netz_mm": null,
+ "bem_netz_mm": null,
+ "max_bem_punkte": null,
+ "rechenwerk": "auto",
+ "herunterfahren": false
+}
