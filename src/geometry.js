@@ -13,7 +13,10 @@ import { resolveVanes } from "./vanes.js";
 import { resolveWallRibs } from "./wall-ribs.js";
 import { linspace } from "./utils.js";
 import { ovalSolution, ovalAxisSpec } from "./oval.js";
-import { ovalShellOutline } from "./oval-mesh.js";
+import { ovalShellOutline, ovalMantle } from "./oval-mesh.js";
+import { roundMantle } from "./round-mesh.js";
+import { ellipseMantle } from "./ellipse-mesh.js";
+import { resolveMantleRibs, mantleRibSpec } from "./mantle-ribs.js";
 
 export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt maxLWithRaumecke, falls kleiner
 
@@ -57,7 +60,7 @@ export const GEOMETRY_KEYS = [
   "wallRibLongOn", "wallRibLongCount", "wallRibLongStartMode", "wallRibLongStart", "wallRibLongEndMode", "wallRibLongEnd",
   "wallRibSplitOn", "wallRibSplitZ", "wallRibSplitInto", "wallRibSplitLength",
   "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth",
-  "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes",
+  "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes", "wallRibMantleLong", "wallRibRingMode",
   "wallRibFlankHeight", "wallRibFlankLongOn", "wallRibFlankLongCount", "wallRibFlankLongStartMode", "wallRibFlankLongStart", "wallRibFlankLongEndMode", "wallRibFlankLongEnd", "wallRibFlankCrossOn", "wallRibFlankCrossMode", "wallRibFlankCrossCount", "wallRibFlankCrossFrom", "wallRibFlankCrossTo", "wallRibConnectOn", "wallRibCornerR",
   "wallRibLongHeadR", "wallRibLongRootR", "wallRibCrossEdgesLikeLong", "wallRibCrossHeadR", "wallRibCrossRootR", "wallRibFlankEdgesLikeLong", "wallRibFlankHeadR", "wallRibFlankRootR",
   "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape",
@@ -177,7 +180,11 @@ export function createGeometryEngine() {
     const zShell = flange.value ? flange.value.thickness : 0;
     const mouthFlange = stage("mouthFlange", [s.version, wall, zShell], () => sv && wall > 0 ? layoutMouthFlange(sv, rt, wall, zShell) : null);
     const shellOuter = stage("shellOuter", [s.version, wall, zShell], () => sv && wall > 0 ? ovalShellOutline(sv, wall, zShell) : null);
-    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, mouthFlange, vanes: none("vanes"), wallRibs: none("wallRibs"), shellOuter, shellCut: none("shellCut") };
+    // Wandrippen auf dem Mantel (mantle-ribs.js): Längsrippen unter Winkeln, Ringe, Zylinder an Kreuzungen
+    const ribSpec = wall > 0 && input.wallRibsOn ? mantleRibSpec(input) : null;
+    const wallRibs = stage("wallRibs", ["oval", s.version, wall, zShell, JSON.stringify(ribSpec)],
+      () => sv && ribSpec ? resolveMantleRibs(ribSpec, ovalMantle(sv, wall, zShell)) : null);
+    const stages = { s, fillet: none("fillet"), morph: none("morph"), flange, mouthFlange, vanes: none("vanes"), wallRibs, shellOuter, shellCut: none("shellCut") };
     return {
       params: input,
       values: {
@@ -315,9 +322,13 @@ export function createGeometryEngine() {
     const shellOuter = stage("shellOuter", [s.version, wall, zShell],
       () => sv && wall > 0 ? shellPlanOutline(sv, rt, wall, zShell) : null);
     // Wandrippen nur an der Schale des Radialhorns mit Rechteckquerschnitt: Wege in der Draufsicht, auf den Deckel beschnitten
-    const ribSpec = wall > 0 && !round && !ellipse && p.wallRibsOn ? wallRibSpec(p, wall) : null;
-    const wallRibs = stage("wallRibs", [s.version, shellOuter.version, wall, zShell, JSON.stringify(ribSpec)],
-      () => sv && ribSpec ? resolveWallRibs(sv, ribSpec, shellOuter.value, zShell) : null);
+    // rundes Horn und elliptischer Querschnitt: Rippen auf dem Mantel (mantle-ribs.js)
+    const mantle = round || ellipse;
+    const ribSpec = wall > 0 && p.wallRibsOn ? (mantle ? mantleRibSpec(p) : wallRibSpec(p, wall)) : null;
+    const wallRibs = stage("wallRibs", [s.version, ellipse && ribSpec ? [profile.version, fillet.version] : null, shellOuter.version, wall, zShell, round, ellipse, JSON.stringify(ribSpec)],
+      () => sv && ribSpec ? (round ? resolveMantleRibs(ribSpec, roundMantle(sv, rt, wall, zShell))
+        : ellipse ? resolveMantleRibs(ribSpec, ellipseMantle(sv, rt, profile.value, fillet.value, wall, zShell))
+        : resolveWallRibs(sv, ribSpec, shellOuter.value, zShell)) : null);
     const shellCut = stage("shellCut", [profile.version, wall, zShell, round], () => sv && wall > 0 && !round ? {
       inner: linspace(zShell, sv.zApex, 300).map(z => [profile.value(z), z]),
       outer: shellProfileOutline(sv, rt, profile.value, wall, zShell),

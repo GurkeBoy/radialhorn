@@ -396,7 +396,8 @@ describe("Geometrie-Kern und Exporte", () => {
     expect(c.values.wallRibs.thickness).toBe(6);
     expect(compute({ ...P, wallRibsOn: false }).values.wallRibs).toBeNull();
     expect(compute({ ...P, showWandstaerke: false }).values.wallRibs).toBeNull();
-    expect(compute({ ...P, hornShape: "round" }).values.wallRibs).toBeNull();
+    // rundes Horn: Rippen auf dem Mantel statt der Wege in der Draufsicht
+    expect(compute({ ...P, hornShape: "round" }).values.wallRibs.mantle).toBe(true);
   });
 
   it("DXF: Layer Draufsicht_Wandrippen mit Umrissen und Zylindern", () => {

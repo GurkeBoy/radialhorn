@@ -11,7 +11,8 @@ import { curvesOf, boxRadius } from "./oval.js";
 import { mouthFlangeSurfaces, resolveMouthFlange } from "./mouth-flange.js";
 import { mouthFlangeThickness } from "./rim.js";
 import { resOf, DEFAULT_RES, zipper, resolveFlange, flangeSurfaces, flangeRounds, DRAFT_RES } from "./horn-mesh.js";
-import { flangeRibs } from "./flange-ribs.js";
+import { flangeRibs, surfaceTriangles } from "./flange-ribs.js";
+import { mantleRibBodies, mantleStats } from "./mantle-ribs.js";
 
 /**
  * Querschnitt: Spalten je Viertel (Q, von der +x- zur +y-Achse), die Flächen eines Viertels als Spaltenbereiche (parts) und point(row, j):
@@ -180,6 +181,34 @@ function outerColumns(s, t, res, zStart) {
   return { columnOf, columns, K, section };
 }
 
+/**
+ * Mantel der Schale (Außenfläche) für Wandrippen (mantle-ribs.js): at(z, phi) → { P, N } – Punkt der Außenfläche über der Wandstelle z
+ * (0 … L) in der Richtung phi [rad] um die Achse (Winkel des Innenpunkts in der Querschnittsebene, 0 = +x, π/2 = oben) und die
+ * Außennormale dort (die der Innenwand, die Schale ist um t entlang ihr versetzt). zStart: Beginn der Schale (Flansch), zEnd: Ende an der
+ * Mundebene bzw. Rückseite des Mundflanschs; plane: der Mantel endet dort eben (sonst am Wandende z = L mit dem Mundabschluss).
+ * @returns {{ at: (z: number, phi: number) => { P: number[], N: number[] }, L: number, zStart: number, zEnd: number, plane: boolean }}
+ */
+export function ovalMantle(s, t, zStart = 0) {
+  const { h: ch, v: cv } = curvesOf(s);
+  const section = sectionOf(s, DEFAULT_RES), Q = section.Q, L = s.L;
+  const rowAt = z => ({ z, a: ch.r(z), b: cv.r(z), da: ch.slope(z), db: cv.slope(z) });
+  // Spalte zur Richtung phi: im Viertel q steigt der Winkel des Innenpunkts mit der Spalte (Halbieren)
+  const columnOf = (row, phi) => {
+    const f = ((phi % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), q = Math.min(3, Math.floor(f / (Math.PI / 2))), goal = f - q * Math.PI / 2;
+    const local = k => { const [x, y] = section.point(row, q * Q + k), th = Math.atan2(Math.abs(y), Math.abs(x)); return q % 2 ? Math.PI / 2 - th : th; };
+    let lo = 0, hi = Q;
+    for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; local(mid) < goal ? (lo = mid) : (hi = mid); }
+    return q * Q + (lo + hi) / 2;
+  };
+  const at = (z, phi) => {
+    const row = rowAt(Math.min(Math.max(z, 0), L)), [x, y, nx, ny, g] = section.point(row, columnOf(row, phi)), len = Math.hypot(nx, ny, g);
+    return { P: [x + t * nx / len, y + t * ny / len, z - t * g / len], N: [nx / len, ny / len, -g / len] };
+  };
+  const plane = s.mouthFlange || (s.rim?.mode ?? "plane") === "plane";
+  const zEnd = s.mouthFlange ? L - mouthFlangeThickness(s.mouthFlange, L, zStart) : L;
+  return { at, L, zStart, zEnd, plane };
+}
+
 function ovalOuterBody(s, t, res, zStart = 0) {
   const { columnOf, columns, K, section } = outerColumns(s, t, res, zStart);
   const cols = Array.from({ length: columns }, (_, j) => columnOf(j));
@@ -216,7 +245,7 @@ export function ovalMouthFlangeLayout(s, rt, t, zStart = 0, res = DEFAULT_RES) {
  * Schale der ovalen Form mit Wandstärke t: Außenfläche (ovalOuterBody) + Innenfläche (Luftvolumen, umgedreht) + Throat bündig (ebener
  * Ring) oder Flansch (flangeSurfaces, samt Stützrippen) + ebener Ring am Mund.
  */
-export function buildOvalShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES) {
+export function buildOvalShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES, wallRibs = null) {
   const { flange: nRim } = resOf(res);
   const layout = flange && (flange.centers ? flange : ovalFlangeLayout(s, rt, t, flange, res));
   const air = buildOvalHornGeometry(s, rt, res);
@@ -238,11 +267,16 @@ export function buildOvalShellGeometry(s, rt, t, flange = null, res = DEFAULT_RE
       grid: [f.grid.at(-1), outer.surfaces[i].grid.at(-1)], outward: () => [0, 0, 1],
     }));
   const ribs = layout?.ribs ? flangeRibs(outer.surfaces, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
+  // Wandrippen auf dem Mantel (mantle-ribs.js): Wand am Netz der Außenfläche gemessen
+  const zStart = layout ? layout.thickness : 0;
+  const ribSet = wallRibs?.mantle
+    ? mantleRibBodies(wallRibs, { ...ovalMantle(s, t, zStart), flanges: { throat: !!layout, mouth: !!s.mouthFlange } }, surfaceTriangles(outer.surfaces), t) : null;
   return {
     surfaces: [
-      ...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []),
+      ...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...(ribSet?.surfaces ?? []),
       ...rimMouth,
     ],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
+    wallRibs: mantleStats(ribSet),
   };
 }

@@ -15,7 +15,8 @@ import { hasTraktrix } from "./horn-math.js";
 import {
   innerWall, contourRight, zipper, ring, resOf, TRAK_MIN_STEP, DEFAULT_RES, resolveFlange, flangeSurfaces, flangeRounds,
 } from "./horn-mesh.js";
-import { flangeRibs } from "./flange-ribs.js";
+import { flangeRibs, surfaceTriangles } from "./flange-ribs.js";
+import { mantleRibBodies, mantleStats } from "./mantle-ribs.js";
 import { rimEnd, rimDelta, clipAt, mouthFlangeThickness } from "./rim.js";
 import { mouthFlangeSurfaces, resolveMouthFlange } from "./mouth-flange.js";
 
@@ -123,6 +124,35 @@ function roundOuterBody(s, rt, t, res, zStart) {
 }
 
 /**
+ * Mantel der Schale (Außenfläche) für Wandrippen (mantle-ribs.js), wie ovalMantle: at(z, phi) → { P, N } am Punkt der Außenkontur
+ * mit Achsenstelle z (zStart … Mundkante) in der Richtung phi um die Achse. Die Kontur ist fein abgetastet; Radius und Steigung
+ * werden zwischen den Stützstellen linear geführt (Steigung als Mittel der Nachbarstücke, so knickt die Normale nicht).
+ */
+export function roundMantle(s, rt, t, zStart = 0) {
+  const { pts } = contourRight(s, rt, t, 1200, zStart);
+  const E = rimEnd([s.xMouth, s.zMouth], s.alpha2, t, rimDelta(s.rim, s.alpha2), pts[pts.length - 1]);
+  const all = s.mouthFlange ? clipAt([...pts, E], s.zMouth - mouthFlangeThickness(s.mouthFlange, s.zMouth, zStart), s.alpha2) : [...pts, E];
+  const line = all.filter((p, i) => i === 0 || p[1] > all[i - 1][1] + 1e-9);
+  const slopes = line.map((p, i) => {
+    const seg = k => (line[k + 1][0] - line[k][0]) / (line[k + 1][1] - line[k][1]);
+    if (line.length < 2) return Math.tan(s.alpha2);
+    return i === 0 ? seg(0) : i === line.length - 1 ? seg(i - 1) : (seg(i - 1) + seg(i)) / 2;
+  });
+  const z0 = line[0][1], z1 = line[line.length - 1][1];
+  const at = (z, phi) => {
+    const zc = Math.min(Math.max(z, z0), z1);
+    let lo = 0, hi = line.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; line[m][1] <= zc ? (lo = m) : (hi = m); }
+    const u = hi > lo ? (zc - line[lo][1]) / (line[hi][1] - line[lo][1]) : 0;
+    const r = line[lo][0] + (line[hi][0] - line[lo][0]) * u, d = slopes[lo] + (slopes[hi] - slopes[lo]) * u, l = Math.hypot(1, d);
+    const c = Math.cos(phi), sn = Math.sin(phi);
+    return { P: [r * c, r * sn, zc], N: [c / l, sn / l, -d / l] };
+  };
+  const plane = !!s.mouthFlange || (s.rim?.mode ?? "wall") === "plane";
+  return { at, L: z1, uMin: z0, zStart, zEnd: z1, plane };
+}
+
+/**
  * Flansch gegen den Außenkörper des runden Horns auflösen (wie flangeLayout; der Randzug ist ein Kreis).
  */
 export function roundFlangeLayout(s, rt, t, flange, res = DEFAULT_RES) {
@@ -143,7 +173,7 @@ export function roundMouthFlangeLayout(s, rt, t, zStart = 0, res = DEFAULT_RES) 
   return resolveMouthFlange(s.mouthFlange, ring(0, 0, M[0], M[1], 4 * steps), ring(0, 0, E[0], E[1], 4 * steps), zStart);
 }
 
-export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES) {
+export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_RES, wallRibs = null) {
   const { round: steps, flange: nRim } = resOf(res);
   const layout = flange && (flange.centers ? flange : roundFlangeLayout(s, rt, t, flange, res));
   const air = buildRoundHornGeometry(s, rt, res);
@@ -170,8 +200,14 @@ export function buildRoundShellGeometry(s, rt, t, flange = null, res = DEFAULT_R
   // Stützrippen: eigene geschlossene Körper, im Außenkörper verankert (wie beim Radialhorn)
   const ribs = layout?.ribs ? flangeRibs(outerWall, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
 
+  // Wandrippen auf dem Mantel (mantle-ribs.js): Wand am Netz der Außenfläche gemessen
+  const zStart = layout ? layout.thickness : 0;
+  const ribSet = wallRibs?.mantle
+    ? mantleRibBodies(wallRibs, { ...roundMantle(s, rt, t, zStart), flanges: { throat: !!layout, mouth: !!s.mouthFlange } }, surfaceTriangles(outerWall), t) : null;
+
   return {
-    surfaces: [...outerWall, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...rimMouth],
+    surfaces: [...outerWall, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...(ribSet?.surfaces ?? []), ...rimMouth],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
+    wallRibs: mantleStats(ribSet),
   };
 }

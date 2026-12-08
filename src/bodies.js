@@ -13,7 +13,10 @@ export const buildAir = (s, rt, profile, fillet, morph = null, res = DEFAULT_RES
 
 /** Schale mit Wandstärke t, optional mit Flansch (aufgelöst oder als Vorgabe), Lamellen und Wandrippen (beide nur Radialhorn). */
 export const buildShell = (s, rt, profile, fillet, t, flange = null, edgeR = 0, morph = null, res = DEFAULT_RES, vanes = null, wallRibs = null) =>
-  s.ellipse ? buildEllipseShellGeometry(s, rt, profile, fillet, t, flange, res) : s.oval ? buildOvalShellGeometry(s, rt, t, flange, res) : s.round ? buildRoundShellGeometry(s, rt, t, flange, res) : buildShellGeometry(s, rt, profile, fillet, t, flange, edgeR, morph, res, vanes, wallRibs);
+  s.ellipse ? buildEllipseShellGeometry(s, rt, profile, fillet, t, flange, res, mantleOnly(wallRibs)) : s.oval ? buildOvalShellGeometry(s, rt, t, flange, res, mantleOnly(wallRibs)) : s.round ? buildRoundShellGeometry(s, rt, t, flange, res, mantleOnly(wallRibs)) : buildShellGeometry(s, rt, profile, fillet, t, flange, edgeR, morph, res, vanes, wallRibs?.mantle ? null : wallRibs);
+
+// Beim Wechsel der Bauform können Form und Rippen kurz aus verschiedenen Ständen kommen.
+const mantleOnly = wallRibs => wallRibs?.mantle ? wallRibs : null;
 
 /** Mundflansch (s.mouthFlange; nur Formen mit ebener Mundkante: oval, rechteckig, rund) auflösen; zStart: Dicke des Throat-Flanschs. */
 export const layoutMouthFlange = (s, rt, t, zStart = 0, res = DEFAULT_RES) =>

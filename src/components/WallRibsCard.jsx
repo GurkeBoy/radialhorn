@@ -8,7 +8,7 @@ import { clamp } from "../utils.js";
 const MAX_NODES = 32, MAX_SPOKES = 8;
 
 /** Längenregler in mm mit gerechnetem Bereich (ganze Millimeter, Wert in den Bereich gezogen). */
-function MmSlider({ label, value, lo, hi, onChange }) {
+export function MmSlider({ label, value, lo, hi, onChange }) {
   const min = Math.floor(lo), max = Math.max(min + 1, Math.ceil(hi));
   return <Slider label={label} value={clamp(value, min, max)} min={min} max={max} step={1} unit="mm" onChange={onChange} />;
 }
@@ -17,7 +17,7 @@ function MmSlider({ label, value, lo, hi, onChange }) {
  * Rampen am Beginn und Ende einer Rippenart (kind "Long" | "Cross" | "FlankLong" | "FlankCross": Schlüssel wallRib<kind>Ramp…),
  * mit Form (linear, Kreisbogen, Viertelellipse) für beide Enden.
  */
-function Ramps({ kind, v, set, max, hasBosses, t }) {
+export function Ramps({ kind, v, set, max, hasBosses, t }) {
   const key = end => `wallRib${kind}Ramp${end}`;
   const any = v[key("Start") + "On"] || v[key("End") + "On"], shape = v[key("Shape")];
   return <>
@@ -40,7 +40,7 @@ function Ramps({ kind, v, set, max, hasBosses, t }) {
  * Verrundete Kanten einer Rippenart (kind "Long" | "Cross" | "Flank": Schlüssel wallRib<kind>HeadR / RootR): Kopfradius bis zur
  * halben Dicke (vollrund) und Kehle zur Wand. Querrippen und Seiten wahlweise wie die Längsrippen (wallRib<kind>EdgesLikeLong).
  */
-function Edges({ kind, v, set, t }) {
+export function Edges({ kind, v, set, t }) {
   const like = kind !== "Long" && v.wallRibLongOn ? v[`wallRib${kind}EdgesLikeLong`] : false;
   const headMax = v.wallRibThickness / 2;
   return <Group title={t("wallRibs.edges")} info={t("wallRibs.edgesInfo")}>

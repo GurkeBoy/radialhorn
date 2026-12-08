@@ -133,7 +133,7 @@ function frameOf(outline) {
 }
 
 /** Flächen abbilden (lokal → Welt), bei umgekehrter Orientierung umdrehen; nicht mehr ebene Flächen in Dreiecke teilen. */
-function mapFaces(faces, map, flip) {
+export function mapFaces(faces, map, flip) {
   const out = [];
   for (const face of faces) {
     const tris = face.map(tri => { const m = tri.map(map); return flip ? [m[0], m[2], m[1]] : m; });
@@ -163,7 +163,7 @@ const mirrorFaces = faces => faces.map(f => f.map(([a, b, c]) => [[-a[0], a[1], 
  * die Sehne seiner Nachbarn die abgebildete Unter- und Oberkante um höchstens SIMPLIFY [mm] verfehlt; mit Kehle auch die
  * Fußlinien der Kehlen (hw: halbe Dicke), dann höchstens ROOT_TOL.
  */
-function simplifyMapped(path, rows, map, tol = SIMPLIFY, hw = 0) {
+export function simplifyMapped(path, rows, map, tol = SIMPLIFY, hw = 0) {
   const edge = key => path.map(([a, b], k) => map([a, rows[k][key], b]));
   const lines = [edge("bottom"), edge("top")];
   if (rows.some(r => r.root?.some(x => x?.a > 0))) {
@@ -207,7 +207,7 @@ function chordDistance(a, b, p) {
 }
 
 /** Eingebettetes Volumen einer Platte: je Stück Dicke × (Wand − Unterkante) × Länge, Trapez [mm³]. */
-function embedded(path, rows, t) {
+export function embedded(path, rows, t) {
   let v = 0;
   const width = r => t + (r.root ?? []).reduce((s, x) => s + (x?.a ?? 0), 0);   // mit Kehlen breiter
   for (let k = 0; k + 1 < path.length; k++) {

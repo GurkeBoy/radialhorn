@@ -35,7 +35,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
     innerWall: hasTraktrix(s) ? [...entrancePoints(s, 200, 60), ...linearWallPoints(s, 40).slice(1)] : linearWallPoints(s, 40),
   }, [s]);
   // Außenkontur der Schale (shellPlanOutline) kommt fertig aus dem Geometrie-Worker
-  const ribDraw = useMemo(() => wallRibs && {
+  const ribDraw = useMemo(() => wallRibs && !wallRibs.mantle && {
     ...wallRibOutlines(wallRibs),
     // Bezeichnung je Wirtsrippe (Auswahl der Knoten in der Karte): bei 40 % der Länge
     labels: Object.entries(wallRibs.hosts).map(([id, { path }]) => ({ id, at: path[Math.floor(0.4 * (path.length - 1))] })),

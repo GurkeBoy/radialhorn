@@ -490,7 +490,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
 
 /** Umrisse der Rippen in der Draufsicht (Zeichnung, DXF, PDF): je Rippe { left, right }, Zylinder als Kreise. */
 export function wallRibOutlines(resolved) {
-  if (!resolved) return { ribs: [], bosses: [] };
+  if (!resolved || resolved.mantle) return { ribs: [], bosses: [] };   // Rippen auf dem Mantel: ohne Draufsicht
   return {
     ribs: [...resolved.ribs.map(r => plateOutline(r.path, resolved.thickness)), ...flankOutlines(resolved.flank, resolved.thickness)],
     bosses: resolved.bosses.map(b => ({ center: b.center, r: b.d / 2, bore: b.bore / 2 })),

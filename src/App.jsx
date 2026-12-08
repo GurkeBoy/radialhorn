@@ -23,6 +23,7 @@ import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, us
 import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
 import { WallRibsCard } from "./components/WallRibsCard.jsx";
+import { MantleRibsCard } from "./components/MantleRibsCard.jsx";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
 import { DESIGN_DEFAULTS as D, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName } from "./project.js";
@@ -442,7 +443,8 @@ export default function App() {
           </Group>}
         </Card>
 
-        {box && s && <WallRibsCard v={designValues} set={set} ribs={wallRibs} wall={wall} zMouth={s.zApex} capAuto={g.hMouth / 2 + wall} capMin={rt + wall} stats={volumes?.wallRibs} t={t} />}
+        {box && s && <WallRibsCard v={designValues} set={set} ribs={wallRibs?.mantle ? null : wallRibs} wall={wall} zMouth={s.zApex} capAuto={g.hMouth / 2 + wall} capMin={rt + wall} stats={volumes?.wallRibs} t={t} />}
+        {(s?.oval || s?.round || s?.ellipse) && <MantleRibsCard v={designValues} set={set} ribs={wallRibs?.mantle ? wallRibs : null} wall={wall} L={wallRibs?.mantle ? wallRibs.L : s.oval ? s.L : s.zApex} stats={volumes?.wallRibs} t={t} />}
 
         <Card title={t("card.simulation")} id="simulation">
           <Toggle label={t("sim.frequencyResponse")} checked={simOn} onChange={setSimOn}

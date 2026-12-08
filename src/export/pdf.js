@@ -119,7 +119,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
   const { s, rt, L, hMouth, curve, hypexT, fillet, profile, morph, showRaumecke, showWandstaerke, wandstaerke } = design;
   const wall = design.wall ?? 0, flange = wall > 0 ? design.flange ?? null : null;
   const vanes = !s.round && design.vanes?.ok ? design.vanes : null;
-  const wallRibs = !s.round ? design.wallRibs ?? null : null;
+  const wallRibs = !s.round && !design.wallRibs?.mantle ? design.wallRibs ?? null : null;
   const ribDraw = wallRibOutlines(wallRibs);
   const trakOn = hasTraktrix(s);
   const round = !!s.round;   // rundes Horn: nur ein Längsschnitt (das Draufsicht-Profil), kein Seitenriss

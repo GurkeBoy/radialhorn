@@ -16,7 +16,8 @@
 import {
   airRows, shellRows, resOf, DEFAULT_RES, zipper, resolveFlange, flangeSurfaces, flangeRounds,
 } from "./horn-mesh.js";
-import { flangeRibs } from "./flange-ribs.js";
+import { flangeRibs, surfaceTriangles } from "./flange-ribs.js";
+import { mantleRibBodies, mantleStats } from "./mantle-ribs.js";
 
 /*
  * Orientierung: alle Gitter (Wand, Mundkappe, Außenfläche, Stirnfläche) haben dieselbe Zellenregel – Zelle (i, j) mit a = (i, j), b = (i, j+1),
@@ -141,6 +142,58 @@ function outerBody(s, rt, profile, fillet, t, res, zStart = 0, sign = buildEllip
   return { surfaces, throatLoop: loop(pts[0]), mouthLoop: loop(pts.at(-1)) };
 }
 
+/**
+ * Mantel der Schale (Außenfläche) für Wandrippen (mantle-ribs.js), wie ovalMantle: at(z, phi) → { P, N } – z ist die Achsenstelle der
+ * Zeilenmitte (Wellenfront), phi der Parameter der Ellipse (0 = rechte Spitze, π/2 = oben). Je Zeile wie pointsOn (Parallele im Abstand t),
+ * zwischen den Zeilen Catmull-Rom (so knickt die Mittellinie einer Längsrippe an den Zeilen nicht); N aus den Ableitungen, nach außen.
+ */
+export function ellipseMantle(s, rt, profile, fillet, t, zStart = 0, res = DEFAULT_RES) {
+  const rows = shellRows(s.rim ? { ...s, rim: undefined } : s, rt, profile, fillet, t, res, zStart);
+  const info = rows.map(row => {
+    const cum = [0];
+    for (let j = 1; j < row.length; j++) cum.push(cum[j - 1] + Math.hypot(row[j][0] - row[j - 1][0], row[j][2] - row[j - 1][2]));
+    const m = row.length >> 1, h = row.length % 2 ? row[m][1] : (row[m - 1][1] + row[m][1]) / 2, S = cum.at(-1);
+    const [cx, cz] = at(row, cum, S / 2);
+    return { cum, S, h, c: [cx, 0, cz] };
+  });
+  // Zeilen mit fortschreitender Mitte (die erste kann bei z = zStart mehrfach liegen)
+  const keep = info.map((r, i) => i).filter((i, k, all) => k === 0 || info[i].c[2] > info[all[k - 1]].c[2] + 1e-6);
+  const zc = keep.map(i => info[i].c[2]);
+  const rowPoint = (k, phi) => {
+    const i = keep[Math.min(Math.max(k, 0), keep.length - 1)], { cum, S, h } = info[i];
+    const c = Math.cos(phi), sn = Math.sin(phi), a = S / 2 - t, b = h - t, len = Math.hypot(b * c, a * sn) || 1;
+    const [x, z] = at(rows[i], cum, S / 2 + a * c + t * b * c / len);
+    return [x, b * sn + t * a * sn / len, z];
+  };
+  const point = (z, phi) => {
+    const zq = Math.min(Math.max(z, zc[0]), zc.at(-1));
+    let lo = 0, hi = zc.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; zc[m] <= zq ? (lo = m) : (hi = m); }
+    const f = hi > lo ? (zq - zc[lo]) / (zc[hi] - zc[lo]) : 0, f2 = f * f, f3 = f2 * f;
+    const p0 = rowPoint(lo - 1, phi), p1 = rowPoint(lo, phi), p2 = rowPoint(hi, phi), p3 = rowPoint(hi + 1, phi);
+    return [0, 1, 2].map(q => 0.5 * (2 * p1[q] + (p2[q] - p0[q]) * f + (2 * p0[q] - 5 * p1[q] + 4 * p2[q] - p3[q]) * f2 + (3 * p1[q] - p0[q] - 3 * p2[q] + p3[q]) * f3));
+  };
+  const centre = z => {
+    const zq = Math.min(Math.max(z, zc[0]), zc.at(-1));
+    let k = 0;
+    while (k < zc.length - 2 && zc[k + 1] < zq) k++;
+    const u = zc[k + 1] > zc[k] ? (zq - zc[k]) / (zc[k + 1] - zc[k]) : 0, A = info[keep[k]].c, B = info[keep[Math.min(k + 1, keep.length - 1)]].c;
+    return [A[0] + (B[0] - A[0]) * u, 0, A[2] + (B[2] - A[2]) * u];
+  };
+  const dz = 0.05, dp = 1e-3;
+  const atFn = (z, phi) => {
+    const P = point(z, phi);
+    const za = Math.max(zc[0], z - dz), zb = Math.min(zc.at(-1), z + dz);
+    const Pz = zb > za ? point(zb, phi).map((v, q) => v - point(za, phi)[q]) : [0, 0, 1];
+    const Pp = point(z, phi + dp).map((v, q) => v - point(z, phi - dp)[q]);
+    let N = [Pz[1] * Pp[2] - Pz[2] * Pp[1], Pz[2] * Pp[0] - Pz[0] * Pp[2], Pz[0] * Pp[1] - Pz[1] * Pp[0]];
+    const C = centre(z), l = Math.hypot(...N) || 1;
+    if (N[0] * (P[0] - C[0]) + N[1] * (P[1] - C[1]) + N[2] * (P[2] - C[2]) < 0) N = N.map(v => -v);
+    return { P, N: N.map(v => v / l) };
+  };
+  return { at: atFn, L: zc.at(-1), uMin: zc[0], zStart, zEnd: Infinity, plane: false };
+}
+
 /** Flansch gegen den Randzug der Außenfläche bei z = Dicke auflösen. */
 export function ellipseFlangeLayout(s, rt, profile, fillet, t, flange, res = DEFAULT_RES) {
   const outer = outerBody(s, rt, profile, fillet, t, res, flange.thickness);
@@ -151,7 +204,7 @@ export function ellipseFlangeLayout(s, rt, profile, fillet, t, flange, res = DEF
  * Schale mit Wandstärke t: Außenfläche + Innenfläche (Luftvolumen, umgedreht) + Throat bündig (ebener Ring) oder Flansch (samt Stützrippen) +
  * Stirnfläche am Mund (je Viertel eine Regelfläche von der Innen- zur Außenkante der letzten Zeile).
  */
-export function buildEllipseShellGeometry(s, rt, profile, fillet, t, flange = null, res = DEFAULT_RES) {
+export function buildEllipseShellGeometry(s, rt, profile, fillet, t, flange = null, res = DEFAULT_RES, wallRibs = null) {
   const { flange: nRim } = resOf(res);
   const layout = flange && (flange.centers ? flange : ellipseFlangeLayout(s, rt, profile, fillet, t, flange, res));
   const air = buildEllipseHornGeometry(s, rt, profile, fillet, res);
@@ -163,8 +216,13 @@ export function buildEllipseShellGeometry(s, rt, profile, fillet, t, flange = nu
   const ribs = layout?.ribs ? flangeRibs(outer.surfaces, layout, nRim, t, flangeRounds(layout, nRim).rim) : null;
   // Stirnfläche am Mund: Regelfläche von der Innen- zur Außenkante der letzten Zeile, gegen die Zellenregel (so läuft sie gegen beide Nachbarn)
   const rimMouth = [0, 1, 2, 3].map(q => surface(`rimMouthQ${q}`, "rim", [air.surfaces[q].grid.at(-1), outer.surfaces[q].grid.at(-1)], -air.sign));
+  // Wandrippen auf dem Mantel (mantle-ribs.js): Wand am Netz der Außenfläche gemessen
+  const zStart = layout ? layout.thickness : 0;
+  const ribSet = wallRibs?.mantle
+    ? mantleRibBodies(wallRibs, { ...ellipseMantle(s, rt, profile, fillet, t, zStart, res), flanges: { throat: !!layout, mouth: false } }, surfaceTriangles(outer.surfaces), t) : null;
   return {
-    surfaces: [...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...rimMouth],
+    surfaces: [...outer.surfaces, ...inner, ...throat, ...(ribs?.surfaces ?? []), ...(ribSet?.surfaces ?? []), ...rimMouth],
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
+    wallRibs: mantleStats(ribSet),
   };
 }
