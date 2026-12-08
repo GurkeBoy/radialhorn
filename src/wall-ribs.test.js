@@ -104,6 +104,10 @@ describe("resolveWallRibs: Wege", () => {
     // die beiden innersten zeigen an der Teilungsstelle fast in Strahlrichtung, liegen aber daneben: mit Wendepunkt, Bogen ≤ Übergang
     expect(r.split.inflections).toEqual(["L3", "L4"]);
     expect(r.splitLength).toBeLessThanOrEqual(100 + 1e-9);
+    // Stämme vor ihren Ästen: so entstehen die Körper im STEP, und nur so vereint OpenCascade die am Stamm deckungsgleich
+    // beginnenden Äste sicher (umgekehrt zerfiel die Vereinigung eines Nutzerentwurfs in 3 Körper)
+    const longIds = r.ribs.filter(x => x.kind === "long").map(x => x.id);
+    expect(longIds.findLastIndex(id => id.startsWith("T"))).toBeLessThan(longIds.findIndex(id => id.startsWith("L")));
   });
 
   it("Teilung höchstens am Fokus (davor nur mit Wendepunkt): begrenzt mit Hinweis; liegt der Fokus vor dem Beginn, keine Teilung", () => {

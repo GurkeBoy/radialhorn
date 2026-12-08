@@ -179,7 +179,7 @@ describe("fuseStepBodies", () => {
     const step = hornStep(design, { fileName: "rf.step" });
     const before = bodiesOf(step);
     expect(before.valid).toBe(true);
-    expect(before.volumes.length).toBe(8);   // Horn, Ring in fünf Stücken (je Seite Seiten- und Eckstück, Deckel), je Seite eine Längsrippe
+    expect(before.volumes.length).toBe(4);   // Horn, Ring als ein Band (Seite, Ecke, Deckel, Ecke, Seite), je Seite eine Längsrippe
     const { step: fused, volume } = await fuseStepBodies(openOC, step, "rf.step");
     const after = bodiesOf(fused);
     expect(after.volumes).toHaveLength(1);

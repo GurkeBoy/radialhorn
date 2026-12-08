@@ -35,8 +35,12 @@ function partsOf(oc, shape, type) {
 // geschnitten entstanden dort je nach Lage ungültige Körper oder abgetrennte Stücke
 const FUZZY = 1e-3;
 
-/** Zwei Formen vereinen (mit Toleranz FUZZY); null, wenn OpenCascade scheitert. */
-function fuseTwo(oc, shape, tool) {
+// Weitere Toleranzen, wenn die Vereinigung mit FUZZY mehr als einen Körper ergibt (Ergebnis hängt bei deckungsgleichen
+// Flächen von Toleranz und Reihenfolge ab)
+const RETRY_FUZZY = [0, 1e-2];
+
+/** Zwei Formen vereinen (mit Toleranz fuzzy); null, wenn OpenCascade scheitert. */
+function fuseTwo(oc, shape, tool, fuzzy = FUZZY) {
   const args = new oc.NCollection_List_TopoDS_Shape(), tools = new oc.NCollection_List_TopoDS_Shape();
   args.Append(shape);
   tools.Append(tool);
@@ -44,7 +48,7 @@ function fuseTwo(oc, shape, tool) {
   try {
     op.SetArguments(args);
     op.SetTools(tools);
-    if (FUZZY > 0) op.SetFuzzyValue(FUZZY);
+    if (fuzzy > 0) op.SetFuzzyValue(fuzzy);
     op.Build(new oc.Message_ProgressRange());
     return op.IsDone() && !op.HasErrors() ? op.Shape() : null;
   } finally {
@@ -55,6 +59,19 @@ function fuseTwo(oc, shape, tool) {
 }
 
 /** Form → Binärdaten (BinTools, verlustfrei) und zurück, zur Übergabe zwischen OpenCascade-Instanzen. */
+/**
+ * Rippe an die Form anfügen: das Ergebnis muss genau ein Körper sein (eine Rippe, die das Horn berührt, kann keinen
+ * zweiten erzeugen – sonst ist die Vereinigung zerfallen). Erst mit FUZZY, dann mit RETRY_FUZZY; null, wenn keine passt.
+ */
+function fuseChecked(oc, shape, tool) {
+  for (const fuzzy of [FUZZY, ...RETRY_FUZZY]) {
+    const next = fuseTwo(oc, shape, tool, fuzzy);
+    if (next && partsOf(oc, next, "TopAbs_SOLID").length === 1) return next;
+    next?.delete();
+  }
+  return null;
+}
+
 function saveShape(oc, shape) {
   oc.BinTools.Write(shape, "/shape.bin", new oc.Message_ProgressRange());
   const bytes = oc.FS.readFile("/shape.bin");
@@ -105,17 +122,24 @@ export async function fuseStepBodies(openOC, stepText, fileName = "horn.step", o
   if (bodies.length < 2) return { step: stepText, bodies: bodies.length, volume: volumes[0] ?? 0 };
 
   const base = volumes.indexOf(Math.max(...volumes));
-  const tools = bodies.filter((_, i) => i !== base), total = tools.length;
+  // Warteschlange [Nummer im STEP (1 = erster Körper), Daten]; eine Rippe, die nicht passt, kommt einmal ans Ende – nach den
+  // übrigen Rippen kann sie sich anders verhalten (die Vereinigung hängt von der Reihenfolge ab)
+  const queue = bodies.map((bytes, i) => ({ number: i + 1, bytes, deferred: false })).filter((_, i) => i !== base);
+  const total = queue.length;
   let fused = bodies[base], done = 0;
   onProgress({ phase: "fuse", done, total });
-  for (let a = 0; a < total; a += chunk) {
+  while (queue.length > 0) {
     oc = await openOC();
     let shape = loadShape(oc, fused);
-    for (const bytes of tools.slice(a, a + chunk)) {
-      const tool = loadShape(oc, bytes);
-      const next = fuseTwo(oc, shape, tool);
-      if (!next) throw new Error(`Vereinigung von Körper ${done + 2} fehlgeschlagen`);
+    for (let n = 0; n < chunk && queue.length > 0; n++) {
+      const item = queue.shift(), tool = loadShape(oc, item.bytes);
+      const next = fuseChecked(oc, shape, tool);
       tool.delete();
+      if (!next) {
+        if (item.deferred) throw new Error(`Vereinigung mit Körper ${item.number} der STEP-Datei ergibt mehr als einen Körper`);
+        queue.push({ ...item, deferred: true });
+        continue;
+      }
       shape.delete();
       shape = next;
       onProgress({ phase: "fuse", done: ++done, total });

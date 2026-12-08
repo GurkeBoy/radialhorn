@@ -138,34 +138,33 @@ describe("verrundete Kanten: Seitenwände und Ring", () => {
     expect(g.wallRibs.volume).toBeGreaterThan(build(spec({ flank: { head: 1.5, root: 0 } }), 10).wallRibs.volume);
   }, 120000);
 
-  it("Ring über die Kante: Deckelstück, Eck- und Seitenstücke stoßen an, alle geschlossen", () => {
+  it("Ring über die Kante: Deckelstücke, Ecken und Seiten oben und unten als EIN umlaufender Körper (Torus), geschlossen", () => {
+    // früher je Ring zehn Körper mit deckungsgleichen Stirnflächen: in der Ansicht ein Spalt, im CAD Linien
     const spec = { cross: { count: 2, from: 220, to: 320, span: "wall" }, edges: EDGES, flank: flank({ connect: true, corner: 6 }) };
-    const g = build(spec, 10), ribs = ribsOf(g).filter(f => !f.flank);
-    const plain = ribsOf(build({ ...spec, edges: undefined }, 10)).filter(f => !f.flank);
-    expect(ribs.length).toBe(plain.length * 5);   // je Ring: Seite und Ecke, Deckel, Ecke und Seite
+    const ribs = ribsOf(build(spec, 10)).filter(f => !f.flank);
+    expect(ribs.length).toBe(2);
     closed(ribs);
-    for (const f of ribs) expect(stepOk(f)).toEqual({ name: f.name, problems: [], euler: 2 });
+    for (const f of ribs) expect(stepOk(f)).toEqual({ name: f.name, problems: [], euler: 0 });
   }, 120000);
 
   it("Ring über die Kante, im Grundriss gebogen: Eck- und Seitenstück folgen dem Bogen, Querschnitte an den Stößen deckungsgleich", () => {
     // nahe am Throat ist der Ring stark gebogen – gerade weitergeführt stand die Ecke um den Stich des Bogens neben dem Deckelstück
     const spec = { cross: { count: 1, from: 120, to: 120, span: "wall" }, edges: EDGES, flank: flank({ connect: true, corner: 6 }) };
-    const ribs = ribsOf(build(spec, 10)).filter(f => /^wallRibT/.test(f.name));
-    const key = p => p.map(v => Math.round(v * 1e5)).join(",");
-    const shared = (a, b) => { const set = new Set(triangulate(a).flat().map(key)); return new Set(triangulate(b).flat().map(key).filter(k => set.has(k))).size; };
-    const deck = ribs.find(f => /_\d+$/.test(f.name));
-    for (const j of [0, 1]) {
-      const corner = ribs.find(f => f.name.endsWith(`x${j}e`)), side = ribs.find(f => f.name.endsWith(`x${j}s0`));
-      expect(shared(deck, corner)).toBeGreaterThan(10);
-      expect(shared(corner, side)).toBeGreaterThan(10);
-    }
+    const ribs = ribsOf(build(spec, 10)).filter(f => !f.flank);
+    expect(ribs.length).toBe(1);
     closed(ribs);
+    expect(stepOk(ribs[0]).euler).toBe(0);
+    // kein Versatz an den Stößen: aufeinanderfolgende Querschnitte des Bands liegen dicht beieinander (keine langen Kanten
+    // quer zur Laufrichtung, wie sie ein seitlich versetztes Stück bräuchte)
+    const tris = triangulate(ribs[0]), long = tris.flatMap(t => t.map((a, i) => Math.hypot(...a.map((v, q) => v - t[(i + 1) % 3][q])))).filter(l => l > 1e-9);
+    expect(Math.max(...long)).toBeLessThan(120);
   }, 120000);
 
   it("Ring über die Kante: Seitenstück mit Kehle zur Seitenwand und gerundeten Außenkanten, Eckstück mit Kehle um die Kantenrundung", () => {
     const spec = { cross: { count: 1, from: 260, to: 260, span: "wall" }, edges: { cross: { head: 1.5, root: 3 } }, flank: flank({ connect: true, corner: 6 }) };
-    const g = build(spec, 10), ribs = ribsOf(g);
-    const lower = ribs.find(f => /^wallRibT.*x0s0$/.test(f.name)), corner = ribs.find(f => /^wallRibT.*x0e$/.test(f.name));
+    const g = build(spec, 10), [ring] = ribsOf(g).filter(f => !f.flank);
+    // eine Seite des umlaufenden Bands (x > 0); Seite unter dem Beginn der Kantenrundung, Ecke darüber
+    const half = { triangles: triangulate(ring).filter(t => t.every(p => p[0] > 0)), oriented: true };
     // waagerechter Schnitt durch das Seitenstück: Breite quer zur Hauptrichtung (nach außen) je Abstand entlang
     const slice = (f, y) => {
       const segs = triangulate(f).flatMap(tri => {
@@ -189,7 +188,7 @@ describe("verrundete Kanten: Seitenwände und Ring", () => {
       };
       return { width, min: Math.min(...ds), max: Math.max(...ds) };
     };
-    const sl = slice(lower, 30), widths = [];
+    const sl = slice(half, 30), widths = [];
     for (let d = sl.min + 0.01; d < sl.max; d += 0.05) widths.push(sl.width(d));
     // an einem Ende (an der Wand) die Kehle: bis zu T + 2·3 breit; am anderen (außen) der Kopf: schmaler als T; dazwischen T
     // (bis auf die Drehung des Querschnitts, wo das Stück dem Bogen des Rings folgt)
@@ -197,7 +196,11 @@ describe("verrundete Kanten: Seitenwände und Ring", () => {
     expect(Math.min(...widths)).toBeLessThan(T - 1);
     expect(widths.filter(w => Math.abs(w - T) < 0.01).length).toBeGreaterThan(widths.length / 2);
     // Ecke: waagerechter Schnitt mitten durch die Kantenrundung – Kehle (breiter als T) und Kopf (schmaler als T)
-    const ys = triangulate(corner).flat().map(p => p[1]), sc = slice(corner, Math.min(...ys) + 0.3 * (Math.max(...ys) - Math.min(...ys))), wc = [];
+    // Ecke: dort, wo die Außenkante des Bands nach innen zu laufen beginnt (über der Seite steht sie senkrecht)
+    const outerX = y => Math.max(...half.triangles.flat().filter(p => Math.abs(p[1] - y) < 0.5).map(p => Math.hypot(p[0], p[2])));
+    let yc = 30;
+    while (outerX(yc + 0.5) > outerX(30) - 1) yc += 0.5;
+    const sc = slice(half, yc), wc = [];
     for (let d = sc.min + 0.01; d < sc.max; d += 0.05) wc.push(sc.width(d));
     expect(Math.max(...wc)).toBeGreaterThan(T + 2 * 3 * 0.8);
     expect(Math.min(...wc)).toBeLessThan(T - 1);
@@ -352,13 +355,9 @@ describe("senkrecht zur Wand (Deckel und Boden)", () => {
     };
     const g = build(spec, edgeR), ribs = ribsOf(g).filter(f => !f.flank);
     closed(ribs);
-    for (const f of ribs.filter(f => f.ruled)) expect(stepOk(f)).toEqual({ name: f.name, problems: [], euler: 2 });
-    // Ring: das Deckelstück richtet sich zum Ende hin auf und übergibt Ecke und Seite seine Endzeile genau
-    const key = p => p.map(v => Math.round(v * 1e5)).join(",");
-    const shared = (a, b) => { const set = new Set(triangulate(a).flat().map(key)); return new Set(triangulate(b).flat().map(key).filter(k => set.has(k))).size; };
-    const rings = ribs.filter(f => /^wallRibT\d+_\d+$/.test(f.name) && ribs.some(c => c.name === `${f.name}x0e`));
-    expect(rings.length).toBe(2);
-    // gemeinsame Punkte: der ganze Querschnitt (ohne Kehlen: vier Ecken und der Mittelpunkt des Fächers)
-    for (const deck of rings) for (const j of [0, 1]) expect(shared(deck, ribs.find(f => f.name === `${deck.name}x${j}e`))).toBeGreaterThanOrEqual(rounded ? 11 : 5);
+    // die beiden Querrippen laufen als je ein geschlossenes Band um (Euler 0), alle übrigen Körper sind einfach (Euler 2)
+    const euler = ribs.filter(f => f.ruled).map(f => { const r = stepOk(f); expect(r.problems).toEqual([]); return r.euler; });
+    expect(euler.filter(e => e === 0).length).toBe(2);
+    expect(euler.every(e => e === 0 || e === 2)).toBe(true);
   }, 240000);
 });

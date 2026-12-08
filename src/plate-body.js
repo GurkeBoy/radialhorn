@@ -380,6 +380,122 @@ function profileBody(path, widths, rows, { map = p => p, flip = false } = {}) {
 }
 
 /**
+ * Lage der Zeilen eines Wegs in der Welt: je Punkt k eine Funktion (o, h) → Weltpunkt – quer o, hoch h wie profileBody (auch
+ * gekippt), dann map. Für chainBody: Abschnitte mit je eigener Abbildung lassen sich so zu einer Kette verbinden.
+ */
+export function stationPlaces(path, rows, map = p => p) {
+  const norms = pathNormals(path), tilts = rows.map(tiltOf);
+  return path.map((P, k) => (o0, h0) => {
+    const n = norms[k];
+    if (!tilts[k]) return map([P[0] + o0 * n[0], h0, P[1] + o0 * n[1]]);
+    const [a, b, h] = framePoint(tilts[k], o0, h0);
+    return map([P[0] + a * n[0] - b * n[1], h, P[1] + a * n[1] + b * n[0]]);
+  });
+}
+
+/**
+ * Platte entlang einer Kette von Zeilen, deren Lage je Zeile eine eigene Abbildung bestimmt (Ring über die Kante: Deckelstück,
+ * Ecke, Seite und weiter über die andere Seite), als EIN Körper. Querschnitt wie profileBody (Kehle, Kopf, gekippt).
+ * Orientierung aus den Richtungen in der Welt (Ableitung der Abbildung je Zeile), Flächen und STEP-Gitter in Weltkoordinaten.
+ * Früher waren Deckel, Ecke und Seite eigene Körper mit deckungsgleichen Stirnflächen: in der Ansicht ein Spalt, im CAD Linien,
+ * beim Vereinen Probleme.
+ * @param stations  [{ row, width, place(o, h) → Weltpunkt }] in Laufrichtung, ohne doppelte Zeilen
+ * @param closed    geschlossener Ring: die letzte Zeile schließt an die erste an, keine Stirnflächen
+ * @returns {{ triangles, faces, ruled }} in Weltkoordinaten
+ */
+export function chainBody(stations, { closed = false } = {}) {
+  const rows = stations.map(s => s.row), hws = stations.map(s => s.width / 2), K = stations.length - 1;
+  const flags = {
+    root: [0, 1].map(s => rows.some(r => r.root?.[s]?.a > 0)),
+    head: [0, 1].map(s => rows.some(r => r.head?.[s]?.a > 0)),
+  };
+  flags.full = flags.head[0] && flags.head[1] && rows.every((r, k) => Math.min(r.head[0].a, hws[k]) + Math.min(r.head[1].a, hws[k]) >= 2 * hws[k] - 1e-9);
+  const fixed = rows.map(r => ({
+    ...r,
+    root: [0, 1].map(s => flags.root[s] ? { a: 0, v: 0, base: r.bottom, ...r.root?.[s] } : null),
+    head: [0, 1].map(s => flags.head[s] ? { a: 0, b: 0, ...r.head?.[s] } : null),
+  }));
+  const loops = fixed.map((r, k) => profileLoop(r, hws[k], flags));
+  const corner = loops[0].corner, N = loops[0].pts.length;
+  const lines = Array.from({ length: N }, (_, i) => loops.map((l, k) => stations[k].place(...l.pts[i])));
+  const next = k => closed ? (k + 1) % (K + 1) : k + 1, segs = closed ? K + 1 : K;
+  // Außenrichtung des Stücks i → i+1 des Querschnitts in Zeile k: Normale im Querschnitt, durch die Abbildung geschoben
+  const outDir = (i, k) => {
+    const p = loops[k].pts[i], q = loops[k].pts[(i + 1) % N], dO = q[0] - p[0], dH = q[1] - p[1], l = Math.hypot(dO, dH);
+    if (l < 1e-12) return null;
+    const m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], eps = 1e-3;
+    return sub(stations[k].place(m[0] + eps * dH / l, m[1] - eps * dO / l), stations[k].place(...m));
+  };
+  // Orientierung topologisch: alle Vierecke mit derselben Umlaufregel (Querschnitt i → i+1, Kette k → k+1), ein gemeinsames
+  // Vorzeichen aus der Mehrheit der Außenrichtungen. Einzeln nach der Außenrichtung orientiert kippten Vierecke, wo die
+  // Abbildung örtlich spiegelt (Ecke um eine scharfe Kante: kleiner Radius, Punkte der Kehle jenseits des Mittelpunkts)
+  const tri = (a, b, c) => Math.hypot(...crossOf(sub(b, a), sub(c, a))) < 1e-12 ? [] : [[a, b, c]];
+  let vote = 0;
+  for (let i = 0; i < N; i++) for (let k = 0; k < segs; k++) {
+    const k1 = next(k), j = (i + 1) % N, d = outDir(i, k) ?? outDir(i, k1);
+    if (!d) continue;
+    const n = crossOf(sub(lines[i][k1], lines[j][k]), sub(lines[j][k1], lines[i][k]));
+    vote += Math.sign(dot(n, d));
+  }
+  const flipAll = vote < 0;
+  const quadOf = (a, b, c, d) => flipAll ? [...tri(a, c, b), ...tri(a, d, c)] : [...tri(a, b, c), ...tri(a, c, d)];
+  const faces = [];
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    let current = null, plane = null;
+    for (let k = 0; k < segs; k++) {
+      const k1 = next(k);
+      const tris = quadOf(lines[i][k], lines[i][k1], lines[j][k1], lines[j][k]);
+      if (!tris.length) continue;
+      const pl = planeOfTris(tris);
+      if (pl && current && plane && Math.hypot(...pl.n.map((v, q) => v - plane.n[q])) < SAME_NORMAL && Math.abs(pl.off - plane.off) < 1e-7) { current.push(...tris); continue; }
+      if (pl) { faces.push(current = tris); plane = pl; }
+      else { for (const t of tris) faces.push([t]); current = null; plane = null; }
+    }
+  }
+  const caps = [];
+  if (!closed) {
+    // Stirnflächen: Fächer um einen Punkt knapp über der Unterkante in der Mitte, nach außen entlang der Kette
+    const hubOf = k => {
+      const s = shapeRow(fixed[k], hws[k]);
+      const lows = [s.top, ...s.root.filter(r => r && r.a > 0).flatMap(r => [r.base, r.base - r.slope * r.a])].map(h => h - s.bottom);
+      return [0, s.bottom + Math.min(0.05, ...lows.map(v => v / 2))];
+    };
+    const cap = (k, other) => {
+      const hub = hubOf(k), c = stations[k].place(...hub), dir = sub(c, stations[other].place(...hubOf(other)));
+      const ring = lines.map(l => l[k]);
+      return ring.flatMap((p, i) => oriented(c, p, ring[(i + 1) % N], dir));
+    };
+    caps.push(cap(0, Math.min(1, K)), cap(K, Math.max(0, K - 1)));
+    faces.push(...caps.filter(c => c.length));
+  }
+
+  // STEP: je glatter Fläche des Querschnitts und Abschnitt ein Gitter (wie profileBody); geschlossen mit der ersten Zeile am Ende
+  const ext = closed ? lines.map(l => [...l, l[0]]) : lines;
+  const cornerIdx = corner.flatMap((c, i) => c ? [i] : []);
+  const cuts = ruledCuts(cornerIdx.map(i => ext[i]));
+  // geschlossen ohne Knick: eine einzige Fläche stieße mit Anfang und Ende an sich selbst (Naht doppelt) – in der Mitte teilen
+  if (closed && cuts.length === 2) cuts.splice(1, 0, Math.floor(cuts[1] / 2));
+  const ruled = [];
+  for (let c = 0; c + 1 < cuts.length; c++) {
+    const a = cuts[c], b = cuts[c + 1], along = commonParams(cornerIdx.map(i => ext[i].slice(a, b + 1)));
+    cornerIdx.forEach((from, q) => {
+      const to = cornerIdx[(q + 1) % cornerIdx.length];
+      const idx = [];
+      for (let i = from; ; i = (i + 1) % N) { idx.push(i); if (i === to) break; }
+      // Zellen wie die Vierecke oben (entlang der Kette × Querschnitt): dasselbe gemeinsame Vorzeichen
+      const grid = idx.map(i => ext[i].slice(a, b + 1));
+      ruled.push({ grid, sign: flipAll ? -1 : 1, along });
+    });
+  }
+  for (const tris of caps.filter(t => t.length)) {
+    if (flatTriangles(tris)) ruled.push({ triangles: tris });
+    else for (const tri of tris) ruled.push({ triangles: [tri], corners: true });
+  }
+  return { triangles: faces.flat(), faces, ruled };
+}
+
+/**
  * Dieselbe Platte als wenige glatte Flächen für STEP: Seiten, Ober- und Unterseite je Abschnitt eine Regelfläche (Gitter aus
  * zwei Zeilen; der STEP-Schreiber legt einen kubischen B-Spline durch die Wegpunkte), die Stirnflächen eben. OpenCascade
  * vereint eine Rippe aus 18 solchen Flächen ≈ 7× schneller als aus 286 ebenen Stücken (Messung: Ringrippe gegen das Horn
@@ -453,28 +569,48 @@ export function ruledCuts(lines) {
     const cos = dot(u, v) / (Math.hypot(...u) * Math.hypot(...v) || 1);
     return Math.acos(Math.max(-1, Math.min(1, cos)));
   }));
-  const deviation = (a, b) => Math.max(...lines.map(l => {
-    const pts = l.slice(a, b + 1);
-    if (pts.length < 3) return 0;
-    const fit = fitBSpline(pts);
-    if (!fit || fit.fitPoints.length !== pts.length) return Infinity;   // doppelte Punkte: lieber teilen
-    const t = fit.params;
-    let worst = 0;
-    for (let j = 0; j + 1 < pts.length; j++) for (const f of [0.25, 0.5, 0.75]) {
-      const q = evalBSpline(fit, t[j] + (t[j + 1] - t[j]) * f);
-      worst = Math.max(worst, Math.hypot(...q.map((c, k) => c - (pts[j][k] + (pts[j + 1][k] - pts[j][k]) * f))));
+  // größte Abweichung und das Stück (Index j: zwischen a + j und a + j + 1), in dem sie liegt
+  // mit den gemeinsamen Parametern aller Linien des Abschnitts (commonParams) – so legt der STEP-Export die Flächen an; mit den
+  // eigenen Parametern je Linie geprüft blieb es bei ≤ 0,13 mm, in der Datei wich die Fläche am Ende einer Rippe mit Rampe und
+  // Höhenbegrenzung bis 0,7 mm ab (im CAD eine Kerbe an der oberen Ecke, im Netz unsichtbar)
+  const deviation = (a, b) => {
+    let worst = 0, at = -1;
+    const along = b - a >= 2 ? commonParams(lines.map(l => l.slice(a, b + 1))) : null;
+    for (const l of lines) {
+      const pts = l.slice(a, b + 1);
+      if (pts.length < 3) continue;
+      const fit = fitBSpline(pts, along);
+      if (!fit || fit.fitPoints.length !== pts.length) return { worst: Infinity, at: -1 };   // doppelte Punkte: lieber teilen
+      const t = fit.params;
+      for (let j = 0; j + 1 < pts.length; j++) for (const f of [0.25, 0.5, 0.75]) {
+        const q = evalBSpline(fit, t[j] + (t[j + 1] - t[j]) * f);
+        const d = Math.hypot(...q.map((c, k) => c - (pts[j][k] + (pts[j + 1][k] - pts[j][k]) * f)));
+        if (d > worst) { worst = d; at = j; }
+      }
     }
-    return worst;
-  }));
+    return { worst, at };
+  };
   // echte Knicke: dort dreht die Richtung deutlich stärker als an beiden Nachbarn (Stufe, Rampenende, Spitze) – ein gleichmäßig
   // abgetasteter Bogen dreht an jedem Punkt etwa gleich und bleibt eine Fläche
   const turns = Array.from({ length: K + 1 }, (_, j) => j > 0 && j < K ? turn(j) : 0);
   const cuts = [0, K];
   for (let j = 1; j < K; j++) if (turns[j] > KINK_MIN && turns[j] > KINK_RATIO * Math.max(turns[j - 1], turns[j + 1])) cuts.push(j);
+  // geteilt am Ende des Stücks mit der größten Abweichung (das Ende mit dem stärkeren Knick, innen): dort schwingt der Spline
+  // über, meist am Übergang Gerade → Bogen. Früher am stärksten Knick im ganzen Abschnitt – in einem gleichmäßigen Bogen
+  // lag der irgendwo darin, der Übergang blieb im Teilstück, und der Bogen zerfiel Punkt für Punkt in Flächen (Ring über die
+  // Kante: jede Station eine Fläche, im CAD ließ sich die Kante nicht in einem Zug verrunden)
   const refine = (a, b) => {
-    if (b - a < 2 || deviation(a, b) <= RULED_TOL) return;
-    let at = a + 1;
-    for (let j = a + 2; j < b; j++) if (turns[j] > turns[at]) at = j;
+    if (b - a < 2) return;
+    const dev = deviation(a, b);
+    if (dev.worst <= RULED_TOL) return;
+    let at;
+    if (dev.at >= 0) {
+      const p = a + dev.at, q = p + 1, inner = [p, q].filter(j => j > a && j < b);
+      at = inner.reduce((x, j) => turns[j] > turns[x] ? j : x, inner[0]);
+    } else {
+      at = a + 1;
+      for (let j = a + 2; j < b; j++) if (turns[j] > turns[at]) at = j;
+    }
     cuts.push(at);
     refine(a, at);
     refine(at, b);

@@ -199,8 +199,9 @@ describe("seitliche Wandrippen", () => {
       flank: { height: 5, corner: 5, connect: true, long: FLANK_LONG, cross: null, bosses: { all: true, ids: [], boss } } }, outline, 0);
     const g = buildShellGeometry(s, RT, profile, null, W, null, 10, throatMorph(s, RT, 300), undefined, null, r);
     expect(g.wallRibs.bosses).toBe(2);
-    const corners = g.surfaces.filter(f => f.wallRib && !f.flank && /x\de$/.test(f.name));
-    expect(corners.length).toBe(4);
+    // Deckelstück mit seinen Ecken als ein Band, oben und unten (die Seitenstücke unter der Aussparung sind eigene Körper)
+    const corners = g.surfaces.filter(f => f.wallRib && !f.flank && !f.body && !/s\d+$/.test(f.name));
+    expect(corners.length).toBe(2);
     const ys = corners.flatMap(f => triangulate(f).flat().map(p => Math.abs(p[1])));
     expect(Math.min(...ys)).toBeGreaterThan(boss.bore / 2);
     expect(Math.min(...ys)).toBeLessThan(3);   // die Ecke reicht hier bis an die Aussparung (sonst prüfte der Test nichts)

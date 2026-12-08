@@ -25,7 +25,7 @@
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { wavefrontAtAxis } from "./horn-math.js";
 import { resolveFlankRibs, flankRibBodies, flankOutlines, crossAxes } from "./flank-ribs.js";
-import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFit, tiltPoint, tiltOf, framePoint } from "./plate-body.js";
+import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFit, tiltPoint, tiltOf, framePoint, stationPlaces, chainBody } from "./plate-body.js";
 
 export const WALL_RIB_SIDES = ["both", "top", "bottom"];
 export const WALL_RIB_START_MODES = ["throat", "z"];
@@ -44,6 +44,10 @@ const EMBED_FRACTION = 0.4;   // … und höchstens dieser Anteil der Wandstärk
 const THROAT_OVERLAP = 0.5;   // so weit reicht eine Rippe am Throat-Flansch in die Platte [mm]
 const FACE_STEP = 1e-3;       // Seitenpunkte im Throat-Flansch messen so knapp vor dessen Fläche [mm]
 const TILT_PROBE = 1;         // senkrecht zur Wand: Neigung quer zur Rippe aus der Fläche ± so weit neben der Mitte [mm]
+// Steigung aus der Fläche bei −h, 0, +h: mittig, wo beide Seiten da sind, sonst einseitig (am Rand der Fläche – das Ende einer
+// Rippe am Mund bzw. an der Deckelkante; der Mittelwert über 2h mit der Mitte als Ersatz halbierte dort die Steigung, die letzte
+// Zeile kippte anders, eine obere Ecke sprang weg)
+const slopeOf = (lo, mid, hi, h) => lo !== null && hi !== null ? (hi - lo) / (2 * h) : hi !== null ? (hi - mid) / h : lo !== null ? (mid - lo) / h : 0;
 const TILT_ITER = 8;          // … Sekantenschritte für die Lage der Fläche im gekippten Querschnitt
 const BORE_GAP = 0.25;        // Rippenstirn so weit vor der Bohrung eines Zylinders [mm]
 const MIN_FIT = 0.05;         // Kehle an der Stirn im Zylinder höchstens so weit verkleinert (Anteil)
@@ -71,6 +75,7 @@ const WALL_BISECTIONS = 18;   // … Halbierungen für die Lage der Wand
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 const smooth = u => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
 
 /**
@@ -326,6 +331,10 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     };
     const keepDeck = zMin => p => p[1] >= zMin - 1e-9 && (p[1] < zShell + 1 || insidePolygon(footprint, p));
     const trunkPaths = base.map(f => throatExtension(stations(zA, zs).map(z => longPoint(z, f))));
+    // Äste der Teilung erst nach den Stämmen: in dieser Reihenfolge entstehen die Körper im STEP, und OpenCascade vereint
+    // die am Stamm deckungsgleich beginnenden Äste nur zuverlässig, wenn der Stamm schon am Horn ist (umgekehrt am Boden
+    // eines Nutzerentwurfs 3 Körper statt einem)
+    const branches = [];
     // Wirt j: der ganze Weg der Rippe j (alter Teil bis zs, dann der eigene)
     for (let j = 0; j < n * k; j++) {
       const parent = Math.floor(j / k), fp = base[parent], fc = all[j];
@@ -349,12 +358,13 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       if (split) {
         // neue Rippe ab kurz vor der Teilungsstelle, auf dem alten Weg
         const before = longPoint(Math.max(zA, zs - SPLIT_OVERLAP), fp);
-        for (const r of splitRuns([before, ...own], keepDeck(deckFrom(trunkPaths[parent])), [false, true])) ribs.push({ id: `L${j + 1}`, kind: "long", ...r });
+        for (const r of splitRuns([before, ...own], keepDeck(deckFrom(trunkPaths[parent])), [false, true])) branches.push({ id: `L${j + 1}`, kind: "long", ...r });
       }
     }
     trunkPaths.forEach((p, i) => {
       for (const r of splitRuns(p, keepDeck(deckFrom(p)), [true, !split])) ribs.push({ id: split ? `T${i + 1}` : `L${i + 1}`, kind: "long", ...r });
     });
+    ribs.push(...branches);
   }
 
   // ---- Querrippen: auf Wellenfronten, von Wand zu Wand oder zwischen den äußeren Längsrippen
@@ -572,8 +582,8 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
   const cellKey = (sign, i, j) => `${sign}:${i}:${j}`;
   // Steigung der Fläche in x und z (u-Raum) an (x, z), u0: Fläche dort
   const slopeAt = (sign, x, z, u0) => [
-    ((surfaceU(sign, x + TILT_PROBE, z) ?? u0) - (surfaceU(sign, x - TILT_PROBE, z) ?? u0)) / (2 * TILT_PROBE),
-    ((surfaceU(sign, x, z + TILT_PROBE) ?? u0) - (surfaceU(sign, x, z - TILT_PROBE) ?? u0)) / (2 * TILT_PROBE),
+    slopeOf(surfaceU(sign, x - TILT_PROBE, z), u0, surfaceU(sign, x + TILT_PROBE, z), TILT_PROBE),
+    slopeOf(surfaceU(sign, x, z - TILT_PROBE), u0, surfaceU(sign, x, z + TILT_PROBE), TILT_PROBE),
   ];
 
   // Über die Seite verbundene Querrippe (Ring um das Horn): EIN Körper je Seite (oben/unten) mit einer Außenkontur. Die
@@ -665,6 +675,19 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
   // Seitenwände zuerst: ihre Zylinder an den Kreuzungen mit dem Ring sparen diesen aus
   const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, edges: resolved.edges?.flank });
   let ringAdded = 0;   // Werkstoff der Ringe über der Wand (außerhalb des Rasters)
+  // Ring über die Kante: Ketten je Hälfte (Deckelstück mit Ecken und Seiten), startKey/endKey: Ende an der Achshöhe, an dem die
+  // Kette der anderen Hälfte anschließt
+  const links = [];
+  const stationsOf = sec => { const pl = stationPlaces(sec.path, sec.rows, sec.map); return sec.rows.map((row, k) => ({ row, width: t, place: pl[k] })); };
+  // Querrichtung einer Zeilenfolge an die vorige Zeile angleichen: die Stücke eines Rings haben je eigene Rahmen (am hinteren
+  // Ende ist die Ecke quer gegen das Deckelstück gespiegelt) – sonst läge Profilpunkt k am Stoß auf der Gegenseite, das Band
+  // verdrehte sich. Gespiegelt: Kehle und Kopf tauschen die Seiten, die Lage nimmt −o
+  const mirrorStation = st => ({ ...st, row: { ...st.row, ...(st.row.root ? { root: [st.row.root[1], st.row.root[0]] } : {}), ...(st.row.head ? { head: [st.row.head[1], st.row.head[0]] } : {}) }, place: (o, h) => st.place(-o, h) });
+  const aligned = (prev, list) => {
+    if (!prev || !list.length) return list;
+    const o = t / 2, h = (prev.row.top + prev.row.bottom) / 2, a = prev.place(o, h), b = list[0].place(o, h), c = list[0].place(-o, h);
+    return dist3(a, c) < dist3(a, b) ? list.map(mirrorStation) : list;
+  };
   for (const sign of sides) {
     // Zylinder bei senkrecht zur Wand gekippten Rippen: beide Mittelebenen enthalten die Wandnormale im Kreuzungspunkt, die
     // Mittelfasern kreuzen sich auf halber Rippenhöhe auf ihr. Standard: Zylinder senkrecht, die Achse durch diesen Punkt
@@ -757,7 +780,8 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       // verrundeten Ring über die Kante läuft sie gekippt bis ans Ende des Deckelstücks, die Ecke richtet sie mit der Wandnormalen
       // auf (ringEnd – auch ohne Verrundung). Nirgends zur Senkrechten aufgerichtet: vor der Ecke war die Verwindung als Beule
       // bzw. Eiern zu sehen, vor Zylindern ebenso – die Rippe läuft gekippt in den Zylinder
-      const surfaceAt = (p, n) => {
+      // fixed: Neigung vorgegeben ({ tilt, lean } einer Nachbarzeile) statt gemessen
+      const surfaceAt = (p, n, fixed = null) => {
         const c = shellAt(p[0], p[1]);
         if (c === null) return null;
         const h = t / 2, tg = [-n[1], n[0]];   // tg: Richtung des Wegs im Grundriss
@@ -767,9 +791,10 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // Normale der Fläche aus ihrer Steigung quer (n) und entlang des Wegs (t); am Ring nur quer (lean = 0: das Deckelstück
         // übergibt Ecke und Seite seine Endzeile, deren Querschnitte in senkrechten Ebenen liegen – auf den Wellenfronten steigt
         // der Deckel entlang der Querrippe ohnehin kaum)
-        const sn = ((u(TILT_PROBE) ?? c) - (u(-TILT_PROBE) ?? c)) / (2 * TILT_PROBE);
-        const st = ring ? 0 : ((u(0, TILT_PROBE) ?? c) - (u(0, -TILT_PROBE) ?? c)) / (2 * TILT_PROBE);
-        const len = Math.hypot(1, sn, st), tl = tiltOf({ tilt: -sn / len, lean: -st / len, pivot: c });
+        const sn = slopeOf(u(-TILT_PROBE), c, u(TILT_PROBE), TILT_PROBE);
+        const st = ring ? 0 : slopeOf(u(0, -TILT_PROBE), c, u(0, TILT_PROBE), TILT_PROBE);
+        const len = Math.hypot(1, sn, st);
+        const tl = fixed ? tiltOf({ tilt: fixed.tilt ?? 0, lean: fixed.lean ?? 0, pivot: c }) : tiltOf({ tilt: -sn / len, lean: -st / len, pivot: c });
         if (!tl) return sides(d => u(d) ?? c);
         // Lage der Fläche im gekippten Querschnitt bei o: Höhe c + d, bei der (o, c + d) auf der Fläche liegt (Sekante)
         const at = o => {
@@ -831,12 +856,13 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const flip = sign < 0;
         const feet = [-hw - rW, hw + rW], flanks = [-hw, hw], span = hw + rW, da = 2 * span / RING_SAMPLES;
         const toWorld = (a, d, u) => { const [x, z] = pt(a, d); return [x, sign * u, z]; };
-        const emit = (suffix, path, rows, map, extra) => {
-          const body = plateBody(path, path.map(() => t), rows, { map, flip });
-          const faces = mapFacesOf(body.faces, map, flip), triangles = faces.flat();
-          surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, joint: true, triangles, faces, ruled: body.ruled });
+        // Abschnitt als eigener Körper (Stücke unter Zylindern, die nicht an der Kette hängen)
+        const emit = sec => {
+          const body = plateBody(sec.path, sec.path.map(() => t), sec.rows, { map: sec.map, flip });
+          const faces = mapFacesOf(body.faces, sec.map, flip), triangles = faces.flat();
+          surfaces.push({ name: `${name}${sec.suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles, faces, ruled: body.ruled });
           bodyVolume += volumeOf(triangles);
-          ringAdded += extra;
+          ringAdded += sec.extra;
           count++;
         };
         // Kehle: Fuß auf der Fläche (minus dip), geschert an ihrer Neigung zwischen Flanke und Fuß; shell(a): Lage der Fläche
@@ -852,14 +878,16 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           if (!resolved.normal) return null;
           const p = shell(0);
           if (p === null) return null;
-          const sl = ((shell(TILT_PROBE) ?? p) - (shell(-TILT_PROBE) ?? p)) / (2 * TILT_PROBE), s2 = -sl / Math.hypot(1, sl);
+          const sl = slopeOf(shell(-TILT_PROBE), p, shell(TILT_PROBE), TILT_PROBE), s2 = -sl / Math.hypot(1, sl);
           return tiltOf({ tilt: s2, pivot: p });
         };
 
-        // ---- Seite: u von low bis ref − rv, Unterkante −e (die Wand steht dort senkrecht bei d ≈ 0)
+        // ---- Seite: u von low bis ref − rv, Unterkante −e (die Wand steht dort senkrecht bei d ≈ 0). Beide Seiten: bis genau zur
+        // Achshöhe, dort schließt die Seite der anderen Hälfte im selben Körper an (chainBody, statt sich 0,5 mm zu überlappen)
+        const low = resolved.side === "both" ? 0 : end.low;
         const uc = Math.min(end.ref - rv, uTop);
         const wallAt = (a, u) => reach(-rv - wall, end.Hs + 1, d => has(a, d, u));
-        const u0 = Math.min(Math.max(0, end.low), uc), straight = new Map();
+        const u0 = Math.min(Math.max(0, low), uc), straight = new Map();
         const wall0 = a => { if (!straight.has(a)) straight.set(a, wallAt(a, u0)); return straight.get(a); };
         // senkrecht zur Wand: der Querschnitt (a, d) gekippt auf die gemessene Normale der Seitenwand quer zur Rippe
         const wallAtT = (a, u, tl) => tl ? reach(-rv - wall, end.Hs + 1, h => { const [a2, d2] = tiltPoint(tl, a, h); return has(a2, d2, u); }) : wallAt(a, u);
@@ -873,9 +901,10 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           }
           return row;
         };
-        const clip0 = end.low === -RING_OVERLAP ? 0 : end.low, joint = sideRow(uc);
+        const clip0 = low === -RING_OVERLAP ? 0 : low, joint = sideRow(uc);
         const pieces = ringCuts.reduce((list, [a, b]) => list.flatMap(([lo, hi]) => [[lo, Math.min(hi, a)], [Math.max(lo, b), hi]]
-          .filter(([p0, p1]) => p1 - p0 > MIN_SEGMENT)), uc - end.low > MIN_SEGMENT ? [[end.low, uc]] : []);
+          .filter(([p0, p1]) => p1 - p0 > MIN_SEGMENT)), uc - low > MIN_SEGMENT ? [[low, uc]] : []);
+        const sides = [];
         pieces.forEach(([s0, s1], pi) => {
           const n = Math.max(1, Math.ceil((s1 - s0) / RING_STEP));
           const us = Array.from({ length: n + 1 }, (_, i) => s0 + (s1 - s0) * i / n), rs = us.map(u => u === uc ? joint : sideRow(u));
@@ -890,8 +919,19 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
             }
           }
           const kept = simplifyPlate(us.map(u => [0, u]), rs, undefined, RING_TOL);
-          emit(`s${pi}`, kept.path, kept.rows, ([a, d, u]) => toWorld(a, d, u), extra);
+          sides.push({ suffix: `s${pi}`, path: kept.path, rows: kept.rows, map: ([a, d, u]) => toWorld(a, d, u), extra, s0, s1 });
         });
+        // Seitenstücke einordnen: das oberste hängt an der Ecke, eines ab der Achshöhe an der anderen Hälfte, der Rest für sich
+        const out = { corner: null, side: null, low: null, emit };
+        const settle = toSide => {
+          for (const sec of sides) {
+            if (toSide && Math.abs(sec.s1 - uc) < 1e-9) out.side = sec;
+            else if (low === 0 && Math.abs(sec.s0) < 1e-9) out.low = sec;
+            else emit(sec);
+          }
+          if (out.side && low === 0 && Math.abs(out.side.s0) < 1e-9) out.side.axis = true;
+          return out;
+        };
 
         // ---- Ecke: Strahlen um C, von der Seite (φ = 0, nach außen) bis zum Deckel (φ = 90°, nach oben)
         const cd = -rv, cu = end.ref - rv, R = rv + Math.max(H, end.Hs) + 2, bottom = rv - e;
@@ -903,7 +943,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const rShell = (a, phi) => reach(0, R, r => has(a, ...at(r, phi)));
         // senkrecht zur Wand: gekippt auf die gemessene Normale (wie das Deckelstück); Lage der Fläche entlang der gedrehten Hochachse
         const rShellT = (a, phi, tl) => tl ? reach(0, R, h => { const [a2, r2] = tiltPoint(tl, a, h); return has(a2, ...at(r2, phi)); }) : rShell(a, phi);
-        if (!(uTop - cu > bottom + 1)) return;
+        if (!(uTop - cu > bottom + 1)) return settle(false);
         // Schritt aus der Sehnenhöhe: außen (R) für die Oberkante, mit Kehle am Fuß (rv) feiner – sonst tauchte er zwischen
         // zwei Zeilen 0,03 mm tiefer ein, die Kante der Kehle wanderte mit
         const step = Math.min(2 * Math.sqrt(2 * RING_TOL / R), rW > 0 ? 2 * Math.sqrt(2 * RING_ROOT_TOL / rv) : Infinity);
@@ -953,7 +993,9 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
             if (top > w) extra += (top * top - w * w) / 2 * dphi * da;
           }
         }
-        emit("e", phis.map(phi => [0, phi * rv]), rows, ([a, r, y]) => toWorld(a, ...at(r, y / rv)), extra);
+        // die Ecke hängt am Deckelstück (ihre Zeile bei 90° ist dessen Endzeile) und, wenn sie bei 0° beginnt, an der Seite
+        out.corner = { suffix: "e", path: phis.map(phi => [0, phi * rv]), rows, map: ([a, r, y]) => toWorld(a, ...at(r, y / rv)), extra, deck: !!deck };
+        return settle(phi0 === 0);
       };
       const rowOf = (v, factor, base = v.c, f = 1) => {
         const low = Math.min(v.c, v.l, v.r, ...(rW > 0 ? [v.fl, v.fr] : [])), high = Math.max(v.c, v.l, v.r);
@@ -993,9 +1035,13 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         if (!rows[k] === !rows[k + 1]) continue;
         const [a, b] = rows[k] ? [k, k + 1] : [k + 1, k];   // a hat Höhen, b nicht
         const n = normals[a], fa = factors[a], fb = factors[b];
+        // senkrecht zur Wand: die Endzeile kippt wie die Zeile davor – sie liegt meist genau am Knick zwischen Deckel und Plateau
+        // am Mund (Höhenbegrenzung „bündig mit Mund“) bzw. am Rand; gemessen mischte sich beides, die Zeile kippte anders und
+        // eine obere Ecke sprang weg (im CAD eine Kerbe am Ende der Rippe)
+        const fixed = rows[a].tilt != null || rows[a].lean != null ? { tilt: rows[a].tilt, lean: rows[a].lean } : null;
         let lo = 0, hi = 1, best = null;
         for (let it = 0; it < EDGE_BISECTIONS; it++) {
-          const u = (lo + hi) / 2, p = lerp2(path[a], path[b], u), v = surfaceAt(p, n);
+          const u = (lo + hi) / 2, p = lerp2(path[a], path[b], u), v = surfaceAt(p, n, fixed);
           const row = v && rowOf(v, fa + (fb - fa) * u, base ? Math.max(v.c, base[a] ?? v.c) : v.c);
           if (row) { lo = u; best = { p, row }; } else hi = u;
         }
@@ -1031,16 +1077,44 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // Ring: Bogen fein lassen (Höhen auf 0,02 mm), sonst sind seine Sehnen als Facetten zu sehen
         const kept = simplifyPlate(piece.filter((_, q) => keep[q]), pieceRows.filter((_, q) => keep[q]), undefined, ring || curved ? RING_TOL : undefined);
         const part = kept.path, partRows = kept.rows;
-        ringEnds.forEach((end, j) => {
+        const attached = ringEnds.map((end, j) => {
           // Deckelstück davor (Seitenzeilen vorn: Ende 0 des Stücks) – sein Endpunkt und seine Richtung dort, nach außen
           const i = pieceRows.findIndex(r => r.side && r.end === end), first = i === 0;
           const deck = pieceRows[first ? pieceRows.findLastIndex(r => r.side && r.end === end) + 1 : i - 1] ?? null;
           const J = first ? part[0] : part.at(-1), J1 = part.length > 1 ? (first ? part[1] : part.at(-2)) : null;
           const tJ = J1 && dist(J, J1) > 1e-9 ? [(J[0] - J1[0]) / dist(J, J1), (J[1] - J1[1]) / dist(J, J1)] : null;
-          ringEnd(end, `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}x${j}`, deck && !deck.side ? deck : null, end === ring.ends[1], J, tJ);
+          const r = ringEnd(end, `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}x${j}`, deck && !deck.side ? deck : null, end === ring.ends[1], J, tJ);
+          return { first, r, key: `${ri}:${end === ring.ends[1] ? 1 : 0}` };
         });
-        if (part.length < 2 || cumulative(part).at(-1) < MIN_RUN) continue;
-        if (!rounded) {
+        const deckOk = part.length >= 2 && cumulative(part).at(-1) >= MIN_RUN;
+        if (attached.length) {
+          // Ring über die Kante: Deckelstück, Ecken und Seiten als EINE Kette (chainBody); an der Achshöhe schließt die andere
+          // Hälfte an (links), nach dem Durchlauf beider Seiten zusammengesetzt. Was nicht anschließt (Ecke ohne Deckelstück,
+          // Stücke unter Zylindern), bleibt ein eigener Körper
+          const name = `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}`;
+          const deck = deckOk ? stationsOf({ path: part, rows: partRows, map: sign > 0 ? p => p : mirrorH }) : null;
+          let stations = deck, startKey = null, endKey = null, extra = 0;
+          for (const { first, r, key } of attached) {
+            if (r.low) links.push({ stations: stationsOf(r.low), startKey: key, endKey: null, extra: r.low.extra, name: `${name}_${key}` });
+            if (!deck || !r.corner?.deck) {
+              if (r.corner) r.emit(r.corner);
+              if (r.side) r.emit(r.side);
+              continue;
+            }
+            // von außen zum Deckel: Seite (unten → oben), Ecke (0° → 90°) ohne ihre Stoßzeilen (deckungsgleich mit Seite bzw. Deckel)
+            // an die Endzeile des Deckelstücks angeglichen (vom Deckel aus nach außen: Ecke 90° → 0°, dann Seite oben → unten)
+            const join = first ? stations[0] : stations.at(-1);
+            const corner = aligned(join, stationsOf(r.corner).reverse());
+            const side = r.side ? aligned(corner.at(-1), stationsOf(r.side).reverse()) : [];
+            const outward = [...corner.slice(1), ...side.slice(1)];
+            extra += r.corner.extra + (r.side?.extra ?? 0);
+            const axis = !!r.side?.axis;
+            if (first) { stations = [...outward.reverse(), ...stations]; if (axis) startKey = key; }
+            else { stations = [...stations, ...outward]; if (axis) endKey = key; }
+          }
+          if (stations) links.push({ stations, startKey, endKey, extra, name });
+        } else if (!deckOk) continue;
+        else if (!rounded) {
           // gekippt: am Boden gespiegelt kippt die Zeile gegensinnig um den gespiegelten Drehpunkt
           const tl = r => r.tilt || r.lean ? (sign > 0 ? { tilt: r.tilt, lean: r.lean, pivot: r.pivot } : { tilt: -r.tilt, lean: -(r.lean ?? 0), pivot: -r.pivot }) : {};
           const hRows = partRows.map(r => sign > 0 ? { top: r.top, bottom: r.bottom, ...tl(r) } : { top: -r.bottom, bottom: -r.top, ...tl(r) });
@@ -1049,16 +1123,15 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           bodyVolume += volumeOf(triangles);
           count++;
         } else {
-          // verrundet: Querschnitt in u (Kopf nach außen), am Boden gespiegelt (Ring: nur das Stück auf dem Deckel, die Enden
-          // baut ringEnd)
+          // verrundet: Querschnitt in u (Kopf nach außen), am Boden gespiegelt
           const body = plateBody(part, part.map(() => t), partRows, sign > 0 ? undefined : { map: mirrorH, flip: true });
           const faces = sign > 0 ? body.faces : body.faces.map(f => f.map(([a, b, c]) => [mirrorH(a), mirrorH(c), mirrorH(b)]));
           const triangles = faces.flat();
-          // joint: stößt an Eck- bzw. Seitenstücke (die 3D-Ansicht lässt die deckungsgleichen Stirnflächen dort weg)
-          surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, joint: ringEnds.length > 0, triangles, faces, ruled: body.ruled });
+          surfaces.push({ name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles, faces, ruled: body.ruled });
           bodyVolume += volumeOf(triangles);
           count++;
         }
+        if (!deckOk) continue;
         // Ring unter einem Zylinder: die Stücke darunter als eigene Körper über die Punkte jenseits der Wand (verrundet: ringEnd)
         let g = rounded ? partRows.length : 0;
         while (g < partRows.length) {
@@ -1136,6 +1209,39 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       }
     });
   }
+
+  // Ketten zusammensetzen: an gleichen Schlüsseln (Achshöhe) aneinander, ein Körper je Zug; ohne freies Ende ein geschlossener Ring
+  const byKey = new Map();
+  for (const l of links) for (const k of [l.startKey, l.endKey]) if (k !== null) byKey.has(k) ? byKey.get(k).push(l) : byKey.set(k, [l]);
+  const used = new Set();
+  const partner = (l, k) => k === null ? null : byKey.get(k).find(o => o !== l && !used.has(o)) ?? null;
+  const walk = (first, closed) => {
+    // vorwärts so, dass das freie Ende vorn liegt
+    let forward = closed || first.startKey === null || !partner(first, first.startKey);
+    let stations = forward ? first.stations : [...first.stations].reverse(), extra = first.extra, l = first;
+    used.add(first);
+    for (;;) {
+      const k = forward ? l.endKey : l.startKey, o = partner(l, k);
+      if (!o) break;
+      used.add(o);
+      forward = o.startKey === k;
+      // die erste Zeile der nächsten Kette liegt auf der letzten (Achshöhe): entfällt
+      stations = [...stations, ...aligned(stations.at(-1), forward ? o.stations : [...o.stations].reverse()).slice(1)];
+      extra += o.extra;
+      l = o;
+    }
+    // geschlossen: zurück am Anfang – die letzte Zeile liegt auf der ersten
+    const ring = closed && (forward ? l.endKey : l.startKey) === first.startKey && first.startKey !== null;
+    if (ring) stations = stations.slice(0, -1);
+    const body = chainBody(stations, { closed: ring });
+    surfaces.push({ name: first.name, section: "wandrippen", oriented: true, rib: true, wallRib: true, triangles: body.triangles, faces: body.faces, ruled: body.ruled });
+    bodyVolume += volumeOf(body.triangles);
+    ringAdded += extra;
+    count++;
+  };
+  // erst die offenen Züge (ein Ende ohne Partner), dann die geschlossenen Ringe
+  for (const l of links) if (!used.has(l) && (!partner(l, l.startKey) || !partner(l, l.endKey))) walk(l, false);
+  for (const l of links) if (!used.has(l)) walk(l, true);
 
   // Seitenwände: Überlapp aus der Einbettung je Platte (die Raster-Rechnung gilt nur für Deckel und Boden)
   surfaces.push(...flank.surfaces);

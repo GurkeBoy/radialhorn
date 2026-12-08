@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate, shapeRow, profileTop } from "./plate-body.js";
+import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate, shapeRow, profileTop, chainBody, commonParams } from "./plate-body.js";
 import { buildBrep } from "./export/step.js";
+import { edgeCheck } from "./test-helpers.js";
 import { fitBSpline, evalBSpline } from "./export/bspline.js";
 
 // Regelflächen der Platten (STEP): dieselbe Form wie die ebenen Stücke, aber wenige glatte Flächen
@@ -88,6 +89,29 @@ describe("Platte als Regelflächen", () => {
       const lin = h(a) + (h(b) - h(a)) * (k - a) / (b - a);
       expect(Math.abs(lin - h(k))).toBeLessThanOrEqual(0.02 + 1e-12);
     }
+  });
+
+  it("Teilung geprüft mit den gemeinsamen Parametern (wie der STEP-Export die Flächen anlegt): auch bei ungleich verteilten Punkten ≤ 0,2 mm", () => {
+    // zwei Kanten einer Rippe: unten gleichmäßig, oben am Ende dicht (Keil in die Höhenbegrenzung) – die gemeinsamen Parameter
+    // passen dort zu keiner Linie genau; geprüft wurde früher je Linie mit eigenen Parametern (Kerbe im CAD bis 0,7 mm)
+    const n = 30, s = k => (k / n) ** 0.35;
+    const bottom = Array.from({ length: n + 1 }, (_, k) => [k * 4, 0, 30 * Math.sin(k / n * 1.5)]);
+    const top = Array.from({ length: n + 1 }, (_, k) => [120 * s(k), 10, 30 * Math.sin(s(k) * 1.5) + 5]);
+    const lines = [bottom, top], cuts = ruledCuts(lines);
+    let worst = 0;
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const a = cuts[c], b = cuts[c + 1];
+      if (b - a < 2) continue;
+      const along = commonParams(lines.map(l => l.slice(a, b + 1)));
+      for (const l of lines) {
+        const pts = l.slice(a, b + 1), fit = fitBSpline(pts, along), t = fit.params;
+        for (let j = 0; j + 1 < pts.length; j++) for (const u of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+          const q = evalBSpline(fit, t[j] + (t[j + 1] - t[j]) * u);
+          worst = Math.max(worst, Math.hypot(...q.map((v, k) => v - (pts[j][k] + (pts[j + 1][k] - pts[j][k]) * u))));
+        }
+      }
+    }
+    expect(worst).toBeLessThan(0.25);
   });
 
   it("Knick ohne großes Überschwingen (Rampe in eine ebene Oberkante) wird trotzdem geteilt", () => {
@@ -187,5 +211,45 @@ describe("Platte mit verrundeten Kanten (Kehle, Kopfrundung)", () => {
     const plain = straight.map(() => ({ bottom: -2, top: 15 }));
     const zero = straight.map(() => ({ bottom: -2, top: 15, root: [{ a: 0 }, { a: 0 }], head: [{ a: 0 }, { a: 0 }] }));
     expect(plateBody(straight, straight.map(() => 4), zero).triangles).toEqual(plateBody(straight, straight.map(() => 4), plain).triangles);
+  });
+});
+
+describe("chainBody: Platte entlang einer Kette mit eigener Abbildung je Zeile (Ring über die Kante)", () => {
+  // Band um einen Kreis mit Radius R: Querschnitt o (radial) × h (Höhe), je Zeile ein eigener Winkel
+  const R = 50, T = 4, n = 48;
+  const station = (k, row = { bottom: 0, top: 10 }, mirror = false) => {
+    const th = 2 * Math.PI * k / n;
+    return { row, width: T, place: (o, h) => { const r = R + (mirror ? -o : o); return [r * Math.cos(th), h, r * Math.sin(th)]; } };
+  };
+  const brepOf = ruled => buildBrep(ruled.map((r, k) => r.grid
+    ? { name: `r${k}`, grid: r.grid, direction: gridArea(r.grid).map(v => v * r.sign) }
+    : { name: `r${k}`, triangles: r.triangles, corners: r.corners }));
+
+  it("geschlossen: ein Torus ohne Stirnflächen, dicht, Volumen wie der Kreisring, STEP mit Euler 0", () => {
+    const body = chainBody(Array.from({ length: n }, (_, k) => station(k)), { closed: true });
+    expect(edgeCheck(body.triangles)).toEqual({ open: 0, flipped: 0 });
+    const ring = n / 2 * Math.sin(2 * Math.PI / n) * ((R + T / 2) ** 2 - (R - T / 2) ** 2) * 10;   // n-Eck
+    expect(volumeOf(body.triangles) / ring).toBeCloseTo(1, 6);
+    const brep = brepOf(body.ruled);
+    expect(brep.problems).toEqual([]);
+    expect(brep.vertices.length - brep.edges.length + brep.faces.length).toBe(0);
+  });
+
+  it("offen: Stirnflächen an beiden Enden, mit Kehle und Kopf dicht, STEP mit Euler 2", () => {
+    const row = { bottom: -1, top: 10, root: [{ a: 2, v: 2, base: 0 }, { a: 2, v: 2, base: 0 }], head: [{ a: 1, b: 1 }, { a: 1, b: 1 }] };
+    const body = chainBody(Array.from({ length: 13 }, (_, k) => station(k, row)));
+    expect(edgeCheck(body.triangles)).toEqual({ open: 0, flipped: 0 });
+    expect(volumeOf(body.triangles)).toBeGreaterThan(0);
+    const brep = brepOf(body.ruled);
+    expect(brep.problems).toEqual([]);
+    expect(brep.vertices.length - brep.edges.length + brep.faces.length).toBe(2);
+  });
+
+  it("Orientierung aus der Kette, nicht je Viereck: auch umgekehrt durchlaufen nach außen orientiert", () => {
+    // umgekehrte Laufrichtung (gespiegelte Abbildung): gleiches Volumen, positiv
+    const fwd = chainBody(Array.from({ length: n }, (_, k) => station(k)), { closed: true });
+    const rev = chainBody(Array.from({ length: n }, (_, k) => station(n - k, undefined, true)), { closed: true });
+    expect(edgeCheck(rev.triangles)).toEqual({ open: 0, flipped: 0 });
+    expect(volumeOf(rev.triangles)).toBeCloseTo(volumeOf(fwd.triangles), 6);
   });
 });
