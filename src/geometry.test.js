@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { createHornMath, computeFillet, makeProfile, throatMorph } from "./horn-math.js";
 import { flangeLayout, shellPlanOutline } from "./horn-mesh.js";
-import { createGeometryEngine, adoptGeometry, GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
+import { createGeometryEngine, adoptGeometry, exportDesign, GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 
 const BASE = {
   hornShape: "radial", mouthFlangeOn: false, mouthFlangeT: 12, mouthFlangeW: 25, mouthFlangeR: 15, mouthHoleMode: "sides", mouthHolesX: 3, mouthHolesY: 2, mouthHoles: 8, mouthHoleAngle: 0, mouthHoleD: 4.5, mouthHoleEdge: null, mouthSinkOn: true, mouthSinkD: 9, boxCorner: 20, ovalL: 300, ovalHFamily: "tractrixStraight", ovalHMouth: 260, ovalHAngle: 100, ovalHLt: 60, ovalHT: 0.5, ovalVFamily: "hypex", ovalVMouth: 150, ovalVAngle: 40, ovalVLt: 60, ovalVT: 0.5, ovalRimMode: "plane", ovalRimAngle: 30, rimMode: "wall", rimAngle: 30, crossShape: "rect", flareMode: "tractrix", flareZ: 200, arcOn: false, arcRadius: 120, filletClothoidOn: false, filletClothoidLength: 60,
@@ -351,5 +351,26 @@ describe("createGeometryEngine: Beginn der senkrechten Aufweitung", () => {
     expect(sharp(v.s.zApex)).toBeCloseTo(BASE.hMouth / 2, 9);
     expect(v.fillet.zT1).toBeLessThan(250);
     expect(v.fillet.zT2).toBeGreaterThan(250);
+  });
+});
+
+describe("exportDesign: Entwurf der Exporte aus Reglerwerten und Engine-Ergebnis (derselbe Weg in App und Tests)", () => {
+  // Radialhorn: Flansch, Wandrippen, Lamellen, Kanten und Übergang belegt (den Mundflansch prüft mouth-flange.test.js, das Radialhorn hat keinen)
+  it("reicht die Teile der Engine unverändert weiter und baut das Profil aus Lösung und Verrundung", () => {
+    const p = { ...BASE, showWandstaerke: true, wandstaerke: 10, flangeOn: true, ribsOn: true, wallRibsOn: true, vanesOn: true, edgeOn: true, morphOn: true };
+    const v = createGeometryEngine()(p).values;
+    const d = exportDesign(p, v);
+    expect(d.flange).not.toBeNull();
+    expect(d.wallRibs).not.toBeNull();
+    expect(d.edgeR).toBeGreaterThan(0);
+    expect(d.morph).not.toBeNull();
+    for (const [key, from] of [["s", "s"], ["L", "LClamped"], ["fillet", "fillet"], ["wall", "wall"], ["flange", "flange"], ["mouthFlange", "mouthFlange"],
+      ["vanes", "vanes"], ["wallRibs", "wallRibs"], ["edgeR", "edge"], ["morph", "morph"]]) expect(d[key], key).toBe(v[from]);
+    for (const key of ["hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke", "wandstaerke"]) expect(d[key], key).toBe(p[key]);
+    expect(d.rt).toBe(p.throatDiam / 2);
+    const ref = makeProfile(v.s, p.throatDiam / 2, p.hMouth, p.curve, p.hypexT, v.fillet);
+    for (const z of [0, 50, 300, v.s.zMouth]) expect(d.profile(z)).toBe(ref(z));
+    const own = () => 1;
+    expect(exportDesign(p, v, own).profile).toBe(own);
   });
 });

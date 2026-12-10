@@ -359,6 +359,18 @@ export function createGeometryEngine() {
 }
 
 /**
+ * Entwurf für Exporte (DXF, PDF, STL, STEP) aus den Reglerwerten g und dem Ergebnis v der Engine –
+ * derselbe Weg in App und Tests. profile: die Profilfunktion, falls schon gebaut (App: useMemo).
+ */
+export function exportDesign(g, v, profile = v.s && makeProfile(v.s, g.throatDiam / 2, g.hMouth, g.curve, g.hypexT, v.fillet)) {
+  return {
+    s: v.s, rt: g.throatDiam / 2, L: v.LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet: v.fillet, profile,
+    wall: v.wall, flange: v.flange, mouthFlange: v.mouthFlange, vanes: v.vanes, wallRibs: v.wallRibs,
+    showRaumecke: g.showRaumecke, showWandstaerke: g.showWandstaerke, wandstaerke: g.wandstaerke, edgeR: v.edge, morph: v.morph,
+  };
+}
+
+/**
  * Neues Ergebnis übernehmen: Teile mit gleicher Version behalten ihr bisheriges Objekt (die Kopie
  * aus dem Worker ist inhaltsgleich), damit nachgelagerte memo/useMemo nicht neu rechnen.
  */

@@ -4,7 +4,7 @@
  * Volumen (Überlappung an Kreuzungen und Zylindern wie am Netz gemessen) und Einstellungen.
  */
 import { describe, it, expect } from "vitest";
-import { createGeometryEngine } from "./geometry.js";
+import { createGeometryEngine, exportDesign } from "./geometry.js";
 import { DESIGN_DEFAULTS, checkDesignValue } from "./project.js";
 import { buildShell } from "./bodies.js";
 import { makeProfile } from "./horn-math.js";
@@ -24,7 +24,7 @@ function design(over) {
   const { values: v } = createGeometryEngine()(p);
   const rt = p.throatDiam / 2;
   const profile = v.s.oval ? null : makeProfile(v.s, rt, p.hMouth, p.curve, p.hypexT, v.fillet);
-  const d = { s: v.s, rt, hMouth: p.hMouth, curve: p.curve, hypexT: p.hypexT, profile, fillet: v.fillet, wall: v.wall, flange: v.flange, edgeR: 0, morph: null, wallRibs: v.wallRibs };
+  const d = exportDesign(p, v);
   const g = buildShell(v.s, rt, profile, v.fillet, v.wall, v.flange, 0, null, undefined, null, v.wallRibs);
   return { p, v, d, g };
 }

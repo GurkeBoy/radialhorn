@@ -20,7 +20,7 @@ import { Frequenzgang } from "./components/Frequenzgang.jsx";
 import { uncertaintyGap } from "./uncertainty.js";
 import { UNCERTAINTY_HORNS } from "./uncertainty-data.js";
 import { useGeometry, usePersistentRecord, usePersistentState, useSimulation, useThrottledValue, useUndo, useVolumes, useWavefront } from "./hooks.js";
-import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
+import { GEOMETRY_KEYS, FLARE_MIN_SPAN, exportDesign } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
 import { WallRibsCard } from "./components/WallRibsCard.jsx";
 import { MantleRibsCard } from "./components/MantleRibsCard.jsx";
@@ -223,10 +223,7 @@ export default function App() {
   const applyWallAdvice = () => { if (advice) { set.showWandstaerke(true); set.wandstaerke(advice.tRecommended); } };
 
   const flangeOverRaumecke = flange && g.showRaumecke && flange.diameter / 2 > g.dw / 2 + g.dh;
-  const design = {
-    s, rt, L: LClamped, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, profile, wall, flange, mouthFlange, vanes, wallRibs,
-    showRaumecke: g.showRaumecke, showWandstaerke: g.showWandstaerke, wandstaerke: g.wandstaerke, edgeR: edge, morph,
-  };
+  const design = exportDesign(g, geo.values, profile);
   // Während eines Zugs zeigt der Regler den Live-Wert, sonst den (ggf. begrenzten) gerechneten
   const shown = (key, computed) => live[key] !== g[key] ? live[key] : computed;
 

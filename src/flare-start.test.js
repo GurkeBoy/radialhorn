@@ -8,7 +8,7 @@ import { triangulate } from "./horn-mesh.js";
 import { buildAir, buildShell } from "./bodies.js";
 import { edgeCheck, trianglesOf } from "./test-helpers.js";
 import { hornStep } from "./export/step.js";
-import { createGeometryEngine, FLARE_MIN_SPAN } from "./geometry.js";
+import { createGeometryEngine, FLARE_MIN_SPAN, exportDesign } from "./geometry.js";
 import { DESIGN_DEFAULTS } from "./project.js";
 
 const RT = 25.4, T = 10, H_MOUTH = 393;
@@ -93,8 +93,7 @@ describe("Traktrix bis zum Mund", () => {
     expect(thinnest).toBeGreaterThan(8);   // Regressionsgrenze (gemessen ≈ 8,9 mm)
 
     const p = { ...input, Lt };
-    const design = { s: g.s, rt: p.throatDiam / 2, profile: makeProfile(g.s, p.throatDiam / 2, p.hMouth, p.curve, p.hypexT, g.fillet),
-      fillet: g.fillet, wall: g.wall, edgeR: g.edge, morph: g.morph, flange: g.flange };
+    const design = exportDesign(p, g);
     expect(() => hornStep(design, { fileName: "t.step", date: "2026-12-02T12:00:00" })).not.toThrow();
   });
 

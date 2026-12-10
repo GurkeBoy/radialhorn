@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { makeProfile, mouthArea, capArea } from "./horn-math.js";
-import { createGeometryEngine } from "./geometry.js";
+import { createGeometryEngine, exportDesign } from "./geometry.js";
 import { DESIGN_DEFAULTS, buildProject, parseProject } from "./project.js";
 import { wallAdvice, materialOf, wallStationsRound, stationComplianceRound, stationMinThicknessRound, ringMode } from "./wall-advice.js";
 import { createSimulationEngine, logFrequencies, PLACEHOLDER_DRIVER, airAt } from "./simulation.js";
@@ -210,8 +210,9 @@ describe("Rundes Horn mit größter Traktrix (Lₜ am Maximum, keine gerade Wand
   // Speichern-Dialog ab und hinterließ eine Datei mit 0 KB. Jetzt entfällt der Streifen, die Kontur endet im Mundpunkt.
   const compute = createGeometryEngine();
   const build = o => {
-    const v = compute({ ...DESIGN_DEFAULTS, hornShape: "round", ...o }).values;
-    const design = { s: v.s, rt: 25.4, profile: v.profile, fillet: null, wall: v.wall, edgeR: 0, morph: null, vanes: null, flange: v.flange };
+    const p = { ...DESIGN_DEFAULTS, hornShape: "round", ...o };
+    const v = compute(p).values;
+    const design = exportDesign(p, v);
     return { v, design };
   };
   const CASES = [[10, 60], [30, 60], [60, 300], [60, 60], [60, 150], [100, 60], [140, 150], [160, 60], [160, 150]];

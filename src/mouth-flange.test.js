@@ -2,7 +2,7 @@
  * Mundflansch an den Formen mit ebener Mundkante (rund, oval, rechteckig): Umriss, Lochbild, Senkungen, Netze und STEP.
  */
 import { describe, it, expect } from "vitest";
-import { createGeometryEngine } from "./geometry.js";
+import { createGeometryEngine, exportDesign } from "./geometry.js";
 import { DESIGN_DEFAULTS } from "./project.js";
 import { buildShell } from "./bodies.js";
 import { triangulate } from "./horn-mesh.js";
@@ -102,8 +102,9 @@ describe("Auflösung", () => {
 
 describe.each([["rechteckig", "box"], ["rund", "round"]])("Ausgaben: %s", (_, hornShape) => {
   it("DXF mit Mundflansch-Layer, PDF mit Ausschnitt", () => {
-    const g = solve({ hornShape });
-    const design = { s: g.s, rt: RT, L: g.LClamped, wall: g.wall, mouthFlange: g.mouthFlange, showWandstaerke: true, wandstaerke: T };
+    const p = { ...DESIGN_DEFAULTS, showWandstaerke: true, wandstaerke: T, mouthFlangeOn: true, hornShape };
+    const g = engine(p).values;
+    const design = exportDesign(p, g);
     const circles = buildDXF(design, ALL_LAYERS).match(/CIRCLE\n8\nMundflansch\n/g);
     expect(circles).toHaveLength(3 * g.mouthFlange.holes.length);
     expect(buildDatasheet(design, ALL_LAYERS, new Date("2026-12-03"), "de")).toContain("Ausschnitt Schallwand");
