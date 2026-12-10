@@ -1,4 +1,4 @@
-// Bemaßungen für die SVG-Ansichten. Regeln (siehe CLAUDE.md): Hilfslinien gestrichelt,
+// Bemaßungen für die SVG-Ansichten. Regeln (siehe docs/architektur/zeichnungen.md): Hilfslinien gestrichelt,
 // 2 px vom Geometriepunkt bis 2 px über die Maßlinie; Text 8 px neben der Maßlinie auf
 // der Außenseite; Farbe = Farbe des bemaßten Elements.
 import { S } from "../theme.js";

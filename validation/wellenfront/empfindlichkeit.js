@@ -8,7 +8,7 @@
 //   - nur im Eingang (Traktrix/Klothoide) eben bzw. halb gewölbt, hinter dem Übergang über 60 mm
 //     stetig zurück auf Voigt (ein Sprung in S(x) wäre ein Artefakt, keine Modellunsicherheit).
 // Ausgabe je Band: größte Abweichung im SPL (mit Frequenz), Median, Maximum nach ⅓-Oktav-Glättung.
-// Ergebnis (2026-10-13) in CLAUDE.md unter „Wellenfront – Modellgrenzen“.
+// Ergebnis (2026-10-13) in docs/entscheidungen.md („Empfindlichkeit“).
 import { createHornMath, makeProfile, computeFillet, crossSection, wallPoint, focusRadius } from "../../src/horn-math.js";
 import { airAt, driverSI, logFrequencies, simulate, areaCurve, PLACEHOLDER_DRIVER } from "../../src/simulation.js";
 

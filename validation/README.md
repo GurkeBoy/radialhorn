@@ -7,7 +7,7 @@ Prüfcode und Referenzdaten, die nicht Teil der App sind. Die Tests hier laufen 
 `npm run wellenfront` rechnet den Frequenzgang mehrerer Entwürfe mit verschieden stark gewölbter
 Wellenfront: Voigt-Bogen wie in der App, halb gewölbt und eben – jeweils im ganzen Horn und nur im Eingang
 (Traktrix/Klothoide). Es zeigt, wie stark das Ergebnis von dieser Annahme des Flächenmodells abhängt, die
-weder die App noch Hornresp prüfen können. Ergebnis und Einordnung: CLAUDE.md, „Wellenfront – Modellgrenzen“.
+weder die App noch Hornresp prüfen können. Ergebnis und Einordnung: docs/architektur/akustik.md, „Wellenfront – Modellgrenzen“; Messwerte in docs/entscheidungen.md.
 
 ## Hornresp-Abgleich (`hornresp/`)
 

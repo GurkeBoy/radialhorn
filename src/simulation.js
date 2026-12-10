@@ -397,7 +397,7 @@ export function phaseWithoutDelay(f, phase, tau) {
  * x = Lage der Wellenfront auf der Achse ab der Treiberfront (z), S = Wellenfrontfläche.
  * Am Hals (x = 0) steht die ebene Halsfläche 2·rt × 2·h(0), mit rundem Throat (morph,
  * throatMorph) der Kreis π·rt² des Treiberausgangs; von dort geht es konisch zur
- * ersten Wellenfront (Modellannahme, siehe CLAUDE.md – Hals und erste Wellenfront passen
+ * ersten Wellenfront (Modellannahme, siehe docs/architektur/akustik.md – Hals und erste Wellenfront passen
  * geometrisch nicht genau zusammen). Ab der ersten Wellenfront so fein abgetastet, dass kein
  * Abstand größer als stepMm ist; der Übergang Hals → erste Wellenfront ist ein einzelner
  * Konusabschnitt (dazwischen liefert die Geometrie keine Wellenfront, der Konus ist exakt).

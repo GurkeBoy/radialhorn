@@ -1,5 +1,5 @@
 // Wandstärke-Empfehlung: wie dick muss die Schale mindestens sein, damit die Wand unter dem Schalldruck
-// kaum nachgibt? Rein funktional, keine Geometrie in Komponenten (siehe CLAUDE.md, „Wandstärke-Empfehlung“).
+// kaum nachgibt? Rein funktional, keine Geometrie in Komponenten (siehe docs/architektur/koerper.md, „Wandstärke-Empfehlung“).
 //
 // Modell (Faustregel, keine Messung):
 //  • Maßgebend ist der druckreiche Bereich am Hals. Im Horn fällt der Schalldruck einer fortschreitenden

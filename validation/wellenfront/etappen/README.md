@@ -1,7 +1,7 @@
 # Etappenrechnung: 3D-Referenz 20 Hz – 20 kHz
 
 Diese Anleitung ist so geschrieben, dass man (Mensch oder Assistent) ohne Vorwissen weiterarbeiten kann. Hintergrund zum Verfahren:
-`CLAUDE.md`, Abschnitte „Berechnete Wellenfronten“ und „Unsicherheitsband“.
+`docs/architektur/akustik.md`, Abschnitte „Berechnete Wellenfronten“ und „Unsicherheitsband“.
 
 ## „Lass uns an den Etappen weitermachen“ – Ablauf für den Assistenten
 

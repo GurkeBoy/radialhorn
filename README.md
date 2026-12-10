@@ -100,7 +100,7 @@ npm run lint         # ESLint
 npm run tauri build  # build installers
 ```
 
-Architecture, conventions and dimensioning rules are documented in [CLAUDE.md](CLAUDE.md) (in German).
+Architecture, conventions and dimensioning rules are documented in [CLAUDE.md](CLAUDE.md) and [docs/architektur/](docs/architektur/) (in German).
 New UI languages need only a dictionary in [`src/locales/`](src/locales/) – a test checks that no key is missing.
 
 ## License

@@ -1,5 +1,5 @@
 // Bemaßung der 2D-Ansichten: welche Maße es gibt (topViewDims, sideViewDims) und auf welcher Lage
-// sie liegen (layoutDims) – berechnet nach den Bemaßungsregeln (CLAUDE.md), nicht je Maß festgelegt.
+// sie liegen (layoutDims) – berechnet nach den Bemaßungsregeln (docs/architektur/zeichnungen.md), nicht je Maß festgelegt.
 // Rein funktional und ohne React, damit Tests die Regeln über viele Geometrien prüfen können
 // (dim-layout.test.js). Die schrägen Wandmaße der Draufsicht (DimAligned, wallDimOff) sind nicht
 // Teil davon; sie weichen ihren Hindernissen selbst aus.

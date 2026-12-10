@@ -103,7 +103,7 @@ npm run lint         # ESLint
 npm run tauri build  # Installer bauen
 ```
 
-Aufbau, Konventionen und Bemaßungsregeln: [CLAUDE.md](CLAUDE.md). Weitere Sprachen brauchen nur ein Wörterbuch in
+Aufbau, Konventionen und Bemaßungsregeln: [CLAUDE.md](CLAUDE.md) und [docs/architektur/](docs/architektur/). Weitere Sprachen brauchen nur ein Wörterbuch in
 [`src/locales/`](src/locales/) – ein Test prüft, dass kein Schlüssel fehlt.
 
 ## Lizenz
