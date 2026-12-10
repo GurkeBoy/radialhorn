@@ -71,6 +71,14 @@ const GROUPS = [SHAPE, PROFILE, BODY, VANES, WALL_RIBS];
 export const arbitraryDesign = fc.tuple(...GROUPS.map(g => fc.record(g)))
   .map(parts => Object.assign({ ...DESIGN_DEFAULTS }, ...parts));
 
+/**
+ * Zufälliger Entwurf mit Wand und mindestens einer Rippenart (Stütz-, Wand-, Seiten-, Mantelrippen, Lamellen), für das
+ * Vereinen mit OpenCascade. Wenige Rippen je Art: OpenCascade braucht je Rippe Sekunden bis Minuten.
+ */
+export const arbitraryRibDesign = arbitraryDesign
+  .map(p => ({ ...p, showWandstaerke: true, wallRibLongCount: Math.min(p.wallRibLongCount, 2), wallRibCrossCount: Math.min(p.wallRibCrossCount, 2), vaneCount: Math.min(p.vaneCount, 2) }))
+  .filter(p => p.ribsOn || p.vanesOn || (p.wallRibsOn && (p.wallRibLongOn || p.wallRibCrossOn || p.wallRibFlankLongOn || p.wallRibFlankCrossOn)));
+
 /** Schlüssel, die arbitraryDesign würfelt (für Änderungen einzelner Werte). */
 export const DESIGN_KEYS = GROUPS.flatMap(g => Object.keys(g));
 

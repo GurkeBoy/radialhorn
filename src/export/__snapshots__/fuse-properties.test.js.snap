@@ -1,0 +1,14 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Vereinen zufälliger Rippen-Entwürfe mit OpenCascade > 8 feste Entwürfe: Ergebnis wie festgehalten 1`] = `
+{
+  "#0 radial": "keine Lösung",
+  "#1 radial": "STEP: STEP: Körper nicht geschlossen – Kante 33: 1× (true); Kante 42: 1× (true); Kante 76: 1× (true); Kante 79: 1× (true); Kante 92: 1× (true)",
+  "#2 oval": "9 Körper → 1, alle enthalten",
+  "#3 round": "1 Körper → 1, alle enthalten",
+  "#4 radial": "keine Lösung",
+  "#5 oval": "Vereinen: Vereinigung mit Körper 4 der STEP-Datei ergibt mehr als einen Körper",
+  "#6 round": "1 Körper → 1, alle enthalten",
+  "#7 radial": "STEP: STEP: Körper nicht geschlossen – Kante 27: 1× (true); Kante 36: 1× (true); Kante 100: 1× (true); Kante 103: 1× (true); Kante 124: 1× (true)",
+}
+`;

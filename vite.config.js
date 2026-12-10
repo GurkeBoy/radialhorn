@@ -5,7 +5,7 @@ import { configDefaults } from "vitest/config";
 const host = process.env.TAURI_DEV_HOST;
 
 // Tests, die OpenCascade (Wasm) zum Vereinen der Körper starten
-const OCC_TESTS = ["src/export/step-fuse.test.js"];
+const OCC_TESTS = ["src/export/step-fuse.test.js", "src/export/fuse-properties.test.js"];
 
 // https://vite.dev/config/
 export default defineConfig({

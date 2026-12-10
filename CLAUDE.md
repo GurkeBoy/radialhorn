@@ -11,7 +11,7 @@ React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mi
 | `npm run dev` | Web-Version, http://localhost:1420 |
 | `npm run tauri dev` | Desktop-App (startet Vite selbst, Port 1420 muss frei sein) |
 | `npm test` | Vitest, schnelle Stufe (ohne OpenCascade) |
-| `npm run test:occ` | Vitest, Vereinen mit OpenCascade (`step-fuse.test.js`, ≈ 12 min); `npm run test:alle` beide Stufen |
+| `npm run test:occ` | Vitest, Vereinen mit OpenCascade (`step-fuse.test.js`, `fuse-properties.test.js`, ≈ 20 min); `npm run test:alle` beide Stufen |
 | `npm run lint` | ESLint (inkl. React-Hook-Regeln) |
 | `npm run hornresp` | Hornresp-Referenzdokument neu erzeugen → `validation/hornresp/referenz.md`, `modell-*.csv` |
 | `npm run hornresp:import -- <Fall> <Export.txt>` | Hornresp-Export → Referenzdatei `validation/hornresp/hornresp-<Fall>.csv` |
