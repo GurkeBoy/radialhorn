@@ -1,0 +1,9 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Eigenschaften zufälliger Entwürfe > Grundregeln: Verstöße der 30 festen Entwürfe wie festgehalten 1`] = `
+{
+  "#10 round": [
+    "step: round w24 STEP: Wandrippe 1 nicht geschlossen – Kante 30: 2× (true,true); Kante 34: 2× (true,true); Kante 35: 2× (true,true); Kante 40: 2× (true,true); Kante 76: 2× (true,true)",
+  ],
+}
+`;

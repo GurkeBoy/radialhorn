@@ -10,7 +10,7 @@ import { computeVolumes } from "./volume.js";
 import { createGeometryEngine } from "./geometry.js";
 import { DESIGN_DEFAULTS, buildProject, parseProject } from "./project.js";
 import { buildDXF } from "./export/dxf.js";
-import { edgeCheck } from "./test-helpers.js";
+import { edgeCheck, bodiesOf } from "./test-helpers.js";
 import { heightIndex, heightsAt, rampShape, cumulative } from "./plate-body.js";
 
 const RT = 25.4, W = 10, H = 200;
@@ -216,16 +216,6 @@ describe("resolveWallRibs: Wege", () => {
 });
 
 /** Körper je Name (Rippen) bzw. je body (Zylinder) sammeln. */
-function bodiesOf(surfaces) {
-  const bodies = new Map();
-  for (const f of surfaces) {
-    const key = f.rib ? f.name : f.body ?? "main";
-    if (!bodies.has(key)) bodies.set(key, []);
-    bodies.get(key).push(...triangulate(f));
-  }
-  return bodies;
-}
-
 describe("wallRibBodies: Körper", () => {
   const full = {
     ...SPEC, long: { ...LONG, split: { z: 180, into: 2, length: 50 } }, cross: { count: 2, from: 220, to: 340, span: "wall" },

@@ -10,6 +10,20 @@ export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * 
 /** Alle Dreiecke eines Körpers (Flächen aus buildHornGeometry / buildShellGeometry). */
 export const trianglesOf = geo => geo.surfaces.flatMap(triangulate);
 
+/**
+ * Dreiecke je Körper: Rippen und Lamellen (rib) je Name, Zylinder je body, alles andere ist der Hauptkörper
+ * ("main"). So zählt edgeCheck Berührstellen zwischen getrennten Körpern nicht als Fehler.
+ */
+export function bodiesOf(surfaces) {
+  const bodies = new Map();
+  for (const f of surfaces) {
+    const name = f.rib ? f.name : f.body ?? "main";
+    if (!bodies.has(name)) bodies.set(name, []);
+    bodies.get(name).push(...triangulate(f));
+  }
+  return bodies;
+}
+
 /** Volumen eines geschlossenen, nach außen orientierten Netzes (negativ bei nach innen zeigenden Flächen). */
 export const signedVolume = meshVolume;
 

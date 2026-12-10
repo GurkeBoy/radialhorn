@@ -38,6 +38,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
+    "fast-check": "^4.11.0",
     "globals": "^17.12.0",
     "vite": "^7.0.4",
     "vitest": "^4.1.8"
