@@ -1,7 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { configDefaults } from "vitest/config";
 
 const host = process.env.TAURI_DEV_HOST;
+
+// Tests, die OpenCascade (Wasm) zum Vereinen der Körper starten
+const OCC_TESTS = ["src/export/step-fuse.test.js"];
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -9,6 +13,12 @@ export default defineConfig({
     environment: "node",
     // Die 3D-Netz-Tests (Schale, Klothoide, Morph) sind rechenintensiv
     testTimeout: 60000,
+    // Zwei Stufen: "schnell" (npm test, vor jedem Commit) und "occ" (npm run test:occ: Vereinen mit
+    // OpenCascade, Minuten je Test – bei Änderungen an Export, Rippen oder Körpern). Beide: npm run test:alle.
+    projects: [
+      { extends: true, test: { name: "schnell", exclude: [...configDefaults.exclude, ...OCC_TESTS] } },
+      { extends: true, test: { name: "occ", include: OCC_TESTS } },
+    ],
   },
   plugins: [react()],
   // OpenCascade (Wasm, nur für das Vereinen der Rippen im STEP-Export): nicht vorbündeln, sonst lädt Vite die Seite beim ersten Export neu

@@ -10,7 +10,8 @@ React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mi
 |---|---|
 | `npm run dev` | Web-Version, http://localhost:1420 |
 | `npm run tauri dev` | Desktop-App (startet Vite selbst, Port 1420 muss frei sein) |
-| `npm test` | Vitest |
+| `npm test` | Vitest, schnelle Stufe (ohne OpenCascade) |
+| `npm run test:occ` | Vitest, Vereinen mit OpenCascade (`step-fuse.test.js`, ≈ 12 min); `npm run test:alle` beide Stufen |
 | `npm run lint` | ESLint (inkl. React-Hook-Regeln) |
 | `npm run hornresp` | Hornresp-Referenzdokument neu erzeugen → `validation/hornresp/referenz.md`, `modell-*.csv` |
 | `npm run hornresp:import -- <Fall> <Export.txt>` | Hornresp-Export → Referenzdatei `validation/hornresp/hornresp-<Fall>.csv` |
@@ -19,7 +20,7 @@ React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mi
 | `npm run wellenfront:3d -- <Fall>` | Radial, oval, rechteckig, auch frei stehend (`frei-*`): App- und 3D-Flächenkurve gegen eine 3D-Wellenrechnung (Minuten je Fall, Konsole; `FAR=2` verdoppelt den Außenraum) |
 | `npm run etappen` | 3D-Referenz 20 Hz – 20 kHz in Etappen (auf der CPU nicht machbar, mit `-- --gpu` auf einer NVIDIA-Karte einige Stunden; jederzeit abbrechbar); Auswertung: `npm run etappen:auswerten`. **Vorher `validation/wellenfront/etappen/README.md` lesen** (Kriterien, Stand, nächste Schritte) |
 
-Vor jedem Commit: `npm run lint` und `npm test` grün. Ausnahme: ändert ein Commit nur Doku oder Kommentare – nichts, was ausgeführt wird, und nichts, worauf der Code zugreift (Daten, Konfiguration, Wörterbücher) –, genügt `npm run lint`. Dasselbe prüft die CI bei jedem Push auf `master` und jedem PR (`.github/workflows/ci.yml`, Ubuntu, Node 24).
+Vor jedem Commit: `npm run lint` und `npm test` grün, bei Änderungen an Export, Rippen oder Körpern auch `npm run test:occ`. Ausnahme: ändert ein Commit nur Doku oder Kommentare – nichts, was ausgeführt wird, und nichts, worauf der Code zugreift (Daten, Konfiguration, Wörterbücher) –, genügt `npm run lint`. Die CI prüft bei jedem Push auf `master` und jedem PR beide Stufen, `vite build` und `cargo check` (`.github/workflows/ci.yml`, Ubuntu, Node 24).
 
 **App nie aus der Sandbox starten (Claude Code):** `tauri dev`, `radialhorn.exe` und andere GUI-Programme über das Terminal-Panel starten, nicht mit dem Bash- oder PowerShell-Werkzeug. Dort gestartete Programme laufen in der Sandbox, ihre Schreibzugriffe auf `%LOCALAPPDATA%` / `%APPDATA%` (WebView2-Speicher, Einstellungsdatei) landen in einer Sandbox-Ansicht, die normal gestartete Programme nicht sehen – die Einstellungen schienen dadurch einmal verloren. Aus demselben Grund AppData nur über ein Skript im Terminal-Panel prüfen oder ändern; die Werkzeuge zeigen sonst die Sandbox-Ansicht. Wirklich auf der Platte landen ihre Schreibzugriffe im Projekt, im Arbeitsordner und im Scratchpad.
 
@@ -79,4 +80,4 @@ docs/         Architektur, Entscheidungen, Bilder
 - Keine Zeitmessung als Prüfung; Einzel-Timeouts nur über 60 s (global `testTimeout` in `vite.config.js`); schwere Netz-Tests je Fall ein `it`.
 - Festgehaltene Grenzwerte sind Regressionsgrenzen, keine Anforderung – im Kommentar so benennen.
 - Ob ein Test das Richtige prüft: Mutationsprobe (Fehler einbauen, Test muss fehlschlagen).
-- Laufzeit ≈ 11 min (2026-12-10), davon `export/step-fuse.test.js` ≈ 670 s. Mehr in `docs/architektur/tests.md`.
+- Zwei Stufen (`projects` in `vite.config.js`): Tests, die OpenCascade starten, gehören in `OCC_TESTS` (Stufe "occ"), alle anderen laufen in "schnell". Laufzeiten in `docs/architektur/tests.md`.
