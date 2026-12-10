@@ -24,6 +24,7 @@ import { GEOMETRY_KEYS, FLARE_MIN_SPAN } from "./geometry.js";
 import { VANE_START_MODES, VANE_END_MODES, VANE_STAGE_MODES, vaneRanges, vaneValue } from "./vanes.js";
 import { WallRibsCard } from "./components/WallRibsCard.jsx";
 import { MantleRibsCard } from "./components/MantleRibsCard.jsx";
+import { UpdatesCard } from "./components/Updates.jsx";
 import { LANGUAGES, LanguageContext, detectLanguage, translate } from "./i18n.js";
 import { clearSettings } from "./settings.js";
 import { DESIGN_DEFAULTS as D, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName } from "./project.js";
@@ -517,6 +518,7 @@ export default function App() {
             </div>
           </Card>
         </>}
+        <UpdatesCard />
       </div>
 
       {/* Ansichten: oben Draufsicht und 3D, unten Seitenriss über die volle Breite */}

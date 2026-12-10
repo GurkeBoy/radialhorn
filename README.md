@@ -20,6 +20,12 @@ each [release](https://github.com/GurkeBoy/radialhorn/releases). They are not co
   Terminal.
 - **Linux:** make the AppImage executable before starting it.
 
+**Updates:** from version 1.5 on, the desktop app checks for a newer version at startup and asks before installing it
+(card *Updates* in the sidebar, also *Check for updates*). With *Beta updates* switched on it follows the latest state of
+`master` instead – built automatically, not tested like a release. Switching it off again offers the current stable
+version. On Linux, updates work for the AppImage (and the .deb/.rpm of stable releases); the beta is AppImage only.
+Versions before 1.5 have no updater: install 1.5 once by hand.
+
 ## Features
 
 - **Horizontal profile:** tractrix entrance → straight wall at half the opening angle → mouth arc around the focal

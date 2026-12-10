@@ -23,7 +23,7 @@
     "etappen:auswerten": "node validation/wellenfront/etappen/auswerten.js"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.11.1",
+    "@tauri-apps/api": "~2.13.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "replicad-opencascadejs": "1.1.0",
@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.0",
     "@vitejs/plugin-react": "^4.6.0",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^7.1.1",

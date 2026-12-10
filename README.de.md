@@ -20,6 +20,12 @@ Installer für **Windows**, **macOS** (Apple Silicon und Intel) und **Linux** (.
   `xattr -cr /Applications/Radialhorn.app` ausführen.
 - **Linux:** Das AppImage vor dem Start ausführbar machen.
 
+**Updates:** Ab Version 1.5 sucht die Desktop-App beim Start nach einer neueren Version und fragt, bevor sie sie installiert
+(Karte *Updates* in der Seitenleiste, dort auch *Nach Updates suchen*). Mit *Beta-Updates* folgt sie stattdessen dem
+neuesten Stand von `master` – automatisch gebaut, nicht getestet wie eine Version. Wieder ausgeschaltet, bietet sie die
+aktuelle stabile Version an. Unter Linux gibt es Updates für das AppImage (und .deb/.rpm stabiler Versionen); die Beta
+nur als AppImage. Versionen vor 1.5 haben keinen Updater: 1.5 einmal von Hand installieren.
+
 ## Funktionen
 
 - **Horizontales Profil:** Traktrix-Eingang → gerade Wand unter dem halben Öffnungswinkel → Mundbogen um den

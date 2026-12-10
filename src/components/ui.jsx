@@ -157,6 +157,34 @@ export function Toast({ notice, onClose }) {
   );
 }
 
+/**
+ * Rückfrage oben in der Mitte (z. B. „Update verfügbar“): Text, optional Fortschritt, darunter
+ * Knöpfe nebeneinander. Bleibt stehen, bis einer gewählt wird.
+ */
+export function Prompt({ text, detail, progress, actions = [] }) {
+  return (
+    <div role="alertdialog" aria-live="polite" style={{
+      position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)", zIndex: 1001,
+      width: "min(420px, calc(100vw - 32px))", padding: "12px 16px 8px", borderRadius: 6,
+      background: UI.card, border: `1px solid ${UI.accent}`, color: UI.text, boxShadow: "0 4px 18px rgba(0,0,0,0.5)",
+      fontFamily: FONT, fontSize: 12, lineHeight: 1.45, overflowWrap: "anywhere",
+    }}>
+      <div>{text}</div>
+      {detail && <div style={{ fontSize: 10, color: UI.faint, marginTop: 4, whiteSpace: "pre-wrap", maxHeight: 120, overflowY: "auto" }}>{detail}</div>}
+      {progress !== undefined && (
+        <div style={{ marginTop: 8, height: 3, borderRadius: 2, background: UI.border, overflow: "hidden" }}>
+          <div style={{ width: progress == null ? "100%" : `${Math.round(progress * 100)}%`, height: "100%", background: UI.accent, opacity: progress == null ? 0.4 : 1 }} />
+        </div>
+      )}
+      {actions.length > 0 && (
+        <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+          {actions.map(a => <Button key={a.label} primary={a.primary} onClick={a.onClick} disabled={a.disabled}>{a.label}</Button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Note({ children, underToggle, style }) {
   return (
     <div style={{ fontSize: 10, lineHeight: 1.45, color: UI.faint, fontFamily: FONT, margin: "-2px 0 8px", paddingLeft: underToggle ? TOGGLE_INDENT : 0, ...style }}>

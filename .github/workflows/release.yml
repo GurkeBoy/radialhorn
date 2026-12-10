@@ -7,6 +7,11 @@ name: Release
 # getrennte Entwürfe mit demselben Tag (so bei v1.1.1: Windows/macOS in einem, Linux in einem anderen).
 # Sein Text kommt aus .github/release-notes.md: tauri-action ändert den Text eines vorhandenen Entwurfs nicht. Was in der Version
 # neu ist, im Entwurf davor ergänzen.
+#
+# Automatische Updates: Ist das Secret TAURI_SIGNING_PRIVATE_KEY (samt TAURI_SIGNING_PRIVATE_KEY_PASSWORD) gesetzt, entstehen
+# zusätzlich signierte Updater-Dateien und latest.json am Entwurf (src-tauri/tauri.updater.conf.json). Die installierten Apps
+# finden es über releases/latest/download/latest.json – also erst, wenn der Entwurf veröffentlicht ist. Ohne Secret baut der
+# Workflow wie bisher, nur ohne Updater-Dateien.
 
 on:
   push:
@@ -80,9 +85,30 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: Radialhorn v__VERSION__
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          includeUpdaterJson: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }} ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+
+  updater-check:
+    # Die drei Build-Jobs schreiben latest.json nacheinander fort; fehlt danach eine Plattform, bekämen deren Apps kein Update.
+    name: latest.json prüfen
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Alle Plattformen in latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$SIGNING" != "true" ]; then echo "Kein Signierschlüssel – keine Updater-Dateien"; exit 0; fi
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          gh release download "v$version" --pattern latest.json --output latest.json --clobber
+          bash .github/scripts/check-latest-json.sh latest.json

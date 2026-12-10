@@ -1,0 +1,183 @@
+name: Beta
+
+# Baut nach jeder grünen CI auf master eine Beta für die automatischen Updates (Schalter „Beta-Updates“ in der App).
+#
+# Version: nächste Patch-Version mit -beta.<Laufnummer>, z. B. 1.4.1-beta.57 bei 1.4.0 in tauri.conf.json – immer neuer als
+# die letzte stabile Version, nach der nächsten stabilen (1.5.0) geht es mit 1.5.1-beta.N weiter. Die Versionsdateien im Repo
+# bleiben unverändert, die Version setzt nur die Build-Konfiguration (src-tauri/tauri.beta.conf.json, hier erzeugt).
+#
+# Ablauf: je Lauf ein Vorab-Release mit Tag beta-<Version> (Installer und Updater-Dateien). Erst wenn alle drei Plattformen
+# gebaut sind und latest.json vollständig ist, wird diese latest.json an den festen Vorab-Release „beta“ gehängt – auf ihn
+# zeigt die App (releases/download/beta/latest.json). Ein abgebrochener oder halb fehlgeschlagener Lauf ändert für die
+# Nutzer also nichts. Ältere beta-*-Releases werden aufgeräumt (die letzten drei bleiben).
+#
+# Pakete: Windows nur NSIS (.exe; MSI erlaubt keine Vorab-Versionen mit Buchstaben), macOS .app/.dmg (universal),
+# Linux nur AppImage (Updates gibt es dort für das AppImage).
+#
+# Voraussetzung: Secrets TAURI_SIGNING_PRIVATE_KEY und TAURI_SIGNING_PRIVATE_KEY_PASSWORD; ohne sie läuft nichts.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Ein neuer Stand von master ersetzt einen laufenden Bau.
+concurrency:
+  group: beta
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    name: Version und Vorab-Release
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-22.04
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Signierschlüssel vorhanden?
+        id: check
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else
+            echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY fehlt – keine Beta gebaut"; echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.enabled == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Version
+        id: version
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          base=$(jq -r .version src-tauri/tauri.conf.json)
+          IFS=. read -r major minor patch <<< "${base%%-*}"
+          version="$major.$minor.$((patch + 1))-beta.$GITHUB_RUN_NUMBER"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=beta-$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Beta $version"
+
+      - name: Vorab-Release anlegen
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          gh release create "$TAG" --prerelease --title "Radialhorn Beta $VERSION" --target "$SHA" \
+            --notes "Automatischer Beta-Build von master ($SHA). Nicht getestet wie eine Version – für Rückmeldungen und zum Ausprobieren.
+          Automatic beta build from master ($SHA). Not tested like a release – for feedback and trying things out."
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            platform: windows-latest
+            args: "--bundles nsis"
+          - name: macOS
+            platform: macos-latest
+            args: "--target universal-apple-darwin --bundles app,dmg"
+          - name: Linux
+            platform: ubuntu-22.04
+            args: "--bundles appimage"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Linux build dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - run: npm ci
+
+      - name: Build-Konfiguration der Beta
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e 'require("fs").writeFileSync("src-tauri/tauri.beta.conf.json", JSON.stringify({ version: process.env.VERSION, bundle: { createUpdaterArtifacts: true } }, null, 2))'
+          cat src-tauri/tauri.beta.conf.json
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ needs.prepare.outputs.tag }}
+          releaseName: Radialhorn Beta ${{ needs.prepare.outputs.version }}
+          releaseDraft: false
+          prerelease: true
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }} --config src-tauri/tauri.beta.conf.json
+
+  publish:
+    name: Beta freigeben
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: latest.json prüfen und an „beta“ hängen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          gh release download "$TAG" --pattern latest.json --output latest.json --clobber
+          bash .github/scripts/check-latest-json.sh latest.json
+          if [ "$(jq -r .version latest.json)" != "$VERSION" ]; then echo "::error::latest.json hat nicht Version $VERSION"; exit 1; fi
+          if ! gh release view beta > /dev/null 2>&1; then
+            gh release create beta --prerelease --title "Radialhorn Beta (Update-Kanal)" --target "$SHA" \
+              --notes "Update-Kanal der Beta: enthält nur latest.json, die auf den neuesten beta-*-Release zeigt. Installer dort.
+          Beta update channel: holds only latest.json pointing to the newest beta-* release. Installers are there."
+          fi
+          gh release upload beta latest.json --clobber
+
+      - name: Ältere Beta-Releases aufräumen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --limit 200 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("beta-"))] | sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+          while read -r tag; do
+            echo "Lösche $tag"
+            gh release delete "$tag" --yes --cleanup-tag
+          done
