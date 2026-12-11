@@ -73,4 +73,8 @@ validation/                — Prüfcode und Referenzdaten außerhalb der App (R
                              import.js (Export → Referenzdatei)
   wellenfront/               — Studie zu den Wellenfronten: 3D-Referenz (fdtd.js, vergleich3d.js, Fälle: faelle3d.js), unsicherheit.js
                              (erzeugt das Unsicherheitsband aus referenzen.json), etappen/ (Referenz bis 6 kHz in Etappen, README.md dort)
+  prototyp/                — Prototyp „Formel statt Netz“ (STEP-Körper aus den Formeln in OpenCascade, nicht in der App): kern.mjs (OCC, Prüfungen,
+                             Mundflansch), flaeche.mjs (exakte Tensorflächen, Interpolation, Strahlprüfung), huelle.mjs (Hülle aus einem
+                             Querschnitt: Außenwand als Versatz, Mundabschlüsse), form-<Bauform>.mjs (rund, radial, oval, rechteck, rippen),
+                             wand-traktrix.mjs, lauf.mjs (alt gegen neu); erzeugte STEP-Dateien in out/ (nicht im Repository)
 ```

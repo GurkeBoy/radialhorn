@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 .claude/
 src-tauri/tauri.beta.conf.json
+
+# Prototyp „Formel statt Netz“: erzeugte STEP-Dateien
+validation/prototyp/out/

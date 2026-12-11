@@ -2,6 +2,18 @@
 
 Prüfcode und Referenzdaten, die nicht Teil der App sind. Die Tests hier laufen mit `npm test` mit.
 
+## Prototyp „Formel statt Netz“ (`prototyp/`)
+
+Baut die STEP-Körper aus den Formeln der Geometrie direkt in OpenCascade (exakte bzw. auf 10⁻⁵ mm angenäherte Flächen), statt aus dem
+Dreiecksnetz der App. Nicht Teil der App und nicht in `npm test`. Je Fall: alter Weg (Netz → STEP → Vereinen, wie der Export) gegen
+neuen Körper, Volumen in Scheiben, Prüfung des neuen Körpers gegen die Formel mit Strahlen senkrecht zur Wand und zur Stirnfläche.
+
+```
+node validation/prototyp/lauf.mjs <rund|radial|oval|rechteck|rippen>     # FALL=<Name> für einen Fall
+```
+
+STEP-Dateien beider Wege landen in `prototyp/out/` (nicht im Repository).
+
 ## Wellenfront-Empfindlichkeit (`wellenfront/`)
 
 `npm run wellenfront` rechnet den Frequenzgang mehrerer Entwürfe mit verschieden stark gewölbter
