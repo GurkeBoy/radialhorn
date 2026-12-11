@@ -37,6 +37,26 @@ describe("Querschnitt", () => {
     expect(mouthArea(s, 0) / planar).toBeGreaterThanOrEqual(1);
   });
 
+  it.each([["Standard", {}], ["größter Radius", { boxCorner: 5000 }], ["schmaler als hoch", { ovalHMouth: 90, ovalVMouth: 300, boxCorner: 40 }]])(
+    "Eckradius am Mund mit der Steigung von innen, dahinter mit der Tangente verlängert (%s)", (_, extra) => {
+      const { s } = solve(extra), { h, v } = curvesOf(s), L = s.L;
+      // a, b hinter dem Mund mit der Tangente wie das Netz der Schale (oval-mesh.js)
+      const ab = z => z <= L ? [h.r(z), v.r(z), h.slope(z), v.slope(z)] : [h.r(L) + h.slope(L) * (z - L), v.r(L) + v.slope(L) * (z - L), h.slope(L), v.slope(L)];
+      const r = z => boxRadius(s, z, ...ab(z));
+      const [rL, drL] = r(L);
+      expect(rL).toBe(s.box.r);
+      // Steigung am Mund = Differenzenquotient von innen (Schrittweite 1e-4 mm: Fehler ~ Krümmung · Schritt, weit unter 1e-3)
+      const dz = 1e-4;
+      expect(drL).toBeCloseTo((rL - r(L - dz)[0]) / dz, 3);
+      // dahinter: Tangente, höchstens die kleinere Halbachse
+      for (const e of [0.5, 5, 20, 40]) {
+        const [a, b] = ab(L + e), [re, dre] = r(L + e);
+        expect(re).toBeCloseTo(Math.min(rL + drL * e, a, b), 9);
+        expect(re).toBeLessThanOrEqual(Math.min(a, b) + 1e-9);
+        if (rL + drL * e <= Math.min(a, b)) expect(dre).toBe(drL);
+      }
+    });
+
   it("zu großer Radius wird auf die kleinere halbe Mundweite begrenzt", () => {
     const { s } = solve({ boxCorner: 5000 });
     expect(s.box.r).toBeCloseTo(Math.min(s.xMouth, s.yMouth), 9);

@@ -27,6 +27,7 @@ Datum und Commit: erster Commit, mit dem der Text in CLAUDE.md kam (`git log -S`
 
 ## bauformen (`docs/architektur/bauformen.md`)
 
+- **Eckradius hinter dem Mund mit der Tangente** (2026-12-11): `boxRadius` hielt r hinter dem Mund konstant, während a und b mit der Tangente weiterliefen – die gedachte Innenwand, aus der die Außenkante am Mund entsteht, hatte dadurch einen Knick, beim größten Eckradius sogar ein gerades Stück an der Schmalseite, das das Horn selbst nicht hat. Gefunden mit dem Prototyp „Formel statt Netz“ (Abweichung nur in der Mundscheibe, −4 717 mm³ beim größten Eckradius). Entschieden: Tangente wie a und b. Dabei behoben: genau am Mund entschied der Vergleich Rampe = Halbachse über die Steigung (gemessen: Stirnfläche „senkrecht zur Wand“ bis 0,69 mm daneben); jetzt trägt `s.box.dr` die Steigung von innen.
 - **Radialhorn mit elliptischem Querschnitt** (2026-12-02 72de82d): Ein Versatz Punkt für Punkt entlang der Normalen wurde verworfen: wo die Wand enger gekrümmt ist als t (Mundwinkel bei steiler Aufweitung), überschlug sich die Außenfläche (1654 Dreieckspaare, Wand bis 0,4 mm, man sah durch die Front die Rückseite; Test auf Selbstdurchdringung).
 
 ## export (`docs/architektur/export.md`)

@@ -61,9 +61,14 @@ export function section(d) {
     if (Math.abs(r0 - r1) > 1e-12 * L || Math.abs(d0 - d1) > 1e-12) throw new Error(`Eckradius weicht bei z ${z} von boxRadius ab`);
   } });
   const pieceAt = z => { let i = 0; while (i + 1 < branches.length && z > cutsR[i + 1]) i++; return i; };
-  // hinter dem Mund mit der Tangente von innen verlängert wie a und b (boxRadius selbst hält r dort konstant: Befund, siehe Bericht)
+  // hinter dem Mund mit der Tangente von innen verlängert wie a und b (seit 2026-12-11 auch boxRadius; bis dahin hielt die App r dort konstant)
   const [rL, drL] = of(branches.at(-1), L);
   const R = z => z <= L ? of(branches[pieceAt(z)], z) : [rL + drL * (z - L), drL];
+  // ebenfalls gegen boxRadius, am Mund und so weit die Hülle die Innenwand verlängert (Mundabschluss unter Winkel: 2t + 2)
+  for (let k = 0; k <= 100; k++) {
+    const z = L + (2 * d.wall + 2) * k / 100, [r0, d0] = boxRadius(s, z, a(z), b(z), da(z), db(z)), [r1, d1] = R(z);
+    if (Math.abs(r0 - r1) > 1e-12 * L || Math.abs(d0 - d1) > 1e-12) throw new Error(`Eckradius weicht bei z ${z} (am oder hinter dem Mund) von boxRadius ab: ${r0}/${d0} gegen ${r1}/${d1}`);
+  }
   const breaks = [...new Set([...profileBreaks(h, L), ...profileBreaks(v, L)])].sort((x, y) => x - y);
   const r = z => R(z)[0], dr = z => R(z)[1];
   // Breite der Seiten: überall null → Seite entfällt; nur stellenweise null (außer am Throat) → nicht abgedeckt
