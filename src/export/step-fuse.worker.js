@@ -1,9 +1,10 @@
-// Web Worker: Körper im STEP vereinen (step-fuse.js). OpenCascade (ca. 23 MB Wasm) wird erst hier geladen, nur beim Export.
+// Web Worker: Körper im STEP vereinen (step-fuse.js) oder den STEP aus den Formeln bauen (brep/export.js). OpenCascade (ca. 23 MB Wasm) wird erst hier geladen, nur beim Export.
 // Das Wasm wird einmal übersetzt; step-fuse.js startet für jeden Abschnitt eine frische Instanz davon (eigener Speicher –
 // der Speicher einer Instanz wächst beim Vereinen vieler Rippen, bis WebAssembly abbricht).
 import initOC from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
 import { fuseStepBodies } from "./step-fuse.js";
+import { brepStep } from "../brep/export.js";
 
 let compiled = null;
 const wasmModule = () => (compiled ??= fetch(wasmUrl).then(r => r.arrayBuffer()).then(bytes => WebAssembly.compile(bytes)));
@@ -18,11 +19,13 @@ const openOC = async () => {
   });
 };
 
-self.onmessage = async ({ data: { step, fileName } }) => {
+// job "fuse": Körper im STEP vereinen; job "brep": STEP aus den Formeln bauen (src/brep/export.js)
+self.onmessage = async ({ data: { job = "fuse", step, design, fileName } }) => {
   try {
     self.postMessage({ progress: { phase: "load", done: 0, total: 0 } });
     await wasmModule();
-    self.postMessage({ result: await fuseStepBodies(openOC, step, fileName, progress => self.postMessage({ progress })) });
+    const progress = p => self.postMessage({ progress: p });
+    self.postMessage({ result: job === "brep" ? brepStep(await openOC(), design, fileName, progress) : await fuseStepBodies(openOC, step, fileName, progress) });
   } catch (error) {
     self.postMessage({ error: String(error?.message ?? error) });
   }

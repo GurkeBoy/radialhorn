@@ -109,6 +109,10 @@ export default function App() {
         : r.status === "opened" ? { kind: "ok", text: t("save.printOpened") }
         : { kind: "ok", text: t(r.status === "downloaded" ? "save.downloaded" : r.html ? "save.savedHtml" : "save.saved", { name: r.name }) };
       const n = conflictNote && r.status !== "cancelled" ? flange?.invalidHoles ?? 0 : 0;
+      // STEP: Weg des Körpers (aus den Formeln, aus dem Netz mit Grund, Rückfall nach Fehlschlag)
+      if (r.brep?.used) saved.text = `${saved.text} · ${t("export.brepUsed")}`;
+      if (r.brep?.why) saved.text = `${saved.text} · ${t("export.brepUncovered", { why: r.brep.why.map(k => t("export.brepWhy." + k)).join(", ") })}`;
+      if (r.brep?.failed) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.brepFailed", { msg: r.brep.failed })}`; }
       if (r.warning) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.fuseFailed", { msg: r.warning })}`; }
       setNotice(n > 0 ? {
         kind: "warn",
