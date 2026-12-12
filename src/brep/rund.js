@@ -4,23 +4,10 @@
  * rim.js bzw. Mundflansch, um die Hornachse gedreht. Ohne Wand das Luftvolumen mit der Mundkappe (Kugel um den Fokus) wie das Netz.
  *
  * Koordinaten wie die App: x Breite, h Höhe, z Hornachse (Throat bei z = 0); der Meridian liegt in der Ebene h = 0 (OpenCascade: y = 0).
- * Nicht abgedeckt (roundCovered): Throat-Flansch, runder Throat, gerundete Kanten, Rippen, Lamellen.
+ * Nicht abgedeckt (brepUncovered in export.js): Throat-Flansch, Rippen.
  */
 import { traktrixPoints, clothoidPoints } from "../horn-math.js";
 import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
-
-/**
- * Was am Entwurf (exportDesign) nicht aus den Formeln gebaut wird – leer: alles. Das Netz des runden Horns (bodies.js → round-mesh.js)
- * nimmt außer s, rt und t nur Throat-Flansch (mit Stützrippen) und Mantelrippen; runder Throat, Kanten, Übergang und Lamellen gibt es
- * beim runden Horn nicht.
- */
-export function roundUncovered(d) {
-  const why = [];
-  if (!d.s?.round) why.push("form");
-  if (d.flange) why.push("throatFlange");
-  if (d.wallRibs) why.push("ribs");
-  return why;
-}
 
 /**
  * Wand im Meridian vom Throat zum Mund: Traktrix und Übergang als B-Spline auf EPS_FORM an der Formel, Tangenten aus der Konstruktion

@@ -12,7 +12,8 @@ import initOC from "replicad-opencascadejs";
 import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
-import { buildRound, roundUncovered } from "./rund.js";
+import { buildRound } from "./rund.js";
+import { brepUncovered } from "./export.js";
 import { roundFormulaCheck, roundAirCheck } from "./pruefung.js";
 import { EPS_FORM } from "./formen.js";
 
@@ -53,7 +54,7 @@ const SHELL = [
 describe("Schale", () => {
   it.each(SHELL)("%s", (_, extra) => {
     const d = design({ showWandstaerke: true, ...extra });
-    expect(roundUncovered(d)).toEqual([]);
+    expect(brepUncovered(d)).toEqual([]);
     const r = roundFormulaCheck(kit, d, built(d));
     expect(r.innenSenkrecht).toBeLessThanOrEqual(EPS_FORM + CHECK_ERR);
     expect(r.aussenSenkrecht).toBeLessThanOrEqual(EPS_FORM + CHECK_ERR);
@@ -73,8 +74,9 @@ describe("Luftvolumen", () => {
 
 describe("nicht abgedeckt", () => {
   it("Throat-Flansch und Rippen werden gemeldet, andere Bauformen auch", () => {
-    expect(roundUncovered(design({ showWandstaerke: true, flangeOn: true }))).toContain("throatFlange");
-    expect(roundUncovered(design({ showWandstaerke: true, wallRibsOn: true }))).toContain("ribs");
-    expect(roundUncovered(design({ hornShape: "oval" }))).toContain("form");
+    expect(brepUncovered(design({ showWandstaerke: true, flangeOn: true }))).toContain("throatFlange");
+    expect(brepUncovered(design({ showWandstaerke: true, wallRibsOn: true }))).toContain("ribs");
+    expect(brepUncovered(design({ hornShape: "radial" }))).toContain("form");
+    expect(brepUncovered(design({ hornShape: "oval" }))).toEqual([]);
   });
 });

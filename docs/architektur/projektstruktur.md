@@ -57,11 +57,14 @@ src/
     FlanschSchnitt.jsx     — Schnittfläche des Throat-Flanschs (Draufsicht, Seitenriss; Kontur: flangeSectionOutline)
     WandSchnitt.jsx        — Schnittfläche der Schale (Wandstärke) in Draufsicht und Seitenriss
     Frequenzgang.jsx       — SPL und elektrische Impedanz über log f (Simulation), Phase zuschaltbar
-  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; zuerst rundes Horn): formen.js (Kurvenformeln:
+  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig): formen.js (Kurvenformeln:
                              Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
                              fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
-                             des runden Horns, roundUncovered), export.js (brepStep mit Sicherung, brepInput für den Worker),
-                             pruefung.js (Strahlprüfung gegen die Formel, nur Tests)
+                             des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
+                             an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
+                             Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), export.js (brepUncovered,
+                             buildBody, brepStep mit Sicherung, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die
+                             Formel, nur Tests)
   export/
     step-fuse.js           — Körper im STEP zu einem vereinen (OpenCascade-Wasm, reine Funktion fuseStepBodies(oc, step)); step-fuse.worker.js lädt das Wasm (nur beim Export) und vereint oder baut aus den Formeln (brep/), step-fuse-client.js startet den Worker
     bspline.js             — kubische B-Spline-Interpolation für DXF-SPLINEs

@@ -515,14 +515,14 @@ export function hornStep(design, meta) {
 }
 
 /**
- * STEP des Entwurfs. Rundes Horn ohne Throat-Flansch und Rippen: aus den Formeln gebaut (brep/, im Worker, mit Sicherung); sonst und wenn
+ * STEP des Entwurfs. Rundes, ovales und rechteckiges Horn ohne Throat-Flansch und Rippen: aus den Formeln gebaut (brep/, im Worker, mit Sicherung); sonst und wenn
  * das scheitert aus dem Netz (hornStep), mit Rippen wahlweise vereint.
  * @param design
  * @param onProgress  optional ({ phase: "build" | "load" | "brep" | "check" | "read" | "fuse" | "unify" | "write", done, total }):
  *              Fortschritt nach dem Speichern-Dialog
  * @param fuse  true: Rippen, Lamellen und Horn zu einem Körper vereinen (step-fuse.js, im Worker); schlägt das fehl, wird die Datei
  *              mit getrennten Körpern geschrieben und das Ergebnis trägt warning
- * @returns Ergebnis wie downloadFile, dazu brep: { used: true } (aus den Formeln), { why: [...] } (rund, aber nicht abgedeckt) oder
+ * @returns Ergebnis wie downloadFile, dazu brep: { used: true } (aus den Formeln), { why: [...] } (Bauform abgedeckt, der Entwurf nicht) oder
  *              { failed: Meldung } (aus den Formeln gescheitert, aus dem Netz gebaut); bei misslungener Vereinigung warning
  */
 export async function exportSTEP(design, { fuse = false, onProgress = () => {} } = {}) {
@@ -533,8 +533,8 @@ export async function exportSTEP(design, { fuse = false, onProgress = () => {} }
   const result = await downloadFile(async () => {
     onProgress({ phase: "build", done: 0, total: 0 });
     await new Promise(r => setTimeout(r, 0));   // Meldung zeichnen, bevor der Aufbau den Haupt-Thread belegt
-    if (s.round) {
-      const input = brepInput(design), why = brepUncovered(input);
+    const input = brepInput(design), why = brepUncovered(input);
+    if (!why.includes("form")) {
       if (why.length) brep = { why };
       else {
         try {

@@ -5,6 +5,9 @@
  */
 import { traktrixPoints, clothoidPoints } from "../horn-math.js";
 import { LS_APP, mouthEdgeOuter } from "./formen.js";
+import { grid } from "./huelle.js";
+
+const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 
 /** Hüllkurve nach außen: zu jedem z der größte Wert q.u + √(t² − (z − q.z)²) über die Punkte q = [u, z] eines dichten Polygonzugs. */
 export const envelope = (pts, t) => z => {
@@ -135,5 +138,86 @@ export function roundAirCheck(kit, d, body) {
       if (inWall) r.wand = Math.max(r.wand, dev); else r.kappe = Math.max(r.kappe, dev);
     }
   }
+  return r;
+}
+
+// ── Oval und rechteckig (huelle.js) ──
+
+const QUADS = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+const quad = (p, q) => [p[0] * q[0], p[1] * q[1], p[2]];
+
+/**
+ * Normalenstrahlen je Stück (innen auf der Formelwand, außen genau t weiter, nur wo das Stück P → O stehen bleibt) und Mundstrahlen in
+ * der Wand gegen die Stirnfläche aus der Formel; alle Strahlen in einem Boolean.
+ *
+ * Jeder Prüfpunkt in einem Viertel, reihum (alle vier kommen vor, die Spiegelung ist mitgeprüft): ein Strahl kostet gegen die großen
+ * Spline-Flächen ≈ 0,2–0,45 s (gemessen 2026-12-11; mit allen vier Vierteln je Punkt rechteckig ≈ 7 min je Fall).
+ */
+export function hullFormulaCheck(F, d, body, w) {
+  const { wall: t, mouthFlange: mf } = d, L = w.L, rays = [];
+  const r = { strahlen: 0, innen: 0, aussen: 0, mundStrahlen: 0, mund: 0, mundSenkrecht: 0 };
+  let i = 0;
+  const zFlange = mf ? mf.z0 : Infinity;
+  for (const pt of w.patches) for (const u of grid(1, L, 24)) for (const v of grid(0, 1, 6)) {
+    const p = pt.P(u, v), n = pt.N(u, v), o = pt.O(u, v);
+    if (o[2] < 0.5 || Math.max(p[2], o[2]) > zFlange - 0.5) continue;
+    if (!mf && (w.side(p).h > -0.5 || w.side(o).h > -0.5)) continue;
+    const q = QUADS[i++ % 4];
+    rays.push({ ray: [quad(add(p, n, -2), q), quad(add(o, n, 2), q)], what: `Normalenstrahl ${pt.name} u ${u.toFixed(1)}, v ${v.toFixed(2)}`,
+      take: sg => { r.strahlen++; r.innen = Math.max(r.innen, Math.abs(sg[0] - 2)); r.aussen = Math.max(r.aussen, Math.abs(sg[1] - 2 - t)); } });
+  }
+  if (!mf) for (const pt of w.patches) for (const fr of [0.02, 0.1, 0.3, 0.5, 0.7, 0.9, 0.98]) for (const v of grid(0, 1, 6)) {
+    // Kurve C(u) = P + f·t·N in der Wand, Stelle u* auf der Stirnfläche, gerader Strahl entlang der Tangente dort
+    const C = u => add(pt.P(u, v), pt.N(u, v), fr * t);
+    const h = u => w.side(C(u)).h;
+    let u1 = L + 2 * t + 2, u0 = u1;
+    while (h(u0) > 0 && u0 > 1) u0 -= 2;
+    for (let it = 0; it < 60; it++) { const um = (u0 + u1) / 2; if (h(um) > 0) u1 = um; else u0 = um; }
+    const us = (u0 + u1) / 2, X = C(us), X1 = C(us + 1e-4), X0 = C(us - 1e-4), dl = Math.hypot(X1[0] - X0[0], X1[1] - X0[1], X1[2] - X0[2]);
+    const dir = [0, 1, 2].map(k => (X1[k] - X0[k]) / dl), at = sv => add(X, dir, sv);
+    let a0 = -3, a1 = 3;
+    for (let it = 0; it < 60; it++) { const m = (a0 + a1) / 2; if (w.side(at(m)).h > 0) a1 = m; else a0 = m; }
+    const sx = (a0 + a1) / 2;
+    const q = QUADS[i++ % 4];
+    rays.push({ ray: [quad(at(-5), q), quad(at(20), q)], what: `Mundstrahl ${pt.name} f ${fr}, v ${v.toFixed(2)}`, take: sg => {
+      const sd = w.side(quad(at(sg[1] - 5), q));
+      r.mundStrahlen++; r.mund = Math.max(r.mund, Math.abs(sg[1] - 5 - sx)); r.mundSenkrecht = Math.max(r.mundSenkrecht, Math.abs(sd.h) * sd.cos);
+    } });
+  }
+  const hits = F.rayHitsMany(body, rays.map(x => x.ray));
+  rays.forEach((x, k) => {
+    if (hits[k].length !== 1) throw new Error(`Formelprüfung: ${x.what} trifft ${hits[k].length} Wandstücke`);
+    x.take(hits[k][0]);
+  });
+  return r;
+}
+
+/**
+ * Luftvolumen oval/rechteckig: Normalenstrahlen durch die Innenwand (von 2 mm innen nach 2 mm außen) – der Strahl muss genau 2 mm im Körper
+ * laufen; die Deckel am Throat und am Mund sind eben und exakt. u mit Abstand zu den Deckeln (der Strahl kippt um höchstens 2 mm in z).
+ * Weniger Strahlen als bei der Schale, je Strahl reihum ein Viertel: ein Strahl kostet gegen die großen Spline-Flächen ≈ 0,45 s (gemessen
+ * 2026-12-11, rechteckig, Common wie Section, linear in der Zahl), und die Innenflächen kommen aus derselben Rechnung wie bei der Schale
+ * (surface(fit)), die hullFormulaCheck dicht prüft; neu am Luftkörper sind Deckel und Nähen. Deckel: Strahlen entlang der Achse durch
+ * Throat (z = 0) und Mund (z = L) an Punkten innerhalb des Querschnitts (Randpunkt zur Achse gezogen; die Querschnitte sind konvex).
+ */
+export function hullAirCheck(F, sec, body) {
+  const rays = [], r = { strahlen: 0, wand: 0, deckelStrahlen: 0, deckel: 0 };
+  let i = 0;
+  for (const pt of sec.patches) for (const u of grid(3, sec.L - 3, 6)) for (const v of grid(0, 1, 2)) {
+    const p = pt.P(u, v), n = pt.N(u, v), q = QUADS[i++ % 4];
+    rays.push({ ray: [quad(add(p, n, -2), q), quad(add(p, n, 2), q)], what: `Normalenstrahl ${pt.name} u ${u.toFixed(1)}, v ${v.toFixed(2)}`,
+      take: sg => { r.strahlen++; r.wand = Math.max(r.wand, Math.abs(sg[0]), Math.abs(sg[1] - 2)); } });
+  }
+  // Deckel: Strahl von z − 2 nach z + 2; am Throat liegt [2, 4] im Körper, am Mund [0, 2]
+  for (const [z, inside] of [[0, [2, 4]], [sec.L, [0, 2]]]) for (const pt of sec.patches) for (const v of grid(0, 1, 2)) for (const f of [0.2, 0.6, 0.95]) {
+    const p = pt.P(z, v), q = QUADS[i++ % 4], A = [p[0] * f, p[1] * f, z - 2];
+    rays.push({ ray: [quad(A, q), quad([A[0], A[1], z + 2], q)], what: `Deckelstrahl z ${z}, ${pt.name} v ${v}, f ${f}`,
+      take: sg => { r.deckelStrahlen++; r.deckel = Math.max(r.deckel, Math.abs(sg[0] - inside[0]), Math.abs(sg[1] - inside[1])); } });
+  }
+  const hits = F.rayHitsMany(body, rays.map(x => x.ray));
+  rays.forEach((x, k) => {
+    if (hits[k].length !== 1) throw new Error(`Formelprüfung Luft: ${x.what} trifft ${hits[k].length} Stücke`);
+    x.take(hits[k][0]);
+  });
   return r;
 }
