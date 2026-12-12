@@ -5,7 +5,7 @@
 // Aufbau in zwei Stufen:
 // 1. resolveWallRibs (Draufsicht, ohne Netz; im Geometrie-Kern): die Wege der Rippen als [[x, z], …], die Zylinder und die
 //    „Wirte“ (Rippen, entlang derer Abzweige und Zylinder liegen).
-//    - Längsrippen folgen wie die Lamellen den Wellenfronten: Anteil f am Halbwinkel θ der Wellenfront, Punkt bei ψ = f·θ –
+//    - Längsrippen folgen den Wellenfronten: Anteil f am Halbwinkel θ der Wellenfront, Punkt bei ψ = f·θ (die Lamellen sind seit 2026-12 Schallstrahlen) –
 //      im geraden Bereich Strahlen vom Fokus, im Traktrix-Eingang gekrümmt vom Throat her. Mit Aufteilen läuft jede Rippe bis
 //      zur Stelle zs und teilt sich dort in k Rippen; jede neue gleitet über die Übergangslänge (glatt, ohne Knick) auf
 //      ihren eigenen Anteil. n Rippen, k-fach geteilt: n·k Rippen, gleichmäßig verteilt wie n·k Lamellen.

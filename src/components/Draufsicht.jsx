@@ -249,8 +249,8 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
         <text x={cx} y={fy + angleR * 0.5} textAnchor="middle" fontSize="9" fill={COLOR.dim} fontFamily={FONT}>{s.openingAngle}°</text>
         </>}
 
-        {/* Kanalwinkel am Ende der Lamellen: der Winkel, in dem sich ein Kanal dort öffnet (2θ/(n + 1) der Wellenfront bei zEnd – am Mund
-            und im geraden Bereich der Sektorwinkel, im Traktrix-Eingang kleiner). Winkelmaß um den Mittelpunkt dieser Wellenfront
+        {/* Kanalwinkel am Ende der Lamellen: der Winkel, in dem sich ein Kanal dort öffnet (zwischen den Lamellenwinkeln auf der Wellenfront
+            bei zEnd, vanes.endAngles – am Mund und im geraden Bereich der gleiche Sektorwinkel, im Eingang kleiner und an der Achse am kleinsten). Winkelmaß um den Mittelpunkt dieser Wellenfront
             (am Mund der Fokus), Hilfslinien radial entlang der Lamellenenden. Bemaßungsregeln: Bogen 18 px hinter dem äußersten Punkt
             (am Mund hinter der Wandstärke, sonst hinter den Lamellenenden), Hilfslinien gestrichelt (3 3, 0,35) von 2 px hinter dem Ende
             der Lamelle bis 2 px über den Bogen, Betrag 8 px außen am Bogen, parallel zur Maßlinie, alles in der Farbe der Lamellen. Am Mund
@@ -258,13 +258,13 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
             davor (mit mindestens zwei Lamellen) ein Sektor zwischen zwei Lamellen. */}
         {vanes?.ok && (() => {
           const { zCenter, radius, halfAngle: th } = vanes.endWave, atMouth = vanes.zEnd >= s.zApex - 1e-6;
-          const vx = cx, vy = toY(zCenter), R = radius * scale, d = vanes.endAngle;
+          const vx = cx, vy = toY(zCenter), R = radius * scale, G = [...vanes.endAngles].reverse();   // von der Wand (θ) zur Gegenwand
           const [oxE, oyE] = shellOuter ? [toX(shellOuter[shellOuter.length - 1][0]), toY(shellOuter[shellOuter.length - 1][1])] : [mRx, mY];
           const r = (atMouth ? Math.max(R, Math.hypot(oxE - vx, oyE - vy)) : R) + DIM_FIRST;
           const cross = Math.asin(Math.min(1, Math.sin(th) * R / r)) - 0.02, axis = Math.acos(r / (r + 2)) + 0.02;
           let k = atMouth ? 0 : Math.min(1, vanes.count - 1);
-          if (atMouth) for (let i = 0; i <= vanes.count; i++) if (th - i * d <= cross && th - (i + 1) * d >= axis) { k = i; break; }
-          const hi = th - k * d, lo = hi - d, mid = (hi + lo) / 2;
+          if (atMouth) for (let i = 0; i <= vanes.count; i++) if (G[i] <= cross && G[i + 1] >= axis) { k = i; break; }
+          const hi = G[k], lo = G[k + 1], d = hi - lo, mid = (hi + lo) / 2;
           const pt = (ang, rr) => [vx + rr * Math.sin(ang), vy + rr * Math.cos(ang)];
           const [tx, ty] = pt(mid, r + 8), [ax, ay] = pt(hi, r), [bx, by] = pt(lo, r);
           const ext = ang => { const [x0, y0] = pt(ang, R + 2), [x1, y1] = pt(ang, r + 2); return <line key={ang} x1={x0} y1={y0} x2={x1} y2={y1} stroke={COLOR.lamelle} strokeWidth="0.35" strokeDasharray="3 3" />; };
@@ -272,7 +272,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
           // gegenüberliegenden Seite. Maßlinie parallel zur Sehne, 18 px
           // hinter dem äußersten Punkt (wie der Winkelbogen), Hilfslinien/Text von DimAligned; Wand statt Lamelle als Begrenzung ohne Dickenabzug
           const kc = k, edge = j => (j === 0 || j === vanes.count + 1 ? 0 : (vanes.thickness * scale) / 2);
-          const pa = pt(-(th - kc * d), R), pb = pt(-(th - (kc + 1) * d), R);
+          const pa = pt(-G[kc], R), pb = pt(-G[kc + 1], R);
           const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), u = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len];
           let q1 = [pa[0] + u[0] * edge(kc), pa[1] + u[1] * edge(kc)], q2 = [pb[0] - u[0] * edge(kc + 1), pb[1] - u[1] * edge(kc + 1)];
           const mx = (pa[0] + pb[0]) / 2 - vx, my = (pa[1] + pb[1]) / 2 - vy;

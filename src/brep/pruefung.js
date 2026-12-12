@@ -371,9 +371,13 @@ export function radialAirCheck(kit, d, body, dense = true) {
 
 // ── Lamellen (lamellen.js) ──
 
+const TRACE_STEPS = 16000;   // Schritte der Strahlverfolgung in vaneReference (Fehler ∝ Schritt²)
+
 /**
- * Mittellinien der Lamellen als Referenz, unabhängig vom Aufbau (lamellen.js): Punkt auf der Wellenfront der App (wavefrontAtAxis: Traktrix
- * und gerade Wand geschlossen) beim Winkel f·θ. Im Übergang (Klothoide, Bogen) interpoliert wavefrontAtAxis linear in einer Tabelle mit 400
+ * Mittellinien der Lamellen als Referenz, unabhängig vom Aufbau (lamellen.js) und von der Formel (rayAngle): der Schallstrahl, geometrisch
+ * verfolgt – vom Beginn der geraden Wand (zJ, dort beim Winkel f·α) rückwärts, Schritt für Schritt entlang des Radius der Wellenfront bis zum
+ * nächsten Bogen (Mittelpunktregel, TRACE_STEPS Schritte: Lage ≈ 2·10⁻⁸ mm), dazwischen der Winkel linear. Wellenfronten der App
+ * (wavefrontAtAxis: Traktrix und gerade Wand geschlossen); im Übergang (Klothoide, Bogen) interpoliert wavefrontAtAxis linear in einer Tabelle mit 400
  * Punkten (Lage bis ≈ 10⁻⁴ mm daneben) – dort die Wellenfronten aus clothoidPoints (20 000 Punkte der App) mit der Tangente aus den
  * Nachbarpunkten. Am Throat (atThroat) bis z = 0 entlang der Tangente verlängert.
  * @returns { vanes: [{ f, C(zA), zS, zE, atThroat, atMouth, tg(zA), sigmaAt(zA), zAt(σ), L, width(σ), ext }], free, outerChannel }
@@ -388,13 +392,45 @@ function vaneReference(d) {
   const front = zA => {
     const w = wavefrontAtAxis(s, zA);
     if (w.part !== "klothoide" || fronts.length < 2) return { R: w.radius, zc: w.zCenter, th: w.halfAngle };
+    // hinter dem letzten Tabellenpunkt (die Tabelle endet einen Punkt vor dem Ende der Klothoide): vom Ende her, nicht vom Anfang
     let k = fronts.findIndex(q => q.zA >= zA);
+    if (k < 0) k = fronts.length - 1;
     k = Math.min(Math.max(k, 1), fronts.length - 1);
     const p = fronts[k - 1], q = fronts[k], u = (zA - p.zA) / (q.zA - p.zA);
     return { R: p.R + u * (q.R - p.R), zc: p.zc + u * (q.zc - p.zc), th: p.th + u * (q.th - p.th) };
   };
+  // Schallstrahlen: Wellenfronten auf dem Gitter (halbe Schritte) einmal, je Lamelle der Winkel ψ an den ganzen Schritten
+  const zT = wavefrontAtAxis(s, -Infinity).zAxis;
+  let lo = zT, hi = s.zApex;
+  for (let k = 0; k < 80; k++) { const m = (lo + hi) / 2; wavefrontAtAxis(s, m).part === "linear" ? (hi = m) : (lo = m); }
+  const zJ = hi, K = TRACE_STEPS, curved = zJ > zT + 1e-9;
+  const grid = curved ? Array.from({ length: 2 * K + 1 }, (_, k) => front(zJ + (zT - zJ) * k / (2 * K))) : [];
+  const meet = (P, u, w) => {   // P + t·u auf dem Bogen w (u zeigt zum Mittelpunkt, der nähere Schnitt)
+    const dd = [P[0], P[1] - w.zc], b = dd[0] * u[0] + dd[1] * u[1], c = dd[0] * dd[0] + dd[1] * dd[1] - w.R * w.R, tt = -b - Math.sqrt(b * b - c);
+    return [P[0] + tt * u[0], P[1] + tt * u[1]];
+  };
+  const toCenter = (P, w) => { const q = [-P[0], w.zc - P[1]], l = Math.hypot(q[0], q[1]); return [q[0] / l, q[1] / l]; };
+  const trace = f => {
+    const psi = new Float64Array(K + 1);
+    if (!curved) return psi;
+    let w = grid[0], P = [w.R * Math.sin(f * s.alpha2), w.zc + w.R * Math.cos(f * s.alpha2)];
+    psi[0] = f * s.alpha2;
+    for (let k = 1; k <= K; k++) {
+      const wa = grid[2 * k - 1], wb = grid[2 * k], M = meet(P, toCenter(P, w), wa);
+      P = meet(P, toCenter(M, wa), wb);
+      w = wb;
+      psi[k] = Math.atan2(P[0], P[1] - w.zc);
+    }
+    return psi;
+  };
   const vanes = v.fractions.map((f, i) => {
-    const C = zA => { const w = front(zA); return [w.R * Math.sin(f * w.th), w.zc + w.R * Math.cos(f * w.th)]; };
+    const psi = trace(f);
+    const C = zA => {
+      const w = front(zA);
+      if (!curved || zA >= zJ) return [w.R * Math.sin(f * w.th), w.zc + w.R * Math.cos(f * w.th)];   // gerader Bereich: θ = α
+      const x = Math.min(K, Math.max(0, (zJ - zA) / (zJ - zT) * K)), k = Math.min(K - 1, Math.floor(x)), a = psi[k] + (psi[k + 1] - psi[k]) * (x - k);
+      return [w.R * Math.sin(a), w.zc + w.R * Math.cos(a)];
+    };
     const tg = zA => { const a = C(zA - 1e-4), b = C(zA + 1e-4), l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
     const zS = v.starts[i], zE = v.zEnd, atThroat = v.atThroat && v.stages[i] === 0, atMouth = Math.abs(zE - s.zApex) < 1e-9;
     const zs = Array.from({ length: M + 1 }, (_, k) => zS + (zE - zS) * k / M), pts = zs.map(C);

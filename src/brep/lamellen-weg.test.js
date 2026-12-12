@@ -1,6 +1,6 @@
 /**
  * Weg der Lamellen aus den Formeln (lamellen.js: vanePaths, ohne OpenCascade): die Punkte der App (resolveVanes, aus wavefrontAtAxis –
- * in Traktrix und gerader Wand geschlossen) liegen auf dem Weg; Knick am Beginn der geraden Wand genau dort, wo die Wand gekrümmt endet.
+ * in Traktrix und gerader Wand geschlossen) liegen auf dem Weg; die Richtung ist überall stetig, auch wo die Wandkrümmung springt.
  */
 import { describe, it, expect } from "vitest";
 import { DESIGN_DEFAULTS } from "../project.js";
@@ -40,10 +40,29 @@ describe("Weg der Lamellen", () => {
     expect(worst).toBeLessThan(1e-9);
   });
 
-  it("Knick nur, wo die Wand gekrümmt in die Gerade läuft und f ≠ 0", () => {
-    const kinks = p => vanePaths(design(p)).map(v => v.pieces.some(x => x.kink));
-    expect(kinks({})).toEqual([true, false, true]);                                       // Traktrix endet mit Krümmung
-    expect(kinks({ clothoidOn: true, clothoidLength: 150 })).toEqual([false, false, false]);   // Klothoide endet mit Krümmung 0
-    expect(kinks({ vaneStart: 150 })).toEqual([false, false, false]);                      // ganz im geraden Bereich
+  // Schallstrahl: am Übergang zur geraden Wand dieselbe Richtung (Radius vom Fokus), auch wo die Wand mit Krümmung endet (Traktrix ohne
+  // Übergang, Kreisbogen) – mit festen Anteilen f·θ sprang sie dort um bis zu 7,2°; ebenso zwischen Traktrix und Übergang
+  it.each([["Traktrix", {}], ["Kreisbogen", { arcOn: true, arcRadius: 120 }], ["Klothoide", { clothoidOn: true, clothoidLength: 150 }]])("%s: Richtung stetig zwischen den Abschnitten", (_, p) => {
+    // Richtung der Kurve aus ihren Punkten (einseitige Differenz, Fehler ≈ h·Krümmung), nicht aus dC – die analytische Ableitung wird
+    // daran mitgeprüft
+    const unitOf = v => { const l = Math.hypot(...v); return [v[0] / l, v[1] / l]; }, h = 1e-6;
+    const tangent = (q, end) => {
+      if (q.kind === "line") return unitOf([q.B[0] - q.A[0], q.B[1] - q.A[1]]);
+      const u = end ? q.u1 : q.u0, a = q.C(end ? u - h : u), b = q.C(end ? u : u + h), fd = unitOf([b[0] - a[0], b[1] - a[1]]), an = unitOf(q.dC(u));
+      expect(Math.hypot(fd[0] - an[0], fd[1] - an[1])).toBeLessThan(1e-5);
+      return fd;
+    };
+    const angle = (a, b) => Math.abs(Math.asin(a[0] * b[1] - a[1] * b[0]));
+    // Mit Übergang ist das Traktrix-Stück der Wand nur ≈ 1e-7 mm lang (Befund, docs/architektur/export.md): solche Stücke tragen keine
+    // Richtung, verglichen wird über sie hinweg
+    let joints = 0;
+    for (const v of vanePaths(design(p))) {
+      const ps = v.pieces.filter(q => q.s1 - q.s0 > 1e-3);
+      for (let k = 1; k < ps.length; k++) {
+        expect(angle(tangent(ps[k - 1], true), tangent(ps[k], false))).toBeLessThan(1e-5);
+        joints++;
+      }
+    }
+    expect(joints).toBeGreaterThan(0);
   });
 });

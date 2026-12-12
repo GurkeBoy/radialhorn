@@ -800,6 +800,21 @@ export function wavefrontAtAxis(s, zAxis) {
   return wavefrontAt(s, hi, clothoid);
 }
 
+/**
+ * Winkel ψ (vom Mittelpunkt der Wellenfront, gegen die Achse), unter dem der Schallstrahl mit dem Anteil f die Wellenfront mit dem
+ * Halbwinkel θ kreuzt. Ein Schallstrahl kreuzt jede Wellenfront senkrecht, seine Tangente ist also ihr Radius. Wandert der
+ * Mittelpunkt um dz_c, ändert sich ψ um −sin ψ·dz_c/R, d. h. ln tan(ψ/2) ändert sich für alle Strahlen um denselben Betrag. Die Wand ist
+ * selbst ein solcher Strahl (die Wellenfront trifft sie senkrecht, ψ = θ). Daraus geschlossen, für jede Wandform:
+ * tan(ψ/2) = tan(f·α/2) · tan(θ/2) / tan(α/2). Bezug ist der gerade Bereich (θ = α, Bögen um den Fokus): dort und am Mund ist ψ = f·α, die
+ * Strahlen teilen die Wellenfront gleich. Im Eingang (θ < α) teilen sie sie ungleich, innen schmaler. In der reinen Traktrix (Radius r0
+ * fest) ist jeder Strahl die Wand-Traktrix, um −r0·ln(tan(f·α/2)/tan(α/2)) zum Mund verschoben.
+ */
+export function rayAngle(s, f, halfAngle) {
+  const a = s.alpha2;
+  if (f === 0) return 0;
+  return 2 * Math.atan(Math.tan(f * a / 2) * Math.tan(halfAngle / 2) / Math.tan(a / 2));
+}
+
 // Wellenfronten des Eingangs (Mittelpunkt, Radius) als Tabelle je Lösung, für heightPosition
 const entranceFronts = new WeakMap();
 const FRONTS = 800;
