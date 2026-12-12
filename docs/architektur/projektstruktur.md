@@ -34,6 +34,7 @@ src/
   wall-ribs.js             — Wandrippen auf Deckel und Boden (Radialhorn): Wege (resolveWallRibs: Längs-, Quer-, Abzweigrippen, Zylinder), Körper (wallRibBodies), Umrisse für Zeichnung/DXF/PDF (wallRibOutlines), Prüfung der Knoten (checkRibNodes)
   mantle-ribs.js          — Wandrippen der übrigen Bauformen (Oval, Rechteck, Rund, Radial-Ellipse) auf dem Mantel: Längsrippen unter Winkeln, Ringe (Wellenfront/eben), Zylinder an Kreuzungen (resolveMantleRibs, mantleRibBodies, mantleRibSpec, checkMantleLong, spreadMantleLong, rayIndex); Mantel je Bauform: ovalMantle (oval-mesh.js), roundMantle (round-mesh.js), ellipseMantle (ellipse-mesh.js)
   flank-ribs.js           — seitliche Wandrippen (Seitenwände, beide Seiten): Längsrippen hochkant auf einem Anteil der Wandhöhe, Querrippen mit Eckbogen am freien Ende, eigene Rampen und Zylinder an Kreuzungen (resolveFlankRibs, flankRibBodies, flankOutlines); Achsenstellen der Querrippen (crossAxes); den Ring der verbundenen Deckel-Querrippen baut wall-ribs.js (ringOf)
+  flange-round.js          — Randverrundung der Throat-Flanschplatte: wirksamer Radius (flangeRounds), auch für den STEP-Bau aus den Formeln
   flange-ribs.js           — Stützrippen am Flansch: Schnitt mit dem Außenkörper, ein geschlossener Körper je Rippe, Überlapp für das Volumen
   wall-advice.js           — Wandstärke-Empfehlung: Plattenmechanik (Kasten mit starren Ecken), Werkstoffe, Ampel; rein funktional
   theme.js                 — Farben (UI, COLOR), Schrift, SVG-Stile, Raumecken-Strichmuster, GLOBAL_CSS
@@ -57,13 +58,13 @@ src/
     FlanschSchnitt.jsx     — Schnittfläche des Throat-Flanschs (Draufsicht, Seitenriss; Kontur: flangeSectionOutline)
     WandSchnitt.jsx        — Schnittfläche der Schale (Wandstärke) in Draufsicht und Seitenriss
     Frequenzgang.jsx       — SPL und elektrische Impedanz über log f (Simulation), Phase zuschaltbar
-  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn): formen.js (Kurvenformeln:
+  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch): formen.js (Kurvenformeln:
                              Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
                              fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
                              des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
                              an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
                              Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
-                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), export.js (brepUncovered, buildBody, brepStep mit
+                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), flansch.js (Throat-Flansch, alle Bauformen), export.js (brepUncovered, buildBody, brepStep mit
                              Sicherung, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
                              dünn im Export – formCheck)
   export/

@@ -7,6 +7,7 @@ import { traktrixPoints, clothoidPoints } from "../horn-math.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
+import { flangeRim } from "./flansch.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -54,6 +55,23 @@ function hits(kit, body, a, b, k) {
     return [Math.min(...v), Math.max(...v)];
   }).sort((x, y) => x[0] - y[0]);
 }
+
+/** Abschnitte [s0, s1] des Körpers auf der Strecke A → B, in mm ab A (beliebige Richtung). */
+function along3(kit, body, A, Bp) {
+  const { oc } = kit, len = Math.hypot(Bp[0] - A[0], Bp[1] - A[1], Bp[2] - A[2]), dir = [0, 1, 2].map(k => (Bp[k] - A[k]) / len);
+  const e = new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Pnt(...A), new oc.gp_Pnt(...Bp)).Edge();
+  return kit.parts(kit.common(e, body), "TopAbs_EDGE").map(x => {
+    const ad = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(x));
+    const s = [ad.FirstParameter(), ad.LastParameter()].map(u => { const q = ad.Value(u); return (q.X() - A[0]) * dir[0] + (q.Y() - A[1]) * dir[1] + (q.Z() - A[2]) * dir[2]; });
+    return [Math.min(...s), Math.max(...s)];
+  }).sort((x, y) => x[0] - y[0]);
+}
+/**
+ * Lage eines Wandstrahls zum Throat-Flansch (Dicke th, 0 ohne Flansch): "wand" darüber, "platte" darin (Wand und Platte sind ein Stück:
+ * nur die Innenseite gegen die Formel, der Strahl endet kurz hinter der Außenwand im Material), "aus" nahe der Ebene z = th (dort ist die
+ * Außenseite weder Wand noch Platte eindeutig).
+ */
+const plateZone = (th, ...zs) => !(th > 0) || Math.min(...zs) > th + 0.5 ? "wand" : Math.max(...zs) < th - 0.5 && Math.min(...zs) > 0.5 ? "platte" : "aus";
 
 /**
  * Mundabschluss gegen rim.js: Strahlen parallel zur geraden Wand im Abstand f·t (f 0,02 … 0,98) von der Innenwand, ringsum; jeder läuft
@@ -106,15 +124,21 @@ export function roundFormulaCheck(kit, d, body, dense = true) {
   // Abstand senkrecht zur Wand = Abstand entlang des Strahls · |Normale·Strahl| = Δx / √(1 + (dx/dz)²)
   const cosOf = (f, z) => 1 / Math.hypot(1, (f(z + 0.05) - f(z - 0.05)) / 0.1);
   const nz = pick(dense, 15, 5);
+  const th = d.flange?.thickness ?? 0;
+  r.platteAnschluss = 0;
   for (let i = 0; i <= nz; i++) {
-    const z = 0.5 + (zMax - 0.5) * i / nz;
+    const z = 0.5 + (zMax - 0.5) * i / nz, zone = plateZone(th, z);
+    if (zone === "aus") continue;
+    const end = zone === "platte" ? xOut(z) + 1 : 10000;
     for (const k of [0, 1]) {
-      const segs = hits(kit, body, [0, 0, z], k ? [0, 10000, z] : [10000, 0, z], k);
+      const segs = hits(kit, body, [0, 0, z], k ? [0, end, z] : [end, 0, z], k);
       if (segs.length !== 1) throw new Error(`Formelprüfung: Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
-      const di = Math.abs(segs[0][0] - xIn(z)), da = Math.abs(segs[0][1] - xOut(z));
+      const di = Math.abs(segs[0][0] - xIn(z));
       r.strahlen++;
-      r.innen = Math.max(r.innen, di); r.aussen = Math.max(r.aussen, da);
-      r.innenSenkrecht = Math.max(r.innenSenkrecht, di * cosOf(xIn, z)); r.aussenSenkrecht = Math.max(r.aussenSenkrecht, da * cosOf(xOut, z));
+      r.innen = Math.max(r.innen, di); r.innenSenkrecht = Math.max(r.innenSenkrecht, di * cosOf(xIn, z));
+      if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(segs[0][1] - end)); continue; }
+      const da = Math.abs(segs[0][1] - xOut(z));
+      r.aussen = Math.max(r.aussen, da); r.aussenSenkrecht = Math.max(r.aussenSenkrecht, da * cosOf(xOut, z));
     }
   }
   if (!d.mouthFlange && straight) Object.assign(r, dense ? mouthCheck(kit, body, M, Tw, mouthEdgeOuter(s, M, Sw, t), a, t)
@@ -163,16 +187,18 @@ const quad = (p, q) => [p[0] * q[0], p[1] * q[1], p[2]];
  */
 export function hullFormulaCheck(F, d, body, w, dense = true) {
   const { wall: t, mouthFlange: mf } = d, L = w.L, rays = [];
-  const r = { strahlen: 0, innen: 0, aussen: 0, mundStrahlen: 0, mund: 0, mundSenkrecht: 0 };
+  const r = { strahlen: 0, innen: 0, aussen: 0, mundStrahlen: 0, mund: 0, mundSenkrecht: 0, platteAnschluss: 0 };
   let i = 0;
-  const zFlange = mf ? mf.z0 : Infinity;
+  const zFlange = mf ? mf.z0 : Infinity, th = d.flange?.thickness ?? 0;
   for (const pt of w.patches) for (const u of grid(1, L, pick(dense, 24, 4))) for (const v of pick(dense, grid(0, 1, 6), [0.5])) {
-    const p = pt.P(u, v), n = pt.N(u, v), o = pt.O(u, v);
-    if (o[2] < 0.5 || Math.max(p[2], o[2]) > zFlange - 0.5) continue;
+    const p = pt.P(u, v), n = pt.N(u, v), o = pt.O(u, v), zone = plateZone(th, p[2], o[2], add(o, n, 2)[2]);
+    if (o[2] < 0.5 || Math.max(p[2], o[2]) > zFlange - 0.5 || zone === "aus") continue;
     if (!mf && (w.side(p).h > -0.5 || w.side(o).h > -0.5)) continue;
     const q = QUADS[i++ % 4];
+    // in der Platte endet der Strahl (2 mm hinter der Außenwand) im Material
     rays.push({ ray: [quad(add(p, n, -2), q), quad(add(o, n, 2), q)], what: `Normalenstrahl ${pt.name} u ${u.toFixed(1)}, v ${v.toFixed(2)}`,
-      take: sg => { r.strahlen++; r.innen = Math.max(r.innen, Math.abs(sg[0] - 2)); r.aussen = Math.max(r.aussen, Math.abs(sg[1] - 2 - t)); } });
+      take: sg => { r.strahlen++; r.innen = Math.max(r.innen, Math.abs(sg[0] - 2));
+        if (zone === "platte") r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(sg[1] - 4 - t)); else r.aussen = Math.max(r.aussen, Math.abs(sg[1] - 2 - t)); } });
   }
   if (!mf) for (const pt of w.patches) for (const fr of pick(dense, MOUTH_F, [0.5])) for (const v of pick(dense, grid(0, 1, 6), [0.5])) {
     // Kurve C(u) = P + f·t·N in der Wand, Stelle u* auf der Stirnfläche, gerader Strahl entlang der Tangente dort
@@ -266,30 +292,37 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   const side = Array.from({ length: N + 1 }, (_, i) => { const z = -2 * t + (s.zApex + 2 * t) * i / N; return [hp(z), z]; });
   const hOut = envelope(side, t);
   const { plan, T, M, a } = radialPlan(d, 2 * t), xIn = along(plan), xOut = envelope(plan, t);
-  const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0 };
+  const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0, platteAnschluss: 0 };
+  const th = d.flange?.thickness ?? 0;
   // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
   // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
   const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4);
   for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
     const z = s.zMouth * i / nv, x = f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
-    if (z >= zF && rr > s.arcR - t) continue;
-    const segs = hits(kit, body, [x, -B, z], [x, B, z], 1).filter(([lo]) => lo > 0);
+    const zone = plateZone(th, z);
+    if (z >= zF && rr > s.arcR - t || zone === "aus") continue;
+    const expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t), end = zone === "platte" ? expOut + 1 : B;
+    const segs = hits(kit, body, [x, zone === "platte" ? 0 : -B, z], [x, end, z], 1).filter(([lo]) => lo > 0);
     if (segs.length !== 1) throw new Error(`Formelprüfung: senkrechter Strahl bei x ${x.toFixed(1)}, z ${z.toFixed(1)} trifft oben ${segs.length} Wandstücke`);
-    const [lo, hi] = segs[0], expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t);
-    r.senkrecht++; r.hInnen = Math.max(r.hInnen, Math.abs(lo - expIn)); r.hAussen = Math.max(r.hAussen, Math.abs(hi - expOut));
-    const g = z >= zF ? 1 : Math.SQRT2, capped = hOut(zF + rr) > hMouth / 2 + t;
+    const [lo, hi] = segs[0], g = z >= zF ? 1 : Math.SQRT2, capped = hOut(zF + rr) > hMouth / 2 + t;
+    r.senkrecht++; r.hInnen = Math.max(r.hInnen, Math.abs(lo - expIn));
     r.hInnenS = Math.max(r.hInnenS, perp(Math.abs(lo - expIn), slopeOf(hp, zF + rr) * g));
+    if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); continue; }
+    r.hAussen = Math.max(r.hAussen, Math.abs(hi - expOut));
     r.hAussenS = Math.max(r.hAussenS, perp(Math.abs(hi - expOut), capped ? 0 : slopeOf(hOut, zF + rr) * g));
   }
   // waagerechte Strahlen in der Mittelebene, solange außen die Wand liegt: bis zur Außenkante E der Stirn (rim.js)
   const Er = mouthEdgeOuter(s, M, outerParallelStart(xOut, T, t, a), t);
   for (let i = 0; i <= nh; i++) {
-    const z = 0.5 + (Er[1] - 0.5 - 0.5) * i / nh;
-    const segs = hits(kit, body, [0, 0, z], [B, 0, z], 0);
+    const z = 0.5 + (Er[1] - 0.5 - 0.5) * i / nh, zone = plateZone(th, z);
+    if (zone === "aus") continue;
+    const end = zone === "platte" ? xOut(z) + 1 : B;
+    const segs = hits(kit, body, [0, 0, z], [end, 0, z], 0);
     if (segs.length !== 1) throw new Error(`Formelprüfung: waagerechter Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
     const [lo, hi] = segs[0];
-    r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xAussen = Math.max(r.xAussen, Math.abs(hi - xOut(z)));
-    r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z))); r.xAussenS = Math.max(r.xAussenS, perp(Math.abs(hi - xOut(z)), slopeOf(xOut, z)));
+    r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z)));
+    if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); continue; }
+    r.xAussen = Math.max(r.xAussen, Math.abs(hi - xOut(z))); r.xAussenS = Math.max(r.xAussenS, perp(Math.abs(hi - xOut(z)), slopeOf(xOut, z)));
   }
   // Stirn der Seitenwände: Strahlen entlang der geraden Wand, beide Seiten, in mehreren Höhen innerhalb der Mundhöhe
   if (s.Ls > LS_APP) Object.assign(r, mouthCheck(kit, body, M, T, Er, a, t, (q, [sd, h]) => [sd * q[0], h, q[1]],
@@ -334,6 +367,53 @@ export function radialAirCheck(kit, d, body, dense = true) {
   return r;
 }
 
+// ── Throat-Flansch (flansch.js) ──
+
+/**
+ * Platte des Throat-Flanschs gegen ihre Formel (alle Bauformen gleich): Strahlen entlang der Achse durch Rück- und Vorderseite (z = 0 und
+ * Dicke), vom Ring außerhalb der Schale nach außen zum Rand (Radius R), von der Mitte des Viertelkreises der Randrundung nach außen (Abstand
+ * = Randradius), entlang der Achse durch jede Bohrung (kein Material) und von der Bohrungsachse nach außen (Abstand = Bohrungsradius). Alle
+ * Strahlen an Winkeln abseits der Bohrungen (auch der nicht gebohrten). Die Öffnung prüfen die Wandstrahlen (Innenseite in der Plattenzone).
+ */
+export function flangeCheck(kit, d, body, dense = true) {
+  const fl = d.flange, R = fl.diameter / 2, th = fl.thickness, rr = flangeRim(fl), rh = fl.holes.diameter / 2;
+  const r = { platteStrahlen: 0, seiten: 0, rand: 0, rundung: 0, bohrungen: 0, bohrungStrahlen: 0 };
+  const one = (segs, what) => { if (segs.length !== 1) throw new Error(`Flanschprüfung: ${what} trifft ${segs.length} Stücke`); return segs[0]; };
+  const loopMax = Math.max(...fl.loop.map(([x, h]) => Math.hypot(x, h))), all = [...fl.centers, ...fl.conflicts];
+  // Winkel mit Abstand zu allen Bohrungen (Bogen auf deren Kreis größer als Radius + 2 mm)
+  const free = a => all.every(([cx, cy]) => { const rc = Math.hypot(cx, cy), da = Math.abs(Math.atan2(Math.sin(a - Math.atan2(cy, cx)), Math.cos(a - Math.atan2(cy, cx)))); return rc * Math.min(da, Math.PI / 2) > rh + 2; });
+  const angles = Array.from({ length: 48 }, (_, k) => k * Math.PI / 24).filter(free).filter((_, k, arr) => k % Math.max(1, Math.floor(arr.length / pick(dense, 8, 3))) === 0);
+  if (!angles.length) throw new Error("Flanschprüfung: kein Winkel abseits der Bohrungen");
+  const at = (rho, a, z) => [rho * Math.cos(a), rho * Math.sin(a), z];
+  const ring = [loopMax + 2, R - rr - 1];
+  for (const a of angles) {
+    // Seiten: kurz über der Vorderseite liegt außerhalb des Randzugs (+ 2 mm) keine Schale
+    for (const f of pick(dense, [0.2, 0.5, 0.8], [0.5])) {
+      const rho = ring[0] + (ring[1] - ring[0]) * f, [s0, s1] = one(along3(kit, body, at(rho, a, -1), at(rho, a, th + 0.5)), `Seitenstrahl ρ ${rho.toFixed(1)}`);
+      r.platteStrahlen++; r.seiten = Math.max(r.seiten, Math.abs(s0 - 1), Math.abs(s1 - 1 - th));
+    }
+    // Rand unterhalb der Rundung
+    for (const z of pick(dense, [0.25, 0.5, 0.75], [0.5]).map(f => f * (th - rr))) {
+      const [, s1] = one(along3(kit, body, at(ring[0], a, z), at(R + 5, a, z)), `Randstrahl z ${z.toFixed(1)}`);
+      r.platteStrahlen++; r.rand = Math.max(r.rand, Math.abs(ring[0] + s1 - R));
+    }
+    // Rundung: vom Mittelkreis (R − rr, th − rr) nach außen
+    if (rr > 0) for (const phi of pick(dense, [0.2, 0.5, 0.8], [0.5]).map(f => f * Math.PI / 2)) {
+      const C = at(R - rr, a, th - rr), D = [Math.cos(phi) * Math.cos(a), Math.cos(phi) * Math.sin(a), Math.sin(phi)];
+      const [, s1] = one(along3(kit, body, C, add(C, D, rr + 5)), `Rundungsstrahl φ ${(phi * 180 / Math.PI).toFixed(0)}°`);
+      r.platteStrahlen++; r.rundung = Math.max(r.rundung, Math.abs(s1 - rr));
+    }
+  }
+  for (const [cx, cy] of fl.centers) {
+    const segs = along3(kit, body, [cx, cy, -1], [cx, cy, th + 0.5]);
+    if (segs.length) throw new Error(`Flanschprüfung: Bohrung bei [${cx.toFixed(1)}, ${cy.toFixed(1)}] nicht frei`);
+    // von der Bohrungsachse nach außen (weg von der Achse des Horns), Wand der Bohrung bei rh
+    const a = Math.atan2(cy, cx), C = [cx, cy, th / 2], [s0] = one(along3(kit, body, C, add(C, [Math.cos(a), Math.sin(a), 0], rh + 0.4)), "Bohrungsstrahl");
+    r.bohrungStrahlen++; r.bohrungen = Math.max(r.bohrungen, Math.abs(s0 - rh));
+  }
+  return r;
+}
+
 // ── Prüfung im Export ──
 
 /**
@@ -358,6 +438,11 @@ export function formCheck(kit, d, b, dense = false) {
     const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
     lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
       : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
+  }
+  if (shell) lim.platteAnschluss = EPS_FORM;
+  if (shell && d.flange) {
+    Object.assign(r, flangeCheck(kit, d, b.body, dense));
+    Object.assign(lim, { seiten: EPS_FORM, rand: EPS_FORM, rundung: EPS_FORM, bohrungen: EPS_FORM });
   }
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }

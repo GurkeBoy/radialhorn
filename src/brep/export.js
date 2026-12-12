@@ -10,6 +10,7 @@
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
+import { withThroatFlange } from "./flansch.js";
 import { formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
@@ -23,7 +24,7 @@ import { ovalSection, boxSection } from "./quer.js";
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
-  if (d.flange) why.push("throatFlange");
+  if (d.flange?.ribs) why.push("flangeRibs");
   if (d.wallRibs) why.push("ribs");
   if (d.vanes) why.push("vanes");
   if (d.edgeR > 0) why.push("edges");
@@ -39,10 +40,17 @@ export function brepUncovered(d) {
  * @returns {{ body, log, w?, F?, sec? }}  w, F, sec für die Formelprüfung (pruefung.js)
  */
 export function buildBody(kit, d) {
-  if (d.s.round) return buildRound(kit, d);
-  if (!d.s.oval) return buildRadial(kit, d);
-  const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
-  return { ...(d.wall > 0 ? buildHull(kit, F, sec, d) : buildHullAir(kit, F, sec)), F, sec };
+  let b;
+  if (d.s.round) b = buildRound(kit, d);
+  else if (!d.s.oval) b = buildRadial(kit, d);
+  else {
+    const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
+    // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
+    b = { ...(d.wall > 0 ? buildHull(kit, F, sec, d) : buildHullAir(kit, F, sec)), F, sec, air: () => buildHullAir(kit, F, sec).body };
+  }
+  // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand)
+  if (d.flange && d.wall > 0) b.body = withThroatFlange(kit, b.body, b.air(), d.flange);
+  return b;
 }
 
 /** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen). */

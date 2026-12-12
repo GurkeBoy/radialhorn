@@ -77,5 +77,6 @@ export function buildRound(kit, d) {
   let body = revolve(shell2d);
   // Kein ShapeUpgrade_UnifySameDomain: im Prototyp war das Ergebnis mit Mundflansch im Speicher gültig, zurückgelesen ungültig
   if (mf) body = kit.withMouthFlange(body, mf, revolve(air2d), B);
-  return { body, log };
+  // air: Luft über Throat und Mund hinaus verlängert (Öffnung des Throat-Flanschs, flansch.js)
+  return { body, log, air: () => revolve(air2d) };
 }

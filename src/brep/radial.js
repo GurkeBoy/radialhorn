@@ -170,5 +170,6 @@ export function buildRadial(kit, d) {
   const sideOuter = [toSide(faceOfAny([segment([-e0[0], e0[1]], e0), ...outer2d.edges, segment(e1, [-e1[0], e1[1]]), ...outer2d.edges.map(mir)]))];
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));
   log.mundabschluss = { aufS: Er.isS ?? false };
-  return { body: cut(outer, air), log };
+  // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
+  return { body: cut(outer, air), log, air: () => air };
 }

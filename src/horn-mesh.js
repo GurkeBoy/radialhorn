@@ -27,6 +27,8 @@ import { rimEnd, rimDelta, clipAt, mouthFlangeThickness } from "./rim.js";
 import { hasTraktrix, hasClothoid, entrancePoints, focusRadius, heightPosition, wavefrontAtWall, wavefrontAtAxis, wallArcLength, cornerRadius } from "./horn-math.js";
 import { ShapeUtils, Vector2 } from "three";
 import { linspace } from "./utils.js";
+import { flangeRounds } from "./flange-round.js";
+export { flangeRounds };
 import { flangeRibs, surfaceTriangles } from "./flange-ribs.js";
 import { wallRibBodies } from "./wall-ribs.js";
 import { vaneBodies, airTriangles } from "./vanes.js";
@@ -1317,26 +1319,6 @@ function onSegment(p, a, b) {
 
 /** Mantel zwischen zwei gleich langen, geschlossenen Ringen (ohne wiederholten Startpunkt). */
 export const band = (a, b) => [[...a, a[0]], [...b, b[0]]];
-
-const ROUND_GAP = 0.3;   // so viel Platz bleibt neben einer Verrundung zu Schale, Rand und Nachbarn [mm]
-
-/**
- * Wirksamer Verrundungsradius des Außenrands der Flanschplatte auf der Hornseite (rim; die Bohrungen
- * bleiben scharfkantig). Der gewünschte Radius flange.round wird begrenzt, damit die Verrundung
- * nicht in die Schale, über die Dicke oder in die Bohrungen reicht.
- * @param flange     aufgelöster Flansch (flangeLayout)
- * @param nRim       Ecken des Flanschrands (res.flange)
- */
-export function flangeRounds(flange, nRim) {
-  const want = flange.round ?? 0;
-  if (!(want > 0)) return { rim: 0 };
-  const R = flange.diameter / 2, rh = flange.holes.diameter / 2, cosN = Math.cos(Math.PI / nRim);
-  const loop = flange.loop, cs = flange.centers;
-  const maxLoop = Math.max(...loop.map(([x, h]) => Math.hypot(x, h)));
-  const rim = Math.min(want, 0.9 * flange.thickness, R - (maxLoop + ROUND_GAP) / cosN,
-    ...cs.map(c => R - Math.hypot(...c) - rh - ROUND_GAP));
-  return { rim: rim < 0.05 ? 0 : rim };
-}
 
 /**
  * Viertelkreis-Ringe des gerundeten Außenrands der Platte auf der Hornseite (Material innen): von der
