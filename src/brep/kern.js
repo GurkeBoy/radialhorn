@@ -103,12 +103,18 @@ export function createKit(oc) {
     new oc.GC_MakeArcOfCircle(pnt(...a), pnt(...m), pnt(...b)).Value(), "Convert_TgtThetaOver2")).Edge();
 
   // ── Auswertung, STEP ──
-  /** Volumen mit Genauigkeitsvorgabe 1e-7 (ohne rechnet OpenCascade große Spline-Flächen auf ≈ 0,15 % ungenau, siehe export.md). */
-  function volumeOf(shape) {
+  /**
+   * Volumen mit Genauigkeitsvorgabe 1e-7 (ohne rechnet OpenCascade große Spline-Flächen auf ≈ 0,15 % ungenau, siehe export.md) und der
+   * Fehlerschätzung, die OpenCascade dazu liefert (relativ; gemessen 2026-12-12 ≈ 1,5–2·10⁻⁸).
+   */
+  function volumeAndError(shape) {
     const props = new oc.GProp_GProps();
-    oc.BRepGProp.VolumeProperties(shape, props, 1e-7, false, false);
-    return props.Mass();
+    const error = oc.BRepGProp.VolumeProperties(shape, props, 1e-7, false, false);
+    return { volume: props.Mass(), error };
   }
+  const volumeOf = shape => volumeAndError(shape).volume;
+  /** Zwei Volumenrechnungen (report) gleich bis auf ihre eigenen Fehlerschätzungen. */
+  const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError;
   function areaOf(shape) {
     const props = new oc.GProp_GProps();
     oc.BRepGProp.SurfaceProperties(shape, props, 1e-7, false);
@@ -120,7 +126,7 @@ export function createKit(oc) {
       const t = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), true).GetType().replace("GeomAbs_", "");
       types[t] = (types[t] ?? 0) + 1;
     }
-    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, volume: volumeOf(shape), faces: types };
+    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, ...(({ volume, error }) => ({ volume, volumeError: error }))(volumeAndError(shape)), faces: types };
   }
   /** STEP (AP214, mm) als Text; Kegelflächen auf dem zweiten Ast sind ein Fehler (stepConeCheck). */
   function stepText(shape, fileName) {
@@ -393,7 +399,7 @@ export function createKit(oc) {
 
   return {
     oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, parts, revolve,
-    volumeOf, areaOf, report, stepText, readStep, toCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
+    volumeOf, sameVolume, areaOf, report, stepText, readStep, toCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };
 }

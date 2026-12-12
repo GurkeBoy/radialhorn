@@ -9,36 +9,48 @@
  */
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
+import { buildRadial } from "./radial.js";
+import { formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
- * rund, oval, rechteckig (nicht Radialhorn und Radial-Ellipse). Deren Netze (bodies.js) nehmen außer s, rt und t nur Throat-Flansch (mit
- * Stützrippen), Mantelrippen und Mundflansch; runder Throat, Kanten, Übergang und Lamellen gibt es bei ihnen nicht.
+ * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse). Die Netze (bodies.js) nehmen außerdem Throat-Flansch (mit Stützrippen),
+ * Wand- und Mantelrippen, beim Radialhorn auch Lamellen, gerundete Kanten und Morph – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
-  if (!(d.s?.round || d.s?.oval)) why.push("form");
+  if (!d.s || d.s.ellipse) why.push("form");
   if (d.flange) why.push("throatFlange");
   if (d.wallRibs) why.push("ribs");
+  if (d.vanes) why.push("vanes");
+  if (d.edgeR > 0) why.push("edges");
+  // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
+  if (d.morph?.mouth) why.push("mouthRound");
+  if (d.morph?.r > 0) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
   return why;
 }
 
 /**
  * Körper des Entwurfs aus den Formeln, App-Koordinaten (x Breite, h Höhe, z Achse). Rund: Meridian gedreht (rund.js); oval und rechteckig:
- * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js).
+ * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js).
  * @returns {{ body, log, w?, F?, sec? }}  w, F, sec für die Formelprüfung (pruefung.js)
  */
 export function buildBody(kit, d) {
   if (d.s.round) return buildRound(kit, d);
+  if (!d.s.oval) return buildRadial(kit, d);
   const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
   return { ...(d.wall > 0 ? buildHull(kit, F, sec, d) : buildHullAir(kit, F, sec)), F, sec };
 }
 
 /** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen). */
-export const brepInput = d => ({ s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null });
+export const brepInput = d => ({
+  s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
+  // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
+  hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,
+});
 
 /**
  * @param oc          OpenCascade-Instanz (replicad-opencascadejs)
@@ -52,14 +64,17 @@ export function brepStep(oc, d, fileName, onProgress = () => {}) {
   if (why.length) throw new Error(`nicht aus den Formeln: ${why.join(", ")}`);
   const kit = createKit(oc);
   onProgress({ phase: "brep", done: 0, total: 0 });
-  const cad = kit.toCad(buildBody(kit, d).body);
+  const b = buildBody(kit, d);
   onProgress({ phase: "check", done: 0, total: 0 });
-  const r = kit.report(cad);
+  // gegen die Formel (dünn): ein still verlorenes Stück bleibt sonst gültig und ein Körper
+  const fc = formCheck(kit, d, b);
+  if (fc.over.length) throw new Error(`Formelprüfung: ${fc.over.join(", ")}`);
+  const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const step = kit.stepText(cad, fileName);
   const back = kit.report(kit.readStep(step));
-  // zurückgelesen dieselbe Rechnung wie vorher: der Rest kommt nur aus den geschriebenen Zahlen (rund.test.js: unter 5·10⁻¹⁰ relativ)
-  if (!back.valid || back.solids !== 1 || Math.abs(back.volume / r.volume - 1) > 1e-9)
+  // zurückgelesen dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (OpenCascade, je ≈ 2·10⁻⁸ relativ)
+  if (!back.valid || back.solids !== 1 || !kit.sameVolume(r, back))
     throw new Error(`STEP zurückgelesen: ${back.valid ? "gültig" : "ungültig"}, ${back.solids} Körper, Volumen ${back.volume.toFixed(1)} statt ${r.volume.toFixed(1)} mm³`);
   return { step, volume: r.volume, faces: r.faces };
 }

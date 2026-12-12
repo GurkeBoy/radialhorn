@@ -25,11 +25,11 @@ async function built(d) {
   const b = buildBody(kit, d), r = kit.report(b.body);
   expect(r.valid).toBe(true);
   expect(r.solids).toBe(1);
-  // zurückgelesen: gültig, ein Körper, dasselbe Volumen (dieselbe Rechnung auf beiden Seiten; Rest nur aus dem Schreiben der Zahlen)
+  // zurückgelesen: gültig, ein Körper, dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (kern.js: volumeAndError)
   const back = kit.report(kit.readStep(kit.stepText(kit.toCad(b.body), "t.step")));
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);
-  expect(back.volume / r.volume - 1).toBeCloseTo(0, 9);
+  expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
   return { ...b, kit };
 }
 

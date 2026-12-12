@@ -4,10 +4,14 @@
  * Radius t um das Profil (Definition der Wandstärke); am Mund Strahlen parallel zur geraden Wand gegen die Stirnfläche nach rim.js.
  */
 import { traktrixPoints, clothoidPoints } from "../horn-math.js";
-import { LS_APP, mouthEdgeOuter } from "./formen.js";
+import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
+import { filletClothoidForm, sideProfile } from "./radial.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
+/** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
+const pick = (dense, many, few) => dense ? many : few;
+const MOUTH_F = [0.02, 0.1, 0.3, 0.5, 0.7, 0.9, 0.98], MOUTH_F_FEW = [0.1, 0.5, 0.9];
 
 /** Hüllkurve nach außen: zu jedem z der größte Wert q.u + √(t² − (z − q.z)²) über die Punkte q = [u, z] eines dichten Polygonzugs. */
 export const envelope = (pts, t) => z => {
@@ -54,23 +58,24 @@ function hits(kit, body, a, b, k) {
 /**
  * Mundabschluss gegen rim.js: Strahlen parallel zur geraden Wand im Abstand f·t (f 0,02 … 0,98) von der Innenwand, ringsum; jeder läuft
  * vom Wandinneren zum Mund und muss genau auf der Strecke M → E austreten (ein Wandstück). Abweichung entlang des Strahls und senkrecht
- * zur Stirnfläche.
+ * zur Stirnfläche. place(q, φ) bringt den Meridianpunkt q = [Abstand von der Wurzel, z] in den Raum (Vorgabe: rund, um die Achse gedreht);
+ * phis: die Lagen φ (bei rund Winkel, beim Radialhorn [Seite, Höhe]).
  */
-function mouthCheck(kit, body, M, T, E, a, t) {
+function mouthCheck(kit, body, M, T, E, a, t, place = (q, phi) => [q[0] * Math.cos(phi), q[0] * Math.sin(phi), q[1]],
+  phis = [0, 1, 2, 3, 4, 5, 6, 7].map(k => k * Math.PI / 4), fs = MOUTH_F) {
   const { oc } = kit, dir = [Math.sin(a), Math.cos(a)], nrm = [Math.cos(a), -Math.sin(a)];
   const len = Math.hypot(E[0] - M[0], E[1] - M[1]), D = [(E[0] - M[0]) / len, (E[1] - M[1]) / len];
   const cr = (u, v) => u[0] * v[1] - u[1] * v[0], straightLen = Math.hypot(M[0] - T[0], M[1] - T[1]), sin = Math.abs(cr(dir, D));
-  const place = (q, phi) => [q[0] * Math.cos(phi), q[0] * Math.sin(phi), q[1]];
   const r = { mundStrahlen: 0, mund: 0, mundSenkrecht: 0 };
-  for (const f of [0.02, 0.1, 0.3, 0.5, 0.7, 0.9, 0.98]) {
+  for (const f of fs) {
     const O = [M[0] + f * t * nrm[0], M[1] + f * t * nrm[1]];
     const vExit = cr([M[0] - O[0], M[1] - O[1]], D) / cr(dir, D);          // O + v·dir liegt auf M + u·D
     const v0 = Math.max(vExit - 20, -0.999 * straightLen);                  // nur in der geraden Wand
     if (!(v0 < vExit)) throw new Error(`Mundprüfung: keine gerade Wand vor der Stirnfläche bei f ${f}`);
-    for (let k = 0; k < 8; k++) {
-      const phi = k * Math.PI / 4, at = v => place([O[0] + v * dir[0], O[1] + v * dir[1]], phi), A = at(v0), X = at(vExit);
+    for (const phi of phis) {
+      const at = v => place([O[0] + v * dir[0], O[1] + v * dir[1]], phi), A = at(v0), X = at(vExit);
       const segs = kit.parts(kit.common(new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Pnt(...A), new oc.gp_Pnt(...at(vExit + 50))).Edge(), body), "TopAbs_EDGE");
-      if (segs.length !== 1) throw new Error(`Mundprüfung: Strahl f ${f}, φ ${k * 45}° trifft ${segs.length} Wandstücke`);
+      if (segs.length !== 1) throw new Error(`Mundprüfung: Strahl f ${f}, ${typeof phi === "number" ? `φ ${(phi * 180 / Math.PI).toFixed(0)}°` : JSON.stringify(phi)} trifft ${segs.length} Wandstücke`);
       const ad = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(segs[0]));
       const far = [ad.Value(ad.FirstParameter()), ad.Value(ad.LastParameter())].map(p => [p.X(), p.Y(), p.Z()])
         .sort((p, q) => Math.hypot(q[0] - A[0], q[1] - A[1], q[2] - A[2]) - Math.hypot(p[0] - A[0], p[1] - A[1], p[2] - A[2]))[0];
@@ -87,7 +92,7 @@ function mouthCheck(kit, body, M, T, E, a, t) {
  * Schale des runden Horns gegen die Formel (Körper in App-Koordinaten). Ergebnis: größte Abweichungen [mm] innen/außen entlang der Strahlen
  * und senkrecht zur Wand, am Mund (ohne Mundflansch, mit gerader Wand) entlang der Strahlen und senkrecht zur Stirnfläche.
  */
-export function roundFormulaCheck(kit, d, body) {
+export function roundFormulaCheck(kit, d, body, dense = true) {
   const { s, rt, wall: t } = d, N = 20000;
   const wallPts = [[rt, -2 * t], ...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
   const T = wallPts.at(-1), straight = s.Ls > LS_APP, M = straight ? [s.xMouth, s.zMouth] : T, a = s.alpha2;
@@ -100,8 +105,9 @@ export function roundFormulaCheck(kit, d, body) {
   const r = { strahlen: 0, innen: 0, aussen: 0, innenSenkrecht: 0, aussenSenkrecht: 0 };
   // Abstand senkrecht zur Wand = Abstand entlang des Strahls · |Normale·Strahl| = Δx / √(1 + (dx/dz)²)
   const cosOf = (f, z) => 1 / Math.hypot(1, (f(z + 0.05) - f(z - 0.05)) / 0.1);
-  for (let i = 0; i <= 15; i++) {
-    const z = 0.5 + (zMax - 0.5) * i / 15;
+  const nz = pick(dense, 15, 5);
+  for (let i = 0; i <= nz; i++) {
+    const z = 0.5 + (zMax - 0.5) * i / nz;
     for (const k of [0, 1]) {
       const segs = hits(kit, body, [0, 0, z], k ? [0, 10000, z] : [10000, 0, z], k);
       if (segs.length !== 1) throw new Error(`Formelprüfung: Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
@@ -111,7 +117,8 @@ export function roundFormulaCheck(kit, d, body) {
       r.innenSenkrecht = Math.max(r.innenSenkrecht, di * cosOf(xIn, z)); r.aussenSenkrecht = Math.max(r.aussenSenkrecht, da * cosOf(xOut, z));
     }
   }
-  if (!d.mouthFlange && straight) Object.assign(r, mouthCheck(kit, body, M, Tw, mouthEdgeOuter(s, M, Sw, t), a, t));
+  if (!d.mouthFlange && straight) Object.assign(r, dense ? mouthCheck(kit, body, M, Tw, mouthEdgeOuter(s, M, Sw, t), a, t)
+    : mouthCheck(kit, body, M, Tw, mouthEdgeOuter(s, M, Sw, t), a, t, undefined, [0, 1, 2, 3].map(k => k * Math.PI / 2), MOUTH_F_FEW));
   return r;
 }
 
@@ -121,15 +128,16 @@ export function roundFormulaCheck(kit, d, body) {
  * Genauigkeitsvorgabe auf ≈ 2·10⁻⁵ relativ verschieden (gemessen 2026-12-11, kurzes Horn: Δ 27,3 / 28,6 / −1,6 mm³ bei 1e-5 / 1e-7 / 1e-9;
  * eine gedrehte Kugel exakt), mehr als die Baugenauigkeit EPS_FORM · Oberfläche.
  */
-export function roundAirCheck(kit, d, body) {
+export function roundAirCheck(kit, d, body, dense = true) {
   const { s, rt } = d, N = 20000, pts = [[rt, 0], ...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
   if (s.Ls > LS_APP) pts.push(...densLine(pts.at(-1), [s.xMouth, s.zMouth]));
   const zM = pts.at(-1)[1], top = s.zFocus + s.arcR, xIn = along(pts), cap = z => Math.sqrt(Math.max(0, s.arcR ** 2 - (z - s.zFocus) ** 2));
   // senkrecht zur Wand: Abstand entlang des Strahls · |Normale·Strahl| (wie roundFormulaCheck)
   const cosOf = (fn, z) => 1 / Math.hypot(1, (fn(z + 0.05) - fn(z - 0.05)) / 0.1);
   const r = { strahlen: 0, wand: 0, kappe: 0 };
-  for (let i = 0; i <= 23; i++) {
-    const inWall = i < 16, z = inWall ? 0.5 + (zM - 1) * i / 15 : zM + 0.5 + (top - zM - 1) * (i - 16) / 7;
+  const nw = pick(dense, 15, 5), nc = pick(dense, 7, 2);
+  for (let i = 0; i <= nw + 1 + nc; i++) {
+    const inWall = i <= nw, z = inWall ? 0.5 + (zM - 1) * i / nw : zM + 0.5 + (top - zM - 1) * (i - nw - 1) / nc;
     for (const k of [0, 1]) {
       const segs = hits(kit, body, [0, 0, z], k ? [0, 10000, z] : [10000, 0, z], k);
       if (segs.length !== 1) throw new Error(`Luftprüfung: Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Stücke`);
@@ -153,12 +161,12 @@ const quad = (p, q) => [p[0] * q[0], p[1] * q[1], p[2]];
  * Jeder Prüfpunkt in einem Viertel, reihum (alle vier kommen vor, die Spiegelung ist mitgeprüft): ein Strahl kostet gegen die großen
  * Spline-Flächen ≈ 0,2–0,45 s (gemessen 2026-12-11; mit allen vier Vierteln je Punkt rechteckig ≈ 7 min je Fall).
  */
-export function hullFormulaCheck(F, d, body, w) {
+export function hullFormulaCheck(F, d, body, w, dense = true) {
   const { wall: t, mouthFlange: mf } = d, L = w.L, rays = [];
   const r = { strahlen: 0, innen: 0, aussen: 0, mundStrahlen: 0, mund: 0, mundSenkrecht: 0 };
   let i = 0;
   const zFlange = mf ? mf.z0 : Infinity;
-  for (const pt of w.patches) for (const u of grid(1, L, 24)) for (const v of grid(0, 1, 6)) {
+  for (const pt of w.patches) for (const u of grid(1, L, pick(dense, 24, 4))) for (const v of pick(dense, grid(0, 1, 6), [0.5])) {
     const p = pt.P(u, v), n = pt.N(u, v), o = pt.O(u, v);
     if (o[2] < 0.5 || Math.max(p[2], o[2]) > zFlange - 0.5) continue;
     if (!mf && (w.side(p).h > -0.5 || w.side(o).h > -0.5)) continue;
@@ -166,7 +174,7 @@ export function hullFormulaCheck(F, d, body, w) {
     rays.push({ ray: [quad(add(p, n, -2), q), quad(add(o, n, 2), q)], what: `Normalenstrahl ${pt.name} u ${u.toFixed(1)}, v ${v.toFixed(2)}`,
       take: sg => { r.strahlen++; r.innen = Math.max(r.innen, Math.abs(sg[0] - 2)); r.aussen = Math.max(r.aussen, Math.abs(sg[1] - 2 - t)); } });
   }
-  if (!mf) for (const pt of w.patches) for (const fr of [0.02, 0.1, 0.3, 0.5, 0.7, 0.9, 0.98]) for (const v of grid(0, 1, 6)) {
+  if (!mf) for (const pt of w.patches) for (const fr of pick(dense, MOUTH_F, [0.5])) for (const v of pick(dense, grid(0, 1, 6), [0.5])) {
     // Kurve C(u) = P + f·t·N in der Wand, Stelle u* auf der Stirnfläche, gerader Strahl entlang der Tangente dort
     const C = u => add(pt.P(u, v), pt.N(u, v), fr * t);
     const h = u => w.side(C(u)).h;
@@ -200,16 +208,16 @@ export function hullFormulaCheck(F, d, body, w) {
  * (surface(fit)), die hullFormulaCheck dicht prüft; neu am Luftkörper sind Deckel und Nähen. Deckel: Strahlen entlang der Achse durch
  * Throat (z = 0) und Mund (z = L) an Punkten innerhalb des Querschnitts (Randpunkt zur Achse gezogen; die Querschnitte sind konvex).
  */
-export function hullAirCheck(F, sec, body) {
+export function hullAirCheck(F, sec, body, dense = true) {
   const rays = [], r = { strahlen: 0, wand: 0, deckelStrahlen: 0, deckel: 0 };
   let i = 0;
-  for (const pt of sec.patches) for (const u of grid(3, sec.L - 3, 6)) for (const v of grid(0, 1, 2)) {
+  for (const pt of sec.patches) for (const u of grid(3, sec.L - 3, pick(dense, 6, 3))) for (const v of pick(dense, grid(0, 1, 2), [0.5])) {
     const p = pt.P(u, v), n = pt.N(u, v), q = QUADS[i++ % 4];
     rays.push({ ray: [quad(add(p, n, -2), q), quad(add(p, n, 2), q)], what: `Normalenstrahl ${pt.name} u ${u.toFixed(1)}, v ${v.toFixed(2)}`,
       take: sg => { r.strahlen++; r.wand = Math.max(r.wand, Math.abs(sg[0]), Math.abs(sg[1] - 2)); } });
   }
   // Deckel: Strahl von z − 2 nach z + 2; am Throat liegt [2, 4] im Körper, am Mund [0, 2]
-  for (const [z, inside] of [[0, [2, 4]], [sec.L, [0, 2]]]) for (const pt of sec.patches) for (const v of grid(0, 1, 2)) for (const f of [0.2, 0.6, 0.95]) {
+  for (const [z, inside] of [[0, [2, 4]], [sec.L, [0, 2]]]) for (const pt of sec.patches) for (const v of pick(dense, grid(0, 1, 2), [0.5])) for (const f of pick(dense, [0.2, 0.6, 0.95], [0.6])) {
     const p = pt.P(z, v), q = QUADS[i++ % 4], A = [p[0] * f, p[1] * f, z - 2];
     rays.push({ ray: [quad(A, q), quad([A[0], A[1], z + 2], q)], what: `Deckelstrahl z ${z}, ${pt.name} v ${v}, f ${f}`,
       take: sg => { r.deckelStrahlen++; r.deckel = Math.max(r.deckel, Math.abs(sg[0] - inside[0]), Math.abs(sg[1] - inside[1])); } });
@@ -220,4 +228,136 @@ export function hullAirCheck(F, sec, body) {
     x.take(hits[k][0]);
   });
   return r;
+}
+
+// ── Radialhorn (radial.js) ──
+// Höhenregel (koerper.md): halbe Höhe = Profil(zFocus + r), r = Abstand zum Fokus (z ≥ zFocus) bzw. (z − zFocus) + |x| (z < zFocus).
+
+/** Seitenprofil als Formel: in der Klothoiden-Verrundung die Klothoide selbst (die Höhenfunktion der App ist dort ein Polygon), sonst das Profil. */
+function radialHeight(d) {
+  const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null, profile = sideProfile(d);
+  return z => {
+    if (!fc || z <= d.fillet.zT1 || z >= d.fillet.zT2) return profile(z);
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; fc.P(m)[1] < z ? (lo = m) : (hi = m); }
+    return fc.P((lo + hi) / 2)[0];
+  };
+}
+/** Draufsicht als Polygonzug [x, z]: vor dem Throat, Wand (Traktrix, Übergang, gerade Wand), dahinter verlängert; T: Beginn der geraden Wand. */
+function radialPlan(d, extra) {
+  const { s, rt } = d, N = 20000, a = s.alpha2, M = [s.xMouth, s.zMouth];
+  const wallPts = [...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
+  if (!wallPts.length) wallPts.push([rt, 0]);
+  const T = wallPts.at(-1);
+  if (s.Ls > LS_APP) wallPts.push(...densLine(T, M));
+  wallPts.push(...densLine(M, [M[0] + extra * Math.sin(a), M[1] + extra * Math.cos(a)]));
+  return { plan: [[rt, -extra], ...wallPts], T, M, a };
+}
+const slopeOf = (f, z) => (f(z + 0.05) - f(z - 0.05)) / 0.1, perp = (dev, m) => dev / Math.hypot(1, m);
+
+/**
+ * Schale des Radialhorns gegen die Formel (Prototyp: form-radial.mjs, formulaCheck). Senkrechte Strahlen über der Luft: innen die Höhe nach
+ * der Höhenregel, außen die Hüllkurve aller Kreise vom Radius t um das Seitenprofil (Definition „Wandstärke t“ im Seitenriss), Deckel
+ * höchstens hMouth/2 + t; waagerechte Strahlen in der Mittelebene: innen die Wand, außen ihre Hüllkurve; am Mund Strahlen entlang der
+ * geraden Wand gegen die Stirn nach rim.js. Abweichungen entlang der Strahlen und senkrecht zur Wand ("…S").
+ */
+export function radialFormulaCheck(kit, d, body, dense = true) {
+  const { s, wall: t, hMouth } = d, zF = s.zFocus, N = 20000, B = 10000, hp = radialHeight(d);
+  const side = Array.from({ length: N + 1 }, (_, i) => { const z = -2 * t + (s.zApex + 2 * t) * i / N; return [hp(z), z]; });
+  const hOut = envelope(side, t);
+  const { plan, T, M, a } = radialPlan(d, 2 * t), xIn = along(plan), xOut = envelope(plan, t);
+  const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0 };
+  // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
+  // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
+  const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4);
+  for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
+    const z = s.zMouth * i / nv, x = f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
+    if (z >= zF && rr > s.arcR - t) continue;
+    const segs = hits(kit, body, [x, -B, z], [x, B, z], 1).filter(([lo]) => lo > 0);
+    if (segs.length !== 1) throw new Error(`Formelprüfung: senkrechter Strahl bei x ${x.toFixed(1)}, z ${z.toFixed(1)} trifft oben ${segs.length} Wandstücke`);
+    const [lo, hi] = segs[0], expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t);
+    r.senkrecht++; r.hInnen = Math.max(r.hInnen, Math.abs(lo - expIn)); r.hAussen = Math.max(r.hAussen, Math.abs(hi - expOut));
+    const g = z >= zF ? 1 : Math.SQRT2, capped = hOut(zF + rr) > hMouth / 2 + t;
+    r.hInnenS = Math.max(r.hInnenS, perp(Math.abs(lo - expIn), slopeOf(hp, zF + rr) * g));
+    r.hAussenS = Math.max(r.hAussenS, perp(Math.abs(hi - expOut), capped ? 0 : slopeOf(hOut, zF + rr) * g));
+  }
+  // waagerechte Strahlen in der Mittelebene, solange außen die Wand liegt: bis zur Außenkante E der Stirn (rim.js)
+  const Er = mouthEdgeOuter(s, M, outerParallelStart(xOut, T, t, a), t);
+  for (let i = 0; i <= nh; i++) {
+    const z = 0.5 + (Er[1] - 0.5 - 0.5) * i / nh;
+    const segs = hits(kit, body, [0, 0, z], [B, 0, z], 0);
+    if (segs.length !== 1) throw new Error(`Formelprüfung: waagerechter Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
+    const [lo, hi] = segs[0];
+    r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xAussen = Math.max(r.xAussen, Math.abs(hi - xOut(z)));
+    r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z))); r.xAussenS = Math.max(r.xAussenS, perp(Math.abs(hi - xOut(z)), slopeOf(xOut, z)));
+  }
+  // Stirn der Seitenwände: Strahlen entlang der geraden Wand, beide Seiten, in mehreren Höhen innerhalb der Mundhöhe
+  if (s.Ls > LS_APP) Object.assign(r, mouthCheck(kit, body, M, T, Er, a, t, (q, [sd, h]) => [sd * q[0], h, q[1]],
+    [1, -1].flatMap(sd => pick(dense, [0, 0.25, -0.25, 0.45, -0.45], [0.25, -0.45]).map(k => [sd, k * hMouth])), pick(dense, MOUTH_F, MOUTH_F_FEW)));
+  return r;
+}
+
+/**
+ * Luftvolumen des Radialhorns gegen die Formel: senkrechte Strahlen (Höhe nach der Höhenregel, im Mundbogen höchstens hMouth/2), waagerechte
+ * in der Mittelebene (Breite = Wand), Strahlen entlang der Achse durch den Throat (z = 0) und den Mundbogen (z = zFocus + √(arcR² − x²)).
+ * Abweichungen senkrecht zur Fläche.
+ */
+export function radialAirCheck(kit, d, body, dense = true) {
+  const { s, rt, hMouth } = d, zF = s.zFocus, B = 10000, hp = radialHeight(d);
+  const { plan } = radialPlan(d, 1), xIn = along(plan);
+  const r = { strahlen: 0, hoehe: 0, breite: 0, throat: 0, mund: 0 };
+  const one = (segs, what) => { if (segs.length !== 1) throw new Error(`Formelprüfung Luft: ${what} trifft ${segs.length} Stücke`); return segs[0]; };
+  const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4);
+  for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
+    const z = s.zMouth * i / nv, x = f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
+    if (z >= zF && rr > s.arcR - 0.5) continue;
+    const [lo, hi] = one(hits(kit, body, [x, -B, z], [x, B, z], 1), `senkrechter Strahl x ${x.toFixed(1)}, z ${z.toFixed(1)}`);
+    const exp = Math.min(hp(zF + rr), hMouth / 2), m = exp < hMouth / 2 ? slopeOf(hp, zF + rr) * (z >= zF ? 1 : Math.SQRT2) : 0;
+    r.strahlen++; r.hoehe = Math.max(r.hoehe, perp(Math.abs(hi - exp), m), perp(Math.abs(lo + exp), m));
+  }
+  for (let i = 0; i <= nh; i++) {
+    const z = 0.5 + (s.zMouth - 1) * i / nh;
+    const [lo, hi] = one(hits(kit, body, [-B, 0, z], [B, 0, z], 0), `waagerechter Strahl z ${z.toFixed(1)}`);
+    const m = slopeOf(xIn, z);
+    r.strahlen++; r.breite = Math.max(r.breite, perp(Math.abs(hi - xIn(z)), m), perp(Math.abs(lo + xIn(z)), m));
+  }
+  for (const f of pick(dense, [0, 0.3, 0.6, 0.9], [0.3, 0.9])) for (const hf of pick(dense, [0, 0.4, 0.8], [0.4])) {
+    const x = f * Math.min(rt, s.xMouth), h = hf * Math.min(hp(0), hMouth / 2);
+    const [lo] = one(hits(kit, body, [x, h, -10], [x, h, 5], 2), `Throatstrahl x ${x.toFixed(1)}, h ${h.toFixed(1)}`);
+    r.strahlen++; r.throat = Math.max(r.throat, Math.abs(lo));
+    const xm = f * s.xMouth, hm = hf * hMouth / 2, zArc = zF + Math.sqrt(s.arcR ** 2 - xm * xm);
+    const segs = hits(kit, body, [xm, hm, zArc - 5], [xm, hm, zArc + 20], 2);
+    const [, top] = one(segs, `Mundstrahl x ${xm.toFixed(1)}, h ${hm.toFixed(1)}`);
+    // senkrecht zum Mundbogen: Abstand entlang z mal cos des Winkels zwischen z und der Normalen des Bogens
+    r.strahlen++; r.mund = Math.max(r.mund, Math.abs(top - zArc) * (zArc - zF) / s.arcR);
+  }
+  return r;
+}
+
+// ── Prüfung im Export ──
+
+/**
+ * Körper aus buildBody (export.js) gegen die Formel, mit denselben Grenzen wie die Tests: EPS_FORM, wo die Prüfung gegen eine Hüllkurve
+ * aus Punkten misst plus deren eigener Fehler Δ²/(8t) (envelope; Δ = 0,02 mm in der Draufsicht bzw. der Abstand der Profilpunkte im
+ * Seitenriss). dense = false: dünne Stufe für den Export (≈ 20–40 Strahlen statt 100–600). Fängt vor allem, was die übrigen Proben nicht
+ * sehen: ein Vereinen oder Schneiden, das still ein Stück des Körpers verliert (gültig, ein Körper – gemessen 2026-12-12, Radialhorn
+ * Klothoide 150: drei Viertel der Schale fehlten). Ein Strahl, der nicht genau ein Wandstück trifft, wirft.
+ * @returns {{ r, over: string[] }}  over: Kennwerte über ihrer Grenze (leer: bestanden)
+ */
+export function formCheck(kit, d, b, dense = false) {
+  const t = d.wall, shell = t > 0, planErr = shell ? 0.02 ** 2 / (8 * t) : 0;
+  let r, lim;
+  if (d.s.round) {
+    r = shell ? roundFormulaCheck(kit, d, b.body, dense) : roundAirCheck(kit, d, b.body, dense);
+    lim = shell ? { innenSenkrecht: EPS_FORM + planErr, aussenSenkrecht: EPS_FORM + planErr, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, kappe: EPS_FORM };
+  } else if (d.s.oval) {
+    r = shell ? hullFormulaCheck(b.F, d, b.body, b.w, dense) : hullAirCheck(b.F, b.sec, b.body, dense);
+    lim = shell ? { innen: EPS_FORM, aussen: EPS_FORM, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, deckel: EPS_FORM };
+  } else {
+    r = shell ? radialFormulaCheck(kit, d, b.body, dense) : radialAirCheck(kit, d, b.body, dense);
+    const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
+    lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
+      : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
+  }
+  return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }

@@ -28,11 +28,11 @@ function built(d) {
   const { body } = buildRound(kit, d), r = kit.report(body);
   expect(r.valid).toBe(true);
   expect(r.solids).toBe(1);
-  // zurückgelesen: gültig, ein Körper, dasselbe Volumen (dieselbe Rechnung auf beiden Seiten; Rest nur aus dem Schreiben der Zahlen)
+  // zurückgelesen: gültig, ein Körper, dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (kern.js: volumeAndError)
   const back = kit.report(kit.readStep(kit.stepText(kit.toCad(body), "t.step")));
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);
-  expect(back.volume / r.volume - 1).toBeCloseTo(0, 9);
+  expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
   return body;
 }
 
@@ -73,10 +73,11 @@ describe("Luftvolumen", () => {
 });
 
 describe("nicht abgedeckt", () => {
-  it("Throat-Flansch und Rippen werden gemeldet, andere Bauformen auch", () => {
+  it("Throat-Flansch und Rippen werden gemeldet, Radial-Ellipse auch", () => {
     expect(brepUncovered(design({ showWandstaerke: true, flangeOn: true }))).toContain("throatFlange");
     expect(brepUncovered(design({ showWandstaerke: true, wallRibsOn: true }))).toContain("ribs");
-    expect(brepUncovered(design({ hornShape: "radial" }))).toContain("form");
+    expect(brepUncovered(design({ hornShape: "radial" }))).toEqual([]);
+    expect(brepUncovered(design({ hornShape: "radial", crossShape: "ellipse" }))).toContain("form");
     expect(brepUncovered(design({ hornShape: "oval" }))).toEqual([]);
   });
 });
