@@ -3,7 +3,8 @@
  * waagerechte Strahlen von der Achse nach außen – innen muss die Wand auf dem Profil liegen, außen auf der Hüllkurve aller Kreise vom
  * Radius t um das Profil (Definition der Wandstärke); am Mund Strahlen parallel zur geraden Wand gegen die Stirnfläche nach rim.js.
  */
-import { traktrixPoints, clothoidPoints } from "../horn-math.js";
+import { traktrixPoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
+import { TIP_WIDTH, TIP_MAX_SHARE, MIN_CHANNEL } from "../vanes.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
@@ -293,12 +294,12 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   const hOut = envelope(side, t);
   const { plan, T, M, a } = radialPlan(d, 2 * t), xIn = along(plan), xOut = envelope(plan, t);
   const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0, platteAnschluss: 0 };
-  const th = d.flange?.thickness ?? 0;
+  const th = d.flange?.thickness ?? 0, vr = d.vanes?.ok ? vaneReference(d) : null;
   // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
   // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
   const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4);
   for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
-    const z = s.zMouth * i / nv, x = f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
+    const z = s.zMouth * i / nv, x = vr ? vr.free(z, f * xIn(z), xIn(z)) : f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
     const zone = plateZone(th, z);
     if (z >= zF && rr > s.arcR - t || zone === "aus") continue;
     const expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t), end = zone === "platte" ? expOut + 1 : B;
@@ -316,8 +317,9 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   for (let i = 0; i <= nh; i++) {
     const z = 0.5 + (Er[1] - 0.5 - 0.5) * i / nh, zone = plateZone(th, z);
     if (zone === "aus") continue;
-    const end = zone === "platte" ? xOut(z) + 1 : B;
-    const segs = hits(kit, body, [0, 0, z], [end, 0, z], 0);
+    // mit Lamellen ab der Mitte des äußersten Kanals (zwischen äußerster Lamelle und Wand)
+    const end = zone === "platte" ? xOut(z) + 1 : B, x0 = vr ? vr.outerChannel(z, xIn(z)) : 0;
+    const segs = hits(kit, body, [x0, 0, z], [end, 0, z], 0);
     if (segs.length !== 1) throw new Error(`Formelprüfung: waagerechter Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
     const [lo, hi] = segs[0];
     r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z)));
@@ -364,6 +366,104 @@ export function radialAirCheck(kit, d, body, dense = true) {
     // senkrecht zum Mundbogen: Abstand entlang z mal cos des Winkels zwischen z und der Normalen des Bogens
     r.strahlen++; r.mund = Math.max(r.mund, Math.abs(top - zArc) * (zArc - zF) / s.arcR);
   }
+  return r;
+}
+
+// ── Lamellen (lamellen.js) ──
+
+/**
+ * Mittellinien der Lamellen als Referenz, unabhängig vom Aufbau (lamellen.js): Punkt auf der Wellenfront der App (wavefrontAtAxis: Traktrix
+ * und gerade Wand geschlossen) beim Winkel f·θ. Im Übergang (Klothoide, Bogen) interpoliert wavefrontAtAxis linear in einer Tabelle mit 400
+ * Punkten (Lage bis ≈ 10⁻⁴ mm daneben) – dort die Wellenfronten aus clothoidPoints (20 000 Punkte der App) mit der Tangente aus den
+ * Nachbarpunkten. Am Throat (atThroat) bis z = 0 entlang der Tangente verlängert.
+ * @returns { vanes: [{ f, C(zA), zS, zE, atThroat, atMouth, tg(zA), sigmaAt(zA), zAt(σ), L, width(σ), ext }], free, outerChannel }
+ */
+function vaneReference(d) {
+  const { s, vanes: v } = d, N = 20000, M = 2000;
+  const kp = clothoidPoints(s, N), fronts = [];
+  for (let i = 1; i + 1 < kp.length; i++) {
+    const [x, z] = kp[i], th = Math.atan2(kp[i + 1][0] - kp[i - 1][0], kp[i + 1][1] - kp[i - 1][1]), R = x / Math.sin(th), zc = z - x / Math.tan(th);
+    fronts.push({ R, zc, th, zA: zc + R });
+  }
+  const front = zA => {
+    const w = wavefrontAtAxis(s, zA);
+    if (w.part !== "klothoide" || fronts.length < 2) return { R: w.radius, zc: w.zCenter, th: w.halfAngle };
+    let k = fronts.findIndex(q => q.zA >= zA);
+    k = Math.min(Math.max(k, 1), fronts.length - 1);
+    const p = fronts[k - 1], q = fronts[k], u = (zA - p.zA) / (q.zA - p.zA);
+    return { R: p.R + u * (q.R - p.R), zc: p.zc + u * (q.zc - p.zc), th: p.th + u * (q.th - p.th) };
+  };
+  const vanes = v.fractions.map((f, i) => {
+    const C = zA => { const w = front(zA); return [w.R * Math.sin(f * w.th), w.zc + w.R * Math.cos(f * w.th)]; };
+    const tg = zA => { const a = C(zA - 1e-4), b = C(zA + 1e-4), l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+    const zS = v.starts[i], zE = v.zEnd, atThroat = v.atThroat && v.stages[i] === 0, atMouth = Math.abs(zE - s.zApex) < 1e-9;
+    const zs = Array.from({ length: M + 1 }, (_, k) => zS + (zE - zS) * k / M), pts = zs.map(C);
+    // Throat: Tangente am Beginn (einseitig) bis z = 0
+    const t0 = (() => { const a = C(zS), b = C(zS + 1e-4), l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; })();
+    const ext = atThroat && pts[0][1] > 0 ? pts[0][1] / t0[1] : 0;
+    const cum = [ext];
+    for (let k = 1; k <= M; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
+    const L = cum[M], t = v.thickness, cap = TIP_MAX_SHARE * L;
+    const ls = v.tip.start ? Math.min(v.tip.want, cap) : 0, le = v.tip.end ? Math.min(v.tip.want, cap) : 0;
+    const width = sg => Math.min(t, ls > 0 ? TIP_WIDTH + (t - TIP_WIDTH) * sg / ls : t, le > 0 ? TIP_WIDTH + (t - TIP_WIDTH) * (L - sg) / le : t);
+    const zAt = sg => { const k = Math.max(1, cum.findIndex(c => c >= sg)); return zs[k - 1] + (zs[k] - zs[k - 1]) * (sg - cum[k - 1]) / (cum[k] - cum[k - 1]); };
+    const start = ext > 0 ? [pts[0][0] - ext * t0[0], 0] : pts[0];
+    // Polygonzug in z für das Ausweichen der Wandstrahlen
+    const poly = [...(ext > 0 ? [start] : []), ...pts];
+    const xAt = z => { if (z < poly[0][1] || z > poly.at(-1)[1]) return null; const k = Math.max(1, poly.findIndex(q => q[1] >= z)); const [x1, z1] = poly[k - 1], [x2, z2] = poly[k]; return x1 + (x2 - x1) * (z - z1) / ((z2 - z1) || 1); };
+    return { f, C, tg, t0, zS, zE, atThroat, atMouth, L, ls, le, width, zAt, start, xAt, ext };
+  });
+  // Bänder der Lamellen bei z (volle Dicke + Rand MIN_CHANNEL/4 je Seite), sortiert
+  const bands = z => vanes.map(q => q.xAt(z)).filter(x => x != null).map(x => [x - v.thickness / 2 - MIN_CHANNEL / 4, x + v.thickness / 2 + MIN_CHANNEL / 4]).sort((a, b) => a[0] - b[0]);
+  /** x, oder – liegt x in einem Band – die Mitte des Kanals, in dem x liegt (zwischen den Bändern bzw. Band und Wand ±xw). */
+  const free = (z, x, xw) => {
+    const bs = bands(z), hit = bs.find(([a, b]) => x >= a && x <= b);
+    if (!hit) return x;
+    const edges = [-xw, ...bs.flat(), xw], k = edges.indexOf(hit[1]);
+    return (hit[1] + edges[k + 1]) / 2;
+  };
+  /** Mitte des äußersten Kanals rechts (zwischen äußerster Lamelle und Wand xw); ohne Lamelle bei z: 0. */
+  const outerChannel = (z, xw) => { const bs = bands(z); return bs.length ? (bs.at(-1)[1] + xw) / 2 : 0; };
+  return { vanes, free, outerChannel };
+}
+
+/**
+ * Lamellen gegen die Formel (Referenz: vaneReference): waagerechte Strahlen quer durch die Lamelle (senkrecht zur Mittellinie, in mehreren
+ * Höhen), Abstand der Seitenflächen von der Mittellinie = halbe Dicke (mit Spitzen); senkrechte Strahlen auf der Mittellinie: ein Stück von
+ * Boden bis Deckel (Lamelle und Wand vereint); an Beginn und Ende Strahlen entlang der Tangente: die Stirn liegt am Endpunkt (am Mund auf dem
+ * Mundbogen, am Throat in z = 0). Ein Strahl, der nicht genau ein Stück trifft, wirft.
+ */
+export function vaneCheck(kit, d, body, dense = true) {
+  const { s, hMouth } = d, zF = s.zFocus, B = 10000, hp = radialHeight(d), { vanes } = vaneReference(d);
+  const r = { lamellenStrahlen: 0, dicke: 0, stirn: 0, durchgehend: 0 };
+  const one = (segs, what) => { if (segs.length !== 1) throw new Error(`Lamellenprüfung: ${what} trifft ${segs.length} Stücke`); return segs[0]; };
+  const hIn = ([x, z]) => { const rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x); return Math.min(hp(zF + rr), hMouth / 2); };
+  const gap = MIN_CHANNEL * 0.4;   // so weit reicht der Strahl über die Seitenflächen hinaus: kleiner als der halbe engste Kanal
+  vanes.forEach((q, i) => {
+    // Stellen entlang der Lamelle (Bogenlänge), dazu die Mitte jeder Spitze
+    const fr = pick(dense, [0.05, 0.2, 0.4, 0.6, 0.8, 0.95], [0.15, 0.5]);   // dünn: eine Stelle im Eingang (gekrümmt), eine in der Mitte
+    const sgs = [...fr.map(x => x * q.L), ...(q.ls > 0 ? [q.ls / 2] : []), ...(q.le > 0 ? [q.L - q.le / 2] : [])].filter(sg => sg >= q.ext + 0.5);
+    for (const sg of sgs) {
+      const zA = q.zAt(sg), P = q.C(zA), t = q.tg(zA), n = [t[1], -t[0]], w = q.width(sg), h0 = hIn(P);
+      if (P[1] < 1) continue;
+      for (const hf of pick(dense, [0, 0.45, -0.45], [0])) {
+        const h = hf * h0, A = [P[0] - (w / 2 + gap) * n[0], h, P[1] - (w / 2 + gap) * n[1]], Bq = [P[0] + (w / 2 + gap) * n[0], h, P[1] + (w / 2 + gap) * n[1]];
+        const [s0, s1] = one(along3(kit, body, A, Bq), `Querstrahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}, h ${h.toFixed(1)}`);
+        const dev = Math.max(Math.abs(s0 - gap), Math.abs(s1 - gap - w));
+        r.lamellenStrahlen++; r.dicke = Math.max(r.dicke, dev);
+      }
+      const [lo, hi] = one(hits(kit, body, [P[0], -B, P[1]], [P[0], B, P[1]], 1), `senkrechter Strahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}`);
+      if (!(lo < -h0 && hi > h0)) throw new Error(`Lamellenprüfung: Lamelle ${i + 1} bei σ ${sg.toFixed(1)} reicht nicht von Boden bis Deckel`);
+      r.lamellenStrahlen++; r.durchgehend++;
+    }
+    // Stirnen: von 1 mm innen entlang der Tangente nach außen (h = 0)
+    const ends = [[q.start, q.ext > 0 ? q.t0 : q.tg(q.zS), -1], [q.C(q.zE), q.tg(q.zE), 1]];
+    for (const [E, t, sd] of ends) {
+      const A = [E[0] - sd * t[0], 0, E[1] - sd * t[1]], Bq = [E[0] + sd * 5 * t[0], 0, E[1] + sd * 5 * t[1]];
+      const [, s1] = one(along3(kit, body, A, Bq), `Stirnstrahl Lamelle ${i + 1} ${sd < 0 ? "Beginn" : "Ende"}`);
+      r.lamellenStrahlen++; r.stirn = Math.max(r.stirn, Math.abs(s1 - 1));
+    }
+  });
   return r;
 }
 
@@ -440,6 +540,10 @@ export function formCheck(kit, d, b, dense = false) {
       : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
   }
   if (shell) lim.platteAnschluss = EPS_FORM;
+  if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
+    Object.assign(r, vaneCheck(kit, d, b.body, dense));
+    Object.assign(lim, { dicke: EPS_FORM, stirn: EPS_FORM });
+  }
   if (shell && d.flange) {
     Object.assign(r, flangeCheck(kit, d, b.body, dense));
     Object.assign(lim, { seiten: EPS_FORM, rand: EPS_FORM, rundung: EPS_FORM, bohrungen: EPS_FORM });

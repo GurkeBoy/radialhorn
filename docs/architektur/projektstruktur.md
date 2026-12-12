@@ -58,13 +58,14 @@ src/
     FlanschSchnitt.jsx     — Schnittfläche des Throat-Flanschs (Draufsicht, Seitenriss; Kontur: flangeSectionOutline)
     WandSchnitt.jsx        — Schnittfläche der Schale (Wandstärke) in Draufsicht und Seitenriss
     Frequenzgang.jsx       — SPL und elektrische Impedanz über log f (Simulation), Phase zuschaltbar
-  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch): formen.js (Kurvenformeln:
+  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch, Lamellen): formen.js (Kurvenformeln:
                              Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
                              fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
                              des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
                              an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
                              Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
-                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), flansch.js (Throat-Flansch, alle Bauformen), export.js (brepUncovered, buildBody, brepStep mit
+                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
+                             den Wandformeln, Grundriss mit Knick und Spitzen), export.js (brepUncovered, buildBody, brepStep mit
                              Sicherung, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
                              dünn im Export – formCheck)
   export/

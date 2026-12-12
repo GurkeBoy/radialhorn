@@ -18,15 +18,14 @@ import { ovalSection, boxSection } from "./quer.js";
 
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
- * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse). Die Netze (bodies.js) nehmen außerdem Throat-Flansch (mit Stützrippen),
- * Wand- und Mantelrippen, beim Radialhorn auch Lamellen, gerundete Kanten und Morph – die fehlen hier noch.
+ * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch, beim Radialhorn mit Lamellen. Die Netze (bodies.js) nehmen
+ * außerdem Stützrippen am Throat-Flansch, Wand- und Mantelrippen, beim Radialhorn auch gerundete Kanten und Morph – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
   if (d.flange?.ribs) why.push("flangeRibs");
   if (d.wallRibs) why.push("ribs");
-  if (d.vanes) why.push("vanes");
   if (d.edgeR > 0) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
   if (d.morph?.mouth) why.push("mouthRound");

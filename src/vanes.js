@@ -24,7 +24,7 @@ export const VANE_END_MODES = ["mouth", "z", "channel"];
 export const VANE_STAGE_MODES = ["channel", "z"];
 
 const MIN_LENGTH = 5;          // kürzeste Lamelle (Unterschied der Achsenstellen) [mm]
-const MIN_CHANNEL = 1;         // kleinste lichte Kanalbreite am Beginn [mm]
+export const MIN_CHANNEL = 1;       // kleinste lichte Kanalbreite am Beginn [mm]
 export const TIP_WIDTH = 0.4;         // Breite der Spitze [mm]: eine Düsenbahn, so schmal druckt ein 0,4-mm-Drucker noch sauber
 export const TIP_MAX_SHARE = 0.4;     // eine Spitze nimmt höchstens diesen Anteil der Lamellenlänge ein
 export const VANE_SAMPLES = 32;       // Stützstellen entlang der Lamelle
@@ -240,7 +240,8 @@ export function resolveVanes(s, spec) {
       if (z0 > 1e-9) p.unshift([x0 - (x1 - x0) / ((z1 - z0) || 1) * z0, 0]);
     });
   }
-  const tip = { start: !!spec.tip?.start && t > TIP_WIDTH, end: !!spec.tip?.end && t > TIP_WIDTH, length: 0 };
+  // want: gewünschte Spitzenlänge (je Lamelle höchstens TIP_MAX_SHARE ihrer Länge, STEP aus den Formeln: brep/lamellen.js); length: kürzeste wirksame
+  const tip = { start: !!spec.tip?.start && t > TIP_WIDTH, end: !!spec.tip?.end && t > TIP_WIDTH, length: 0, want: spec.tip?.length ?? 0 };
   const widths = paths.map(p => p.map(() => t));
   if (ok && (tip.start || tip.end) && spec.tip.length > 0) {
     let shortest = Infinity;

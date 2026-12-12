@@ -10,11 +10,15 @@
  * - Schale = Außenkörper − Luft, ab z = 0. Ohne Wand das Luftvolumen: Luft ∩ Draufsicht bis zum Mundbogen (ab z = 0).
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); 2D-Teile entstehen in der Ebene Y = 0 als (u, z).
  *
- * Nicht abgedeckt (brepUncovered in export.js): Throat-Flansch, Rippen, Lamellen, gerundete Kanten, Morph, Radial-Ellipse.
+ * - Lamellen (lamellen.js, nur mit Wand – das Luftvolumen der App hat keine): Grundriss senkrecht durchgezogen und aus der Luft genommen,
+ *   Schale = Außenkörper − (Luft − Lamellen). So füllt jede Lamelle den Kanal von Boden bis Deckel und ist mit der Wand ein Stück; am Throat
+ *   und am Mund reicht der Grundriss über die Schale hinaus, die ihn dort quer abschneidet.
+ * Throat-Flansch: flansch.js. Nicht abgedeckt (brepUncovered in export.js): Stützrippen, Wandrippen, gerundete Kanten, Morph, Radial-Ellipse.
  */
 import { flareStart, makeProfile } from "../horn-math.js";
 import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { wallEdges } from "./rund.js";
+import { vanePlanFaces } from "./lamellen.js";
 
 /** Seitenprofil des Entwurfs (halbe Höhe über z) wie exportDesign – im Worker neu gebaut, die Funktion selbst ist nicht übertragbar. */
 export const sideProfile = d => makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet);
@@ -170,6 +174,8 @@ export function buildRadial(kit, d) {
   const sideOuter = [toSide(faceOfAny([segment([-e0[0], e0[1]], e0), ...outer2d.edges, segment(e1, [-e1[0], e1[1]]), ...outer2d.edges.map(mir)]))];
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));
   log.mundabschluss = { aufS: Er.isS ?? false };
+  // Lamellen: aus der Luft genommen (auch für die Öffnung des Throat-Flanschs, durch die sie laufen)
+  const channel = d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
   // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
-  return { body: cut(outer, air), log, air: () => air };
+  return { body: cut(outer, channel), log, air: () => channel };
 }

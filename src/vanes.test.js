@@ -482,13 +482,13 @@ describe("Spitzen (druckbarer Keil an Beginn und Ende)", () => {
   it("ohne Spitzen: überall volle Dicke, Wege unverändert", () => {
     const plain = resolveVanes(s, spec({ count: 3, start: { mode: "z", value: 160 } })), off = resolveVanes(s, tip(false, false));
     expect(plain.widths.every(w => w.every(v => v === 2))).toBe(true);
-    expect(plain.tip).toEqual({ start: false, end: false, length: 0 });
+    expect(plain.tip).toEqual({ start: false, end: false, length: 0, want: 0 });
     expect(off.paths).toEqual(plain.paths);
   });
 
   it("spitzer Beginn und spitzes Ende: Dicke 0,4 mm an den Enden, nach der Spitzenlänge wieder voll, dazwischen linear", () => {
     const v = resolveVanes(s, tip(true, true, 12));
-    expect(v.tip).toEqual({ start: true, end: true, length: 12 });
+    expect(v.tip).toEqual({ start: true, end: true, length: 12, want: 12 });
     v.paths.forEach((p, i) => {
       const w = v.widths[i];
       expect(p).toHaveLength(w.length);
