@@ -89,9 +89,17 @@ describe("Prüfung im Export (formCheck, dünn)", () => {
 });
 
 describe("nicht abgedeckt", () => {
-  it("gerundete Kanten, Rund → eckig, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch und Stützrippen nicht", () => {
+  it("gerundete Kanten außerhalb von kanten.js werden gemeldet", () => {
+    const e = { ...wall, edgeOn: true };
+    expect(brepUncovered(design({ ...e, clothoidOn: true, clothoidLength: 150 }))).toEqual(["edges"]);
+    expect(brepUncovered(design({ ...e, rimMode: "angle", rimAngle: 30 }))).toEqual(["edges"]);
+    // Kehle: Füllhöhe der Ausrundung über FILL_MAX (Wand 26, r 26: 0,14 mm) bzw. nicht ausrundbar (Wand 40)
+    expect(brepUncovered(design({ ...e, wandstaerke: 26 }))).toEqual(["edges"]);
+    expect(brepUncovered(design({ ...e, wandstaerke: 40 }))).toEqual(["edges"]);
+  });
+
+  it("Rund → eckig, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch und Stützrippen nicht", () => {
     expect(brepUncovered(design({ ...wall, vanesOn: true }))).toEqual([]);
-    expect(brepUncovered(design({ ...wall, edgeOn: true }))).toContain("edges");
     expect(brepUncovered(design({ morphOn: true }))).toContain("morph");
     expect(brepUncovered(design({ mouthRoundOn: true }))).toEqual(["mouthRound"]);
     expect(brepUncovered(design({ ...wall, flangeOn: true }))).toEqual([]);

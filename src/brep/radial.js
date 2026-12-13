@@ -13,7 +13,8 @@
  * - Lamellen (lamellen.js, nur mit Wand – das Luftvolumen der App hat keine): Grundriss senkrecht durchgezogen und aus der Luft genommen,
  *   Schale = Außenkörper − (Luft − Lamellen). So füllt jede Lamelle den Kanal von Boden bis Deckel und ist mit der Wand ein Stück; am Throat
  *   und am Mund reicht der Grundriss über die Schale hinaus, die ihn dort quer abschneidet.
- * Throat-Flansch: flansch.js. Nicht abgedeckt (brepUncovered in export.js): Stützrippen, Wandrippen, gerundete Kanten, Morph, Radial-Ellipse.
+ * Throat-Flansch: flansch.js. Gerundete Längskanten: kanten.js (Außenkörper von dort, die Luft von hier). Nicht abgedeckt (brepUncovered in
+ * export.js): Stützrippen, Wandrippen, Morph, Radial-Ellipse.
  */
 import { flareStart, makeProfile } from "../horn-math.js";
 import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
@@ -43,10 +44,11 @@ export function filletClothoidForm(d) {
 
 /**
  * Körper des Radialhorns in App-Koordinaten: mit Wand (d.wall > 0) die Schale, sonst das Luftvolumen.
- * @param d  brepInput(exportDesign(…)): s, rt, wall, hMouth, curve, hypexT, fillet
- * @returns {{ body, log }}
+ * @param d     brepInput(exportDesign(…)): s, rt, wall, hMouth, curve, hypexT, fillet
+ * @param opts  { airOnly }: nur die Luft (für die gerundeten Kanten, kanten.js: der Außenkörper kommt von dort)
+ * @returns {{ body, log, air }}
  */
-export function buildRadial(kit, d) {
+export function buildRadial(kit, d, opts = {}) {
   const { oc, pnt, segment, polygon, cut, common, fuse, faceOfAny, offsetSmooth, fitForm } = kit;
   const { s, rt, hMouth, fillet } = d, t = d.wall > 0 ? d.wall : 0, hp = sideProfile(d);
   const log = { versatz: [] };
@@ -141,6 +143,9 @@ export function buildRadial(kit, d) {
   // Deckel über dem Stück Seitenwand an, das an den Ecken über den Mundbogen hinausreicht. Im Horn ist die Höhe ohnehin ≤ hMouth/2.
   const air = common(common(upright(planAir), heightBody([sideAir])), box(-B, -hMouth / 2, -B, B, hMouth / 2, B));
   if (!(t > 0)) return { body: common(air, upright(planToArc)), log };
+  // Lamellen: aus der Luft genommen (auch für die Öffnung des Throat-Flanschs, durch die sie laufen)
+  const channel = d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
+  if (opts.airOnly) return { log, air: () => channel };
 
   // ── Außenkörper. Wandbänder einseitig nach außen (ein zweiseitiges Band ragte mit seiner Innenhälfte zwischen Mundbogen und Wandende als
   // 0,3–0,6 mm breiter Keil vor), je Seite aus den (gespiegelten) Kanten gebaut, nicht die Fläche gespiegelt (gespiegelte Flächen sind
@@ -174,11 +179,6 @@ export function buildRadial(kit, d) {
   const sideOuter = [toSide(faceOfAny([segment([-e0[0], e0[1]], e0), ...outer2d.edges, segment(e1, [-e1[0], e1[1]]), ...outer2d.edges.map(mir)]))];
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));
   log.mundabschluss = { aufS: Er.isS ?? false };
-  // Lamellen: aus der Luft genommen (auch für die Öffnung des Throat-Flanschs, durch die sie laufen)
-  const channel = d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
   // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
-  // Prototyp gerundete Kanten: langer Außenkörper (über Mund und Throat hinaus) und die Schnitte, die ihn auf outer bringen
-  const outerLong = () => common(upright(insideOuter), heightBody(sideOuter));
-  const trim = shape => [...pastRim, pastArc].reduce((a, f) => cut(a, upright(f)), common(shape, box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B)));
-  return { body: cut(outer, channel), log, air: () => channel, outer, outerLong, trim };
+  return { body: cut(outer, channel), log, air: () => channel };
 }

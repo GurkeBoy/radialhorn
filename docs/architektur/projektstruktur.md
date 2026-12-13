@@ -36,6 +36,8 @@ src/
   flank-ribs.js           — seitliche Wandrippen (Seitenwände, beide Seiten): Längsrippen hochkant auf einem Anteil der Wandhöhe, Querrippen mit Eckbogen am freien Ende, eigene Rampen und Zylinder an Kreuzungen (resolveFlankRibs, flankRibBodies, flankOutlines); Achsenstellen der Querrippen (crossAxes); den Ring der verbundenen Deckel-Querrippen baut wall-ribs.js (ringOf)
   flange-round.js          — Randverrundung der Throat-Flanschplatte: wirksamer Radius (flangeRounds), auch für den STEP-Bau aus den Formeln
   flange-ribs.js           — Stützrippen am Flansch: Schnitt mit dem Außenkörper, ein geschlossener Körper je Rippe, Überlapp für das Volumen
+  edge-limit.js            — gerundete Längskanten des Radialhorns: Ausrundung der Kehle am Aufweitungsbeginn (kleinstes R mit
+                             glatter Rundung, Füllhöhe ≤ FILL_MAX), größter Kantenradius; Bausteine innerSide, kehleArc für brep/kanten.js
   wall-advice.js           — Wandstärke-Empfehlung: Plattenmechanik (Kasten mit starren Ecken), Werkstoffe, Ampel; rein funktional
   theme.js                 — Farben (UI, COLOR), Schrift, SVG-Stile, Raumecken-Strichmuster, GLOBAL_CSS
   fonts.js                 — eingebettete Schrift DM Mono (@font-face aus assets/fonts/, OFL 1.1)
@@ -64,7 +66,8 @@ src/
                              des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
                              an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
                              Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
-                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
+                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), kanten.js (gerundete Längskanten des Radialhorns:
+                             Kugelbahn und Streifen aus den Formeln – edgePlan –, Flächen, Nähen, Luft abziehen), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
                              den Wandformeln, Grundriss mit Knick und Spitzen), export.js (brepUncovered, buildBody, brepStep mit
                              Sicherung, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
                              dünn im Export – formCheck)

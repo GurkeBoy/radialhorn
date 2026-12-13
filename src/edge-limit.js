@@ -3,7 +3,7 @@
  * Aufweitung einen konkaven Knick hat (ohne Profilverrundung): dort wird die Mulde des Außenprofils mit einem Kreis vom Radius R
  * ausgerundet (nur außen, Kanal und Akustik unverändert). R folgt aus der Glattheit der Rundung, die Füllhöhe der Ausrundung ist
  * begrenzt; daraus der größte Kantenradius. Herleitung und Messungen: Prototyp validation/prototyp/out/kanten-mund.mjs (nicht im
- * Repository) und docs/architektur/koerper.md.
+ * Repository) und docs/architektur/koerper.md. Die Bausteine (innerSide, kehleArc) nimmt auch der Bau der Kanten (brep/kanten.js).
  *
  * Kanalfläche der Kugeln (Radius r, Mittelpunktsbahn C): glatt, solange f = 1 − r·κ·N > 0 (κ Krümmungsvektor der Bahn, N Richtung auf dem
  * Kennkreis). Die Wand allein (Draufsichtkrümmung der Bahn) lässt f_w; die Drehung des Deckels in der Ausrundung darf höchstens die Hälfte
@@ -17,22 +17,39 @@ import { traktrixForm, transitionForm } from "./brep/formen.js";
 export const FILL_MAX = 0.1;
 
 /**
- * Seitenprofil innen, nach zApex als Gerade mit der Endsteigung verlängert, mit Ableitung (einseitig an den Knicken).
- * @param profile  z ↦ halbe Innenhöhe (makeProfile, ohne Verrundung)
+ * Seitenprofil innen, nach zApex als Gerade mit der Endsteigung verlängert (wie radial.js), mit Ableitung (einseitig an den Knicken)
+ * und Normalen: par(z) = { m: h′, n: 1/√(1 + h′²), h }.
+ * @param profile  z ↦ halbe Innenhöhe (makeProfile, mit der Verrundung fillet, falls an)
+ * @param fillet   Profilverrundung (zT1, zT2) oder null: ohne sie ist der Aufweitungsbeginn zK ein Knick
  */
-function sideOf(s, profile) {
+export function innerSide(s, profile, fillet = null) {
   const z1 = s.zApex, hq = 1e-2, hp = profile;
   const slope1 = (-25 * hp(z1) + 48 * hp(z1 - hq) - 36 * hp(z1 - 2 * hq) + 16 * hp(z1 - 3 * hq) - 3 * hp(z1 - 4 * hq)) / (-12 * hq);
   const h = z => z <= z1 ? hp(z) : hp(z1) + slope1 * (z - z1);
-  const zK = flareStart(s), breaks = [zK, z1];
+  const zK = flareStart(s), flatEnd = fillet ? fillet.zT1 : zK, breaks = fillet ? [fillet.zT1, fillet.zT2, z1] : [zK, z1];
   const dh = z => {
-    if (z <= zK) return 0;
+    if (z <= flatEnd) return 0;
     if (z >= z1) return slope1;
     const d = 1e-2, near = breaks.find(b => Math.abs(z - b) < 2 * d + 1e-12), side = near === undefined ? 0 : (z >= near ? 1 : -1);
     if (side === 0) return (-h(z + 2 * d) + 8 * h(z + d) - 8 * h(z - d) + h(z - 2 * d)) / (12 * d);
     return side * (-25 * h(z) + 48 * h(z + side * d) - 36 * h(z + 2 * side * d) + 16 * h(z + 3 * side * d) - 3 * h(z + 4 * side * d)) / (12 * d);
   };
-  return { h, dh, zK, h0: h(0) };
+  const par = z => { const m = dh(z), n = 1 / Math.sqrt(1 + m * m); return { m, n, h: h(z) }; };
+  return { h, dh, par, zK, flatEnd, breaks, z1, slope1, h0: h(0) };
+}
+
+/**
+ * Ausrundung der Kehle mit Radius R: Kreis in der Mulde des Außenprofils zwischen flachem Deckel (Höhe P = h0 + t) und Parallelkurve
+ * des steigenden Teils, Mitte Q = p(zq) + (t + R)·N(zq) außerhalb des Körpers in Höhe P + R. Meridian-Abstand w (vom Throat gezählt wie z):
+ * Bogen von wq (Ende des flachen Teils) bis wb; Kugelmittelpunkte darüber im Band m0 … m1 (Abstand vom Fokus in der Draufsicht).
+ * @returns {{ R, P, zq, wq, sb, wb, hb, m0, m1 } | null}  sb = sin ψ (Knickwinkel am Ende des Bogens); null: kein Bogen gefunden
+ */
+export function kehleArc(s, side, t, r, R) {
+  const P = side.h0 + t, zF = s.zFocus;
+  const zq = bisect(z => { const q = side.par(z); return q.h + (t + R) * q.n - (P + R); }, side.zK + 1e-12, side.zK + 2 * (t + R) + 50);
+  if (zq === null) return null;
+  const q = side.par(zq), wq = zq - (t + R) * q.m * q.n, sb = q.m * q.n;
+  return { R, P, zq, wq, sb, wb: zq - t * q.m * q.n, hb: q.h + t * q.n, m0: wq - zF, m1: wq + (R + r) * sb - zF };
 }
 
 function bisect(g, lo, hi) {
@@ -59,20 +76,15 @@ function wallPieces(s, rt, t) {
 
 /**
  * Ausrundung der Kehle für Kantenradius r: kleinstes R mit f ≥ f_w/2 und die Füllhöhe, gesucht bis zur Füllhöhe fillMax.
+ * @param profile  Seitenprofil ohne Verrundung (mit Verrundung gibt es keinen Knick und keine Ausrundung)
  * @returns {{ R: number | null, fill: number, reason?: "focus" }}  R null (Füllhöhe Infinity): kein R bis fillMax, bzw. die Bahn kreuzt
  *   die Ausrundung hinter dem Fokus (reason "focus") bzw. vor dem Fokus gar nicht (reason "band": die Kugeln liegen schon am Throat
  *   jenseits der Ausrundung) – in beiden Fällen gilt das Modell nicht, nicht berechenbar
  */
 export function kehleRounding(s, rt, profile, t, r, fillMax = FILL_MAX) {
   if (!(t > 0 && r > 0)) return null;
-  const zF = s.zFocus, side = sideOf(s, profile), P = side.h0 + t;
-  const par = z => { const m = side.dh(z), n = 1 / Math.sqrt(1 + m * m); return { m, n, h: side.h(z) }; };
-  const kxOf = R => {
-    const zq = bisect(z => { const q = par(z); return q.h + (t + R) * q.n - (P + R); }, side.zK + 1e-12, side.zK + 2 * (t + R) + 50);
-    if (zq === null) return null;
-    const q = par(zq), wq = zq - (t + R) * q.m * q.n, sb = q.m * q.n;
-    return { R, zq, wq, sb, m0: wq - zF, m1: wq + (R + r) * sb - zF };
-  };
+  const zF = s.zFocus, side = innerSide(s, profile), P = side.h0 + t;
+  const kxOf = R => kehleArc(s, side, t, r, R);
   // Mittelpunktsbahn in der Draufsicht: Parallele zur Wand im Abstand d = t − r (c = W + d·n). Mit Wandtangente T, Normale n und Krümmung
   // κ (dT/dσ = κ·n): dc/dσ = (1 − dκ)·T, Krümmung der Bahn κ_c = κ/(1 − dκ), gleiche Normale. Meridiankoordinate m = |c − F| über der
   // Bogenlänge τ der Bahn: m' = T·e, m'' = κ_c·(n·e) + (1 − m'²)/m (e = (c − F)/m). Alles aus P, D, D2 der Wandformel – exakt, ohne

@@ -8,6 +8,7 @@ import { TIP_WIDTH, TIP_MAX_SHARE, MIN_CHANNEL } from "../vanes.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
+import { kehleOuterHeight, edgePlan } from "./kanten.js";
 import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
@@ -59,6 +60,23 @@ function hits(kit, body, a, b, k) {
   }).sort((x, y) => x[0] - y[0]);
 }
 
+/**
+ * Strahlen gebündelt: alle in einem Boolean (flaeche.js rayHitsMany). Je Strahl ein eigener Boolean lässt im wasm-Speicher Zwischendaten
+ * liegen (gemessen 2026-12-13 am Radialhorn mit gerundeten Kanten: ≈ 20 MB je Strahl auch nach Freigabe des Boolean-Objekts, die dichte
+ * Prüfung +2,3 GB, im zweiten Fall Absturz; gebündelt 80 Strahlen +30 MB). rays: { ray: [A, B], take(segs) }, segs = Abschnitte [s0, s1] in
+ * mm ab A.
+ */
+function shoot(kit, body, rays) {
+  if (!rays.length) return;
+  const hs = createSurfaces(kit).rayHitsMany(body, rays.map(x => x.ray));
+  rays.forEach((x, k) => x.take(hs[k]));
+}
+/** Abschnitte auf einem achsparallelen Strahl A → B (B[k] > A[k]) als [min, max] der Koordinate k. */
+const onAxis = (ray, k, segs) => {
+  if (!(ray[1][k] > ray[0][k])) throw new Error("Strahlprüfung: Strahl nicht in +Achsrichtung");
+  return segs.map(([s0, s1]) => [ray[0][k] + s0, ray[0][k] + s1]);
+};
+
 /** Abschnitte [s0, s1] des Körpers auf der Strecke A → B, in mm ab A (beliebige Richtung). */
 function along3(kit, body, A, Bp) {
   const { oc } = kit, len = Math.hypot(Bp[0] - A[0], Bp[1] - A[1], Bp[2] - A[2]), dir = [0, 1, 2].map(k => (Bp[k] - A[k]) / len);
@@ -84,7 +102,7 @@ const plateZone = (th, ...zs) => !(th > 0) || Math.min(...zs) > th + 0.5 ? "wand
  */
 function mouthCheck(kit, body, M, T, E, a, t, place = (q, phi) => [q[0] * Math.cos(phi), q[0] * Math.sin(phi), q[1]],
   phis = [0, 1, 2, 3, 4, 5, 6, 7].map(k => k * Math.PI / 4), fs = MOUTH_F) {
-  const { oc } = kit, dir = [Math.sin(a), Math.cos(a)], nrm = [Math.cos(a), -Math.sin(a)];
+  const dir = [Math.sin(a), Math.cos(a)], nrm = [Math.cos(a), -Math.sin(a)], rays = [];
   const len = Math.hypot(E[0] - M[0], E[1] - M[1]), D = [(E[0] - M[0]) / len, (E[1] - M[1]) / len];
   const cr = (u, v) => u[0] * v[1] - u[1] * v[0], straightLen = Math.hypot(M[0] - T[0], M[1] - T[1]), sin = Math.abs(cr(dir, D));
   const r = { mundStrahlen: 0, mund: 0, mundSenkrecht: 0 };
@@ -94,18 +112,18 @@ function mouthCheck(kit, body, M, T, E, a, t, place = (q, phi) => [q[0] * Math.c
     const v0 = Math.max(vExit - 20, -0.999 * straightLen);                  // nur in der geraden Wand
     if (!(v0 < vExit)) throw new Error(`Mundprüfung: keine gerade Wand vor der Stirnfläche bei f ${f}`);
     for (const phi of phis) {
-      const at = v => place([O[0] + v * dir[0], O[1] + v * dir[1]], phi), A = at(v0), X = at(vExit);
-      const segs = kit.parts(kit.common(new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Pnt(...A), new oc.gp_Pnt(...at(vExit + 50))).Edge(), body), "TopAbs_EDGE");
-      if (segs.length !== 1) throw new Error(`Mundprüfung: Strahl f ${f}, ${typeof phi === "number" ? `φ ${(phi * 180 / Math.PI).toFixed(0)}°` : JSON.stringify(phi)} trifft ${segs.length} Wandstücke`);
-      const ad = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(segs[0]));
-      const far = [ad.Value(ad.FirstParameter()), ad.Value(ad.LastParameter())].map(p => [p.X(), p.Y(), p.Z()])
-        .sort((p, q) => Math.hypot(q[0] - A[0], q[1] - A[1], q[2] - A[2]) - Math.hypot(p[0] - A[0], p[1] - A[1], p[2] - A[2]))[0];
-      const dev = Math.hypot(far[0] - X[0], far[1] - X[1], far[2] - X[2]);
-      r.mundStrahlen++;
-      r.mund = Math.max(r.mund, dev);
-      r.mundSenkrecht = Math.max(r.mundSenkrecht, dev * sin);
+      // Strahl entlang der Wand (dir Einheitsvektor, place längentreu): die Stirn liegt im Abstand vExit − v0 von A
+      const at = v => place([O[0] + v * dir[0], O[1] + v * dir[1]], phi);
+      rays.push({ ray: [at(v0), at(vExit + 50)], take: segs => {
+        if (segs.length !== 1) throw new Error(`Mundprüfung: Strahl f ${f}, ${typeof phi === "number" ? `φ ${(phi * 180 / Math.PI).toFixed(0)}°` : JSON.stringify(phi)} trifft ${segs.length} Wandstücke`);
+        const dev = Math.abs(segs[0][1] - (vExit - v0));
+        r.mundStrahlen++;
+        r.mund = Math.max(r.mund, dev);
+        r.mundSenkrecht = Math.max(r.mundSenkrecht, dev * sin);
+      } });
     }
   }
+  shoot(kit, body, rays);
   return r;
 }
 
@@ -293,26 +311,30 @@ const slopeOf = (f, z) => (f(z + 0.05) - f(z - 0.05)) / 0.1, perp = (dev, m) => 
 export function radialFormulaCheck(kit, d, body, dense = true) {
   const { s, wall: t, hMouth } = d, zF = s.zFocus, N = 20000, B = 10000, hp = radialHeight(d);
   const side = Array.from({ length: N + 1 }, (_, i) => { const z = -2 * t + (s.zApex + 2 * t) * i / N; return [hp(z), z]; });
-  const hOut = envelope(side, t);
+  // mit gerundeten Kanten ist die Kehle am Aufweitungsbeginn außen ausgerundet (kanten.js): dort die Sollhöhe des Bogens
+  const hEnv = envelope(side, t), kehle = d.edgeR > 0 ? kehleOuterHeight(d) : null, hOut = kehle ? w => kehle(w) ?? hEnv(w) : hEnv;
   const { plan, T, M, a } = radialPlan(d, 2 * t), xIn = along(plan), xOut = envelope(plan, t);
   const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0, platteAnschluss: 0 };
   const th = d.flange?.thickness ?? 0, vr = d.vanes?.ok ? vaneReference(d) : null;
   // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
   // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
-  const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4);
+  const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4), rays = [];
   for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
     const z = s.zMouth * i / nv, x = vr ? vr.free(z, f * xIn(z), xIn(z)) : f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
     const zone = plateZone(th, z);
     if (z >= zF && rr > s.arcR - t || zone === "aus") continue;
     const expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t), end = zone === "platte" ? expOut + 1 : B;
-    const segs = hits(kit, body, [x, zone === "platte" ? 0 : -B, z], [x, end, z], 1).filter(([lo]) => lo > 0);
-    if (segs.length !== 1) throw new Error(`Formelprüfung: senkrechter Strahl bei x ${x.toFixed(1)}, z ${z.toFixed(1)} trifft oben ${segs.length} Wandstücke`);
-    const [lo, hi] = segs[0], g = z >= zF ? 1 : Math.SQRT2, capped = hOut(zF + rr) > hMouth / 2 + t;
-    r.senkrecht++; r.hInnen = Math.max(r.hInnen, Math.abs(lo - expIn));
-    r.hInnenS = Math.max(r.hInnenS, perp(Math.abs(lo - expIn), slopeOf(hp, zF + rr) * g));
-    if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); continue; }
-    r.hAussen = Math.max(r.hAussen, Math.abs(hi - expOut));
-    r.hAussenS = Math.max(r.hAussenS, perp(Math.abs(hi - expOut), capped ? 0 : slopeOf(hOut, zF + rr) * g));
+    const ray = [[x, zone === "platte" ? 0 : -B, z], [x, end, z]];
+    rays.push({ ray, take: all => {
+      const segs = onAxis(ray, 1, all).filter(([lo]) => lo > 0);
+      if (segs.length !== 1) throw new Error(`Formelprüfung: senkrechter Strahl bei x ${x.toFixed(1)}, z ${z.toFixed(1)} trifft oben ${segs.length} Wandstücke`);
+      const [lo, hi] = segs[0], g = z >= zF ? 1 : Math.SQRT2, capped = hOut(zF + rr) > hMouth / 2 + t;
+      r.senkrecht++; r.hInnen = Math.max(r.hInnen, Math.abs(lo - expIn));
+      r.hInnenS = Math.max(r.hInnenS, perp(Math.abs(lo - expIn), slopeOf(hp, zF + rr) * g));
+      if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); return; }
+      r.hAussen = Math.max(r.hAussen, Math.abs(hi - expOut));
+      r.hAussenS = Math.max(r.hAussenS, perp(Math.abs(hi - expOut), capped ? 0 : slopeOf(hOut, zF + rr) * g));
+    } });
   }
   // waagerechte Strahlen in der Mittelebene, solange außen die Wand liegt: bis zur Außenkante E der Stirn (rim.js)
   const Er = mouthEdgeOuter(s, M, outerParallelStart(xOut, T, t, a), t);
@@ -321,17 +343,46 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
     if (zone === "aus") continue;
     // mit Lamellen ab der Mitte des äußersten Kanals (zwischen äußerster Lamelle und Wand)
     const end = zone === "platte" ? xOut(z) + 1 : B, x0 = vr ? vr.outerChannel(z, xIn(z)) : 0;
-    const segs = hits(kit, body, [x0, 0, z], [end, 0, z], 0);
-    if (segs.length !== 1) throw new Error(`Formelprüfung: waagerechter Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
-    const [lo, hi] = segs[0];
-    r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z)));
-    if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); continue; }
-    r.xAussen = Math.max(r.xAussen, Math.abs(hi - xOut(z))); r.xAussenS = Math.max(r.xAussenS, perp(Math.abs(hi - xOut(z)), slopeOf(xOut, z)));
+    const ray = [[x0, 0, z], [end, 0, z]];
+    rays.push({ ray, take: all => {
+      const segs = onAxis(ray, 0, all);
+      if (segs.length !== 1) throw new Error(`Formelprüfung: waagerechter Strahl bei z ${z.toFixed(1)} trifft ${segs.length} Wandstücke`);
+      const [lo, hi] = segs[0];
+      r.waagerecht++; r.xInnen = Math.max(r.xInnen, Math.abs(lo - xIn(z))); r.xInnenS = Math.max(r.xInnenS, perp(Math.abs(lo - xIn(z)), slopeOf(xIn, z)));
+      if (zone === "platte") { r.platteAnschluss = Math.max(r.platteAnschluss, Math.abs(hi - end)); return; }
+      r.xAussen = Math.max(r.xAussen, Math.abs(hi - xOut(z))); r.xAussenS = Math.max(r.xAussenS, perp(Math.abs(hi - xOut(z)), slopeOf(xOut, z)));
+    } });
   }
+  shoot(kit, body, rays);
   // Stirn der Seitenwände: Strahlen entlang der geraden Wand, beide Seiten, in mehreren Höhen innerhalb der Mundhöhe
   if (s.Ls > LS_APP) Object.assign(r, mouthCheck(kit, body, M, T, Er, a, t, (q, [sd, h]) => [sd * q[0], h, q[1]],
     [1, -1].flatMap(sd => pick(dense, [0, 0.25, -0.25, 0.45, -0.45], [0.25, -0.45]).map(k => [sd, k * hMouth])), pick(dense, MOUTH_F, MOUTH_F_FEW)));
   return r;
+}
+
+/**
+ * Gerundete Längskanten des Radialhorns gegen die Formel (kanten.js): Strahlen von außen auf den Kugelmittelpunkt C, unter dem Winkel θ
+ * zwischen Seiten- und Deckelnormale; der Körper beginnt im Abstand r von C (Rollkugel). Ein scharfer Körper beginnt auf der Diagonale
+ * erst bei r·√2. Ausgelassen: Throat-Flansch und Mund (dort enden die Streifen an Platte, Stirn und Kappe; die prüfen die übrigen Strahlen).
+ */
+export function radialEdgeCheck(kit, d, body, dense = true) {
+  const p = edgePlan(d), r = d.edgeR, th = d.flange?.thickness ?? 0, out = 5, res = { kantenStrahlen: 0, kante: 0 }, rays = [];
+  const slerp = (A, B, v) => { const w = Math.acos(Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])), sw = Math.sin(w);
+    return sw < 1e-12 ? A : [0, 1, 2].map(i => (Math.sin((1 - v) * w) * A[i] + Math.sin(v * w) * B[i]) / sw); };
+  for (const sc of p.secs.slice(1, -1)) for (const u of pick(dense, [0.125, 0.375, 0.625, 0.875], [0.5])) {
+    const b = p.gk(sc, u);
+    if (b.C[2] < th + r + out || b.m > p.arcR - r - 1) continue;
+    for (const v of pick(dense, [0.15, 0.5, 0.85], [0.5])) {
+      const N = slerp(b.Ns, b.Nt, v), A = b.C.map((x, i) => x + (r + out) * N[i]);
+      rays.push({ ray: [A, b.C], take: segs => {
+        if (!segs.length) throw new Error(`Formelprüfung: Kantenstrahl bei z ${b.C[2].toFixed(1)} trifft den Körper nicht`);
+        res.kantenStrahlen++; res.kante = Math.max(res.kante, Math.abs(segs[0][0] - out));
+      } });
+    }
+  }
+  shoot(kit, body, rays);
+  if (!res.kantenStrahlen) throw new Error("Formelprüfung: kein Kantenstrahl");
+  return res;
 }
 
 /**
@@ -632,6 +683,10 @@ export function formCheck(kit, d, b, dense = false) {
       : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
   }
   if (shell) lim.platteAnschluss = EPS_FORM;
+  if (shell && !d.s.round && !d.s.oval && d.edgeR > 0) {
+    Object.assign(r, radialEdgeCheck(kit, d, body, dense));
+    lim.kante = EPS_FORM;
+  }
   if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
     Object.assign(r, vaneCheck(kit, d, body, dense));
     Object.assign(lim, { dicke: EPS_FORM, stirn: EPS_FORM });

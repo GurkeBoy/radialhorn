@@ -65,9 +65,13 @@ export function createKit(oc) {
     if (!w.IsDone()) throw new Error("Umriss nicht geschlossen");
     return new oc.BRepBuilderAPI_MakeFace(w.Wire(), true).Face();
   };
-  const cut = (a, b) => new oc.BRepAlgoAPI_Cut(a, b, P).Shape();
-  const common = (a, b) => new oc.BRepAlgoAPI_Common(a, b, P).Shape();
-  const fuse = (a, b) => new oc.BRepAlgoAPI_Fuse(a, b, P).Shape();
+  // Boolean-Objekt nach dem Ergebnis freigeben (es hält die Datenstruktur des Schnitts); das Ergebnis ist eine eigene Kopie des Griffs
+  // (TopoDS_Shape) und bleibt gültig. Den Speicherverlust je Einzelstrahl der Prüfungen behebt das nicht (gemessen 2026-12-13, ≈ 20 MB je
+  // Strahl auch so) – dafür bündeln die Prüfungen ihre Strahlen (pruefung.js shoot).
+  const run = op => { const s = op.Shape(); op.delete(); return s; };
+  const cut = (a, b) => run(new oc.BRepAlgoAPI_Cut(a, b, P));
+  const common = (a, b) => run(new oc.BRepAlgoAPI_Common(a, b, P));
+  const fuse = (a, b) => run(new oc.BRepAlgoAPI_Fuse(a, b, P));
 
   function parts(shape, type) {
     const out = [], ex = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum[type], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);

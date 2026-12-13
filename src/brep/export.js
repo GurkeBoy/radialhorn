@@ -10,6 +10,9 @@
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
+import { buildRadialEdges, kehleOf } from "./kanten.js";
+import { rimDelta } from "../rim.js";
+import { hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
 import { formCheck } from "./pruefung.js";
@@ -20,19 +23,31 @@ import { ovalSection, boxSection } from "./quer.js";
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen. Die
- * Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, Wand- und Mantelrippen, beim Radialhorn auch gerundete Kanten und
- * Morph – die fehlen hier noch.
+ * Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, Wand- und Mantelrippen, beim Radialhorn auch Morph und gerundete
+ * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
   if (d.flange?.ribs?.edges) why.push("flangeRibs");   // Stützrippen mit gerundeten Kanten (Kopf, Kehlen) nur über das Netz
   if (d.wallRibs) why.push("ribs");
-  if (d.edgeR > 0) why.push("edges");
+  if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
   if (d.morph?.mouth) why.push("mouthRound");
   if (d.morph?.r > 0) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
   return why;
+}
+
+/**
+ * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn, ohne Übergangsbogen
+ * (Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
+ * nicht baut (z. B. dicke Wände: Deckel hinter dem Fokus nicht flach), wirft dort; der Export nimmt dann das Netz.
+ */
+function edgesCovered(d) {
+  const s = d.s;
+  if (s.round || s.oval || s.ellipse || !(d.wall > 0)) return false;
+  if (hasClothoid(s) || Math.abs(rimDelta(s.rim, s.alpha2) - s.alpha2) > 1e-12) return false;
+  try { kehleOf(d); return true; } catch { return false; }
 }
 
 /**
@@ -43,7 +58,7 @@ export function brepUncovered(d) {
 export function buildBody(kit, d) {
   let b;
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
