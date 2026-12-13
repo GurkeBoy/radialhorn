@@ -177,5 +177,8 @@ export function buildRadial(kit, d) {
   // Lamellen: aus der Luft genommen (auch für die Öffnung des Throat-Flanschs, durch die sie laufen)
   const channel = d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
   // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
-  return { body: cut(outer, channel), log, air: () => channel };
+  // Prototyp gerundete Kanten: langer Außenkörper (über Mund und Throat hinaus) und die Schnitte, die ihn auf outer bringen
+  const outerLong = () => common(upright(insideOuter), heightBody(sideOuter));
+  const trim = shape => [...pastRim, pastArc].reduce((a, f) => cut(a, upright(f)), common(shape, box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B)));
+  return { body: cut(outer, channel), log, air: () => channel, outer, outerLong, trim };
 }

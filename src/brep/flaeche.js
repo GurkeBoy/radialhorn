@@ -91,8 +91,19 @@ export function createSurfaces(kit) {
     return new oc.Geom_BSplineSurface(P, W, uk, vk, um, vm, fit.degree, cross.degree ?? nv - 1, false, false);
   }
 
-  /** B-Spline-Kurve durch Punkte zu vorgegebenen Parametern (Interpolation, keine Tangenten). */
+  /**
+   * B-Spline-Kurve durch Punkte zu vorgegebenen Parametern (Interpolation, keine Tangenten). Sind alle Punkte gleich (entartete Kante,
+   * z. B. eine Rundung, die einen festen Punkt umläuft), alle Pole auf diesem Punkt, Knoten wie bei der Interpolation zu denselben
+   * Parametern – so passt die Kurve zu ihren Nachbarn in einer Tensorfläche (GeomAPI_Interpolate wirft bei gleichen Punkten).
+   */
   function interpAt(points, params) {
+    // gleich bis auf Rundung (1·10⁻⁹ mm): die Punkte kommen aus einer Rechnung, die denselben Punkt auf verschiedenen Wegen trifft
+    const same = points.every(p => Math.hypot(p[0] - points[0][0], p[1] - points[0][1], p[2] - points[0][2]) <= 1e-9);
+    if (same) {
+      const c = interpAt(params.map(u => [u, 0, 0]), params), p0 = P3(points[0]);
+      for (let k = 1; k <= c.NbPoles(); k++) c.SetPole(k, p0);
+      return c;
+    }
     const pts = new oc.NCollection_Array1_gp_Pnt(1, points.length), par = new oc.NCollection_Array1_double(1, params.length);
     points.forEach((p, i) => pts.SetValue(i + 1, P3(p)));
     params.forEach((u, i) => par.SetValue(i + 1, u));
