@@ -3,7 +3,7 @@
 //
 // Jede Rippe liegt in einer Ebene durch die Hornachse (Winkel φ) und ist dort ein Vieleck in
 // (ρ, z): unten die Plattenfläche, außen der Flanschrand (nie darüber hinaus), oben die Schräge
-// zur Wand, innen die Außenwand der Schale – gemessen an ihrem Schnitt mit dem 3D-Außenkörper
+// durch die Spitze auf der Außenwand (Höhe Plattendicke + Länge), innen die Außenwand der Schale – gemessen an ihrem Schnitt mit dem 3D-Außenkörper
 // (Strahl vom Ursprung unter φ in jeder Schnittebene z), also mit allen Verrundungen, der
 // Klothoide und dem runden Throat. Zum Strang extrudiert um die Rippendicke w. Das Vieleck
 // reicht ein Stück in Wand (e) und Platte (d) hinein, damit der Slicer die Teile verschmilzt;
@@ -19,9 +19,9 @@ import { ruledCuts, gridArea, commonParams, plateBody, simplifyPlate, profileTop
 
 export const RIB_SAMPLES = 24;          // Schnittebenen entlang der Rippe
 const RIB_START = 0.05;                 // erste Schnittebene über der Plattenfläche [mm]
-const RIB_TOP_MARGIN = 3;               // so viel muss zwischen Wand und Flanschrand bleiben [mm]
+export const RIB_TOP_MARGIN = 3;               // so viel muss zwischen Wand und Flanschrand bleiben [mm]
 const RIB_EMBED_WALL = 4;               // Eintauchtiefe in die Wand, höchstens [mm]
-const RIB_EMBED_PLATE = 1;              // Eintauchtiefe in die Platte, höchstens [mm]
+export const RIB_EMBED_PLATE = 1;              // Eintauchtiefe in die Platte, höchstens [mm]
 
 /** Dreiecke eines Gitters [i][j] → [x, h, z]; Orientierung egal (nur zum Schneiden). */
 function gridTriangles(grid) {
@@ -145,7 +145,7 @@ function extrude(poly, phi, w, chain = null) {
  * Affine Dicke über der Rippenebene durch drei Punkte: wR in R, wE in E, wT in T.
  * @returns {{ a: number, b: number, c: number }}  Dicke = a·ρ + b·z + c
  */
-function taperOf(R, E, T, wR, wE, wT) {
+export function taperOf(R, E, T, wR, wE, wT) {
   // a·ρ + b·z + c durch die drei Punkte (Cramer)
   const det = (R[0] - T[0]) * (E[1] - T[1]) - (E[0] - T[0]) * (R[1] - T[1]);
   const a = ((wR - wT) * (E[1] - T[1]) - (wE - wT) * (R[1] - T[1])) / det;
@@ -169,7 +169,7 @@ const ROUND_STEP = 0.5;           // Stationen entlang der Schräge höchstens s
 const ROUND_FOOT_GAP = 0.05;      // Kehlenfuß mindestens so weit über der Unterkante [mm]
 
 /**
- * Stützrippe mit verrundeten Kanten als Profilkörper entlang der Schräge E → T (Flanschrand → Spitze in der Wand).
+ * Stützrippe mit verrundeten Kanten als Profilkörper entlang der Schräge E → T (Flanschrand → über die Spitze hinaus in die Wand).
  *
  * Rippenebene in (ρ, z); u: Richtung der Schräge, m: ihre Normale nach außen. Station s: Punkt H = E + s·u; der Querschnitt
  * (Profil aus plate-body.js, Höhe h = −Tiefe entlang m, oben die Schräge h = 0) reicht bis zur Unterkante der Rippe (Boden in
@@ -207,7 +207,7 @@ function roundedRib({ phi, E, T, deep, zb, th, levels, walls, w, taper, rK, rW }
     return best;
   };
   const far = E[0] + 50;
-  const bottomLine = [[far, zb], [deep[0][0], zb], ...deep, T];   // T: Spitze der Schräge, auf Höhe des letzten Punkts
+  const bottomLine = [[far, zb], [deep[0][0], zb], ...deep, T];   // T: Ende der Schräge in der Wand, über dem letzten Punkt
   const surfaceLine = reach => {
     const top = [reach[K] + 10 * (reach[K] - reach[K - 1]), levels[K] + 10 * (levels[K] - levels[K - 1])];
     return [[far, th], [reach[0], th], ...reach.map((r, k) => [r, levels[k]]), top];
@@ -301,7 +301,7 @@ function roundedRib({ phi, E, T, deep, zb, th, levels, walls, w, taper, rK, rW }
  *   surfaces: je Rippe ein geschlossener Körper (section "flansch"); overlap: Volumen [mm³], das
  *   die Rippen in Platte und Wand hinein überlappen; length: kürzeste wirksame Länge entlang des
  *   Horns [mm] (0 ohne Rippen); count: erzeugte Rippen; shapes: Winkel φ [rad] und Vieleck [[ρ, z], …]
- *   je Rippe (für die Zeichnung), dazu taper = { a, b, c } (Dicke a·ρ + b·z + c) oder null
+ *   je Rippe (für die Zeichnung), dazu taper = { a, b, c } (Dicke a·ρ + b·z + c) oder null und tip = [ρ, z]: Spitze auf der Außenwand
  */
 export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
   const { ribs, holes, thickness: th } = layout;
@@ -345,27 +345,32 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     const embedDeep = feet ? reach.map((rho, k) => Math.max(embed[k], Math.min(e0 + Math.max(0, rho - Math.min(feet[0][k], feet[1][k])), 0.95 * wall))) : embed;
     const inner = reach.map((rho, k) => [rho - embed[k], k === 0 ? th : levels[k]]);   // von der Platte nach oben
     const zb = th - dPlate;
-    // gegen den Uhrzeigersinn: Ende unten, Ende oben (= Plattenfläche), Spitze, Innenkante nach unten, Boden
-    const poly = [[rEnd, zb], [rEnd, th], ...inner.slice().reverse(), [inner[0][0], zb]];
+    // Schräge vom Rand E durch die Spitze auf der Außenwand W (Höhe Plattendicke + wirksame Länge), über W hinaus bis über die
+    // eingebettete Innenkante (Tin, in der Wand: darüber läuft die Wand nach außen). Bis 2026-12 zielte die Schräge auf inner[K]
+    // und traf die Außenwand 4–6 mm unter der eingestellten Länge (entscheidungen.md); so wie hier baut auch der STEP (stuetzrippen.js)
+    const E = [rEnd, th], W = [reach[K], levels[K]];
+    const Tin = [inner[K][0], E[1] + (W[1] - E[1]) * (E[0] - inner[K][0]) / (E[0] - W[0])];
+    // gegen den Uhrzeigersinn: Ende unten, Ende oben (= Plattenfläche), Schräge bis Tin, Innenkante nach unten, Boden
+    const poly = [[rEnd, zb], E, Tin, ...inner.slice().reverse(), [inner[0][0], zb]];
     // Verjüngung: Dicke affin in (ρ, z) – voll an der Ecke Wand ↔ Platte (R), eigene Endbreiten am
-    // Flanschrand (E) und an der Spitze am Horn (T); dazwischen linear
-    const taper = tapered ? taperOf([reach[0], th], [rEnd, th], [reach[K], levels[K]], w, wRim, wTip) : null;
+    // Flanschrand (E) und an der Spitze auf der Wand (W); dazwischen linear
+    const taper = tapered ? taperOf([reach[0], th], E, W, w, wRim, wTip) : null;
     if (round) {
-      // Schräge wie ohne Verrundung (Spitze inner[K]); die Unterkante reicht auch hinter die Wand an den Kehlenfüßen (deep)
+      // Schräge wie ohne Verrundung (E → Tin); die Unterkante reicht auch hinter die Wand an den Kehlenfüßen (deep)
       const deep = reach.map((rho, k) => [rho - embedDeep[k], k === 0 ? th : levels[k]]);
       const walls = [...(feet ? [{ o: -(hw + rW), reach: feet[0] }] : []), ...sides.map((o, j) => ({ o, reach: wallAt[j] })), ...(feet ? [{ o: hw + rW, reach: feet[1] }] : [])];
-      const body = roundedRib({ phi, E: [rEnd, th], T: inner[K], deep, zb, th, levels: levels.slice(0, K + 1), walls, w, taper, rK, rW });
+      const body = roundedRib({ phi, E, T: Tin, deep, zb, th, levels: levels.slice(0, K + 1), walls, w, taper, rK, rW });
       if (!body) { shortest = 0; continue; }
-      shapes.push({ phi, poly, taper });
+      shapes.push({ phi, poly, taper, tip: W });
       out.push({ name: `flangeRib${i}`, section: "flansch", oriented: true, rib: true, triangles: body.faces.flat(), faces: body.faces, ruled: body.ruled });
       overlap += body.overlap;
       shortest = Math.min(shortest, levels[K] - th);
       continue;
     }
     const width = taper ? p => ribWidth({ taper }, p, w) : w;
-    const body = extrude(poly, phi, width, [2, 2 + K]), solid = body?.faces;
+    const body = extrude(poly, phi, width, [3, 3 + K]), solid = body?.faces;
     if (!solid) { shortest = 0; continue; }
-    shapes.push({ phi, poly, taper });
+    shapes.push({ phi, poly, taper, tip: W });
     out.push({ name: `flangeRib${i}`, section: "flansch", oriented: true, rib: true, triangles: solid.flat(), faces: solid, ruled: body.ruled });
     // Überlapp mit Platte und Wand: Platte unter der Plattenfläche, Wand über Stufen und Breite (Trapez)
     const widthAt = (k, j) => Math.max(0, wallAt[j][k] - inner[k][0]);
@@ -373,6 +378,8 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     const across = k => scale(k) * hw / 2 * (widthAt(k, 0) / 2 + widthAt(k, 1) + widthAt(k, 2) + widthAt(k, 3) + widthAt(k, 4) / 2);
     let wallOverlap = 0;
     for (let k = 0; k < K; k++) wallOverlap += (inner[k + 1][1] - inner[k][1]) * (across(k) + across(k + 1)) / 2;
+    // Dreieck über der obersten Stufe, ganz in der Wand: inner[K], W, Tin
+    wallOverlap += (ribWidth({ taper }, W, w) + ribWidth({ taper }, Tin, w)) / 2 * (W[0] - Tin[0]) * (Tin[1] - W[1]) / 2;
     const plateWidth = taper ? (ribWidth({ taper }, [inner[0][0], th], w) + ribWidth({ taper }, [rEnd, th], w)) / 2 : w;   // Dicke linear in ρ
     overlap += wallOverlap + plateWidth * (rEnd - inner[0][0]) * dPlate;
     shortest = Math.min(shortest, levels[K] - th);

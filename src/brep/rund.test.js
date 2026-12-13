@@ -73,8 +73,9 @@ describe("Luftvolumen", () => {
 });
 
 describe("nicht abgedeckt", () => {
-  it("Stützrippen und Wandrippen werden gemeldet, Radial-Ellipse auch", () => {
-    expect(brepUncovered(design({ showWandstaerke: true, flangeOn: true, ribsOn: true }))).toEqual(["flangeRibs"]);
+  it("gerundete Stützrippen und Wandrippen werden gemeldet, Radial-Ellipse auch", () => {
+    expect(brepUncovered(design({ showWandstaerke: true, flangeOn: true, ribsOn: true }))).toEqual([]);
+    expect(brepUncovered(design({ showWandstaerke: true, flangeOn: true, ribsOn: true, ribHeadR: 1 }))).toEqual(["flangeRibs"]);
     expect(brepUncovered(design({ showWandstaerke: true, wallRibsOn: true }))).toContain("ribs");
     expect(brepUncovered(design({ hornShape: "radial" }))).toEqual([]);
     expect(brepUncovered(design({ hornShape: "radial", crossShape: "ellipse" }))).toContain("form");

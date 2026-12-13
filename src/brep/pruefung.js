@@ -9,6 +9,8 @@ import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
 import { flangeRim } from "./flansch.js";
+import { createSurfaces } from "./flaeche.js";
+import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -550,6 +552,57 @@ export function flangeCheck(kit, d, body, dense = true) {
   return r;
 }
 
+// ── Stützrippen (stuetzrippen.js) ──
+
+/**
+ * Stützrippen gegen ihre Lage (ribPlan aus dem Entwurf an der Schale ohne Flansch: Fuß E am Rand, Spitze T auf der Wand, Dicke bzw.
+ * Verjüngung), alle Strahlen in einem Schnitt
+ * (rayHitsMany: jeder Boolean belegt am ovalen Körper ≈ 40–50 MB). Quer zur Rippenebene an Punkten zwischen Außenwand und Schräge, je
+ * 0,5 mm über die Seiten hinaus: genau ein Stück von −Dicke/2 bis +Dicke/2 (Seiten; weiter draußen kann seitlich die Wand liegen).
+ * Von unter der Platte senkrecht nach oben zwischen Spitze und Rand, in der Mitte und um 0,4 der Dicke seitlich: das erste Stück
+ * (Platte und Rippe) unten auf der Plattenrückseite z = 0,
+ * oben auf der Schräge (senkrecht zur Schräge gemessen; darüber kann seitlich die Wand liegen). Dazu: der Körper ohne Rippen (b.plain, gegen den die übrigen Prüfungen laufen) liegt ganz im
+ * Körper mit Rippen – das Vereinen hat nichts verloren.
+ */
+export function ribCheck(kit, d, b, dense = true) {
+  const r = { rippenStrahlen: 0, rippenSeiten: 0, rippenSchraege: 0, rippenBoden: 0, rippenVerloren: 0 };
+  const rays = [], th = d.flange.thickness;
+  // Lage aus dem Entwurf und der Schale (ohne Flansch), nicht aus dem Bau der Rippen (sonst verschöbe ein Baufehler die Vorgabe mit)
+  const ref = ribPlan(kit, b.shell, d.flange, d.wall);
+  if (ref.length !== b.ribs.length) throw new Error(`Rippenprüfung: ${b.ribs.length} Rippen gebaut, ${ref.length} erwartet`);
+  for (const rib of ref) {
+    const { phi, E, T } = rib, cb = (E[0] - T[0]) / Math.hypot(E[0] - T[0], T[1] - E[1]);   // cos der Neigung der Schräge
+    // quer: Höhen über der Platte, ρ mittig zwischen Spitze und Schräge (je 0,5 mm Abstand) – unterhalb der Spitze liegt die Außenwand
+    // nicht weiter außen als die Spitze (die Wand läuft mit der Höhe nach außen)
+    for (const f of pick(dense, [0.03, 0.25, 0.5, 0.75], [0.25, 0.6])) {
+      const z = th + f * (T[1] - th), rS = E[0] + (T[0] - E[0]) * (z - th) / (T[1] - th), rW = T[0];
+      if (rS - rW < 1.5) continue;
+      const rho = (rW + 0.5 + rS - 0.5) / 2, h = ribThickness(rib, [rho, z]) / 2;
+      // nur 0,5 mm über die Seiten hinaus (weiter draußen kann seitlich die Wand liegen); ein Strahl je Gerade (rayHitsMany ordnet die
+      // Ergebniskanten der Geraden zu)
+      rays.push({ what: `Querstrahl φ ${(phi * 180 / Math.PI).toFixed(0)}° ρ ${rho.toFixed(1)} z ${z.toFixed(1)}`, ray: [ribPoint(phi, rho, z, -h - 0.5), ribPoint(phi, rho, z, h + 0.5)],
+        take: ([s0, s1]) => { r.rippenSeiten = Math.max(r.rippenSeiten, Math.abs(s0 - 0.5), Math.abs(s1 - 0.5 - 2 * h)); } });
+    }
+    // von unten (unter der Platte ist frei): zwischen Spitze und Rand, das erste Stück (Platte und Rippe) endet auf der Schräge; darüber
+    // kann seitlich der Rippenmitte die Wand liegen (sie läuft dort weiter nach außen als in der Mitte) – nur das erste Stück zählt
+    for (const f of pick(dense, [0.1, 0.4, 0.7, 0.95], [0.3, 0.8])) for (const g of pick(dense, [-0.4, 0, 0.4], [0])) {
+      const rho = T[0] + f * (E[0] - T[0]), zs = slopeAt(rib, rho), o = g * ribThickness(rib, [rho, zs]);
+      rays.push({ what: `Strahl von unten φ ${(phi * 180 / Math.PI).toFixed(0)}° ρ ${rho.toFixed(1)} quer ${o.toFixed(1)}`, first: true, ray: [ribPoint(phi, rho, -1, o), ribPoint(phi, rho, T[1] + 1, o)], take: ([s0, s1]) => {
+        r.rippenSchraege = Math.max(r.rippenSchraege, Math.abs(s1 - 1 - zs) * cb); r.rippenBoden = Math.max(r.rippenBoden, Math.abs(s0 - 1));
+      } });
+    }
+  }
+  const hits = createSurfaces(kit).rayHitsMany(b.body, rays.map(x => x.ray));
+  rays.forEach((x, k) => {
+    if (hits[k].length !== 1 && !(x.first && hits[k].length > 1)) throw new Error(`Rippenprüfung: ${x.what} trifft ${hits[k].length} Stücke (${JSON.stringify(hits[k].map(s => s.map(v => +v.toFixed(3))))})`);
+    x.take(hits[k][0]); r.rippenStrahlen++;
+  });
+  // nichts verloren: Körper ohne Rippen minus Körper mit Rippen ist leer
+  const lost = kit.cut(b.plain, b.body);
+  r.rippenVerloren = kit.parts(lost, "TopAbs_SOLID").length ? kit.volumeOf(lost) : 0;
+  return r;
+}
+
 // ── Prüfung im Export ──
 
 /**
@@ -562,27 +615,34 @@ export function flangeCheck(kit, d, body, dense = true) {
  */
 export function formCheck(kit, d, b, dense = false) {
   const t = d.wall, shell = t > 0, planErr = shell ? 0.02 ** 2 / (8 * t) : 0;
+  // mit Stützrippen: Schale und Flansch am Körper ohne Rippen (b.plain; die Strahlen dort würden die Rippen treffen), die Rippen für sich
+  // (ribCheck, samt der Probe, dass b.plain ganz in b.body liegt)
+  const body = b.plain ?? b.body;
   let r, lim;
   if (d.s.round) {
-    r = shell ? roundFormulaCheck(kit, d, b.body, dense) : roundAirCheck(kit, d, b.body, dense);
+    r = shell ? roundFormulaCheck(kit, d, body, dense) : roundAirCheck(kit, d, body, dense);
     lim = shell ? { innenSenkrecht: EPS_FORM + planErr, aussenSenkrecht: EPS_FORM + planErr, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, kappe: EPS_FORM };
   } else if (d.s.oval) {
-    r = shell ? hullFormulaCheck(b.F, d, b.body, b.w, dense) : hullAirCheck(b.F, b.sec, b.body, dense);
+    r = shell ? hullFormulaCheck(b.F, d, body, b.w, dense) : hullAirCheck(b.F, b.sec, body, dense);
     lim = shell ? { innen: EPS_FORM, aussen: EPS_FORM, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, deckel: EPS_FORM };
   } else {
-    r = shell ? radialFormulaCheck(kit, d, b.body, dense) : radialAirCheck(kit, d, b.body, dense);
+    r = shell ? radialFormulaCheck(kit, d, body, dense) : radialAirCheck(kit, d, body, dense);
     const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
     lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
       : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
   }
   if (shell) lim.platteAnschluss = EPS_FORM;
   if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
-    Object.assign(r, vaneCheck(kit, d, b.body, dense));
+    Object.assign(r, vaneCheck(kit, d, body, dense));
     Object.assign(lim, { dicke: EPS_FORM, stirn: EPS_FORM });
   }
   if (shell && d.flange) {
-    Object.assign(r, flangeCheck(kit, d, b.body, dense));
+    Object.assign(r, flangeCheck(kit, d, body, dense));
     Object.assign(lim, { seiten: EPS_FORM, rand: EPS_FORM, rundung: EPS_FORM, bohrungen: EPS_FORM });
+  }
+  if (b.ribs) {
+    Object.assign(r, ribCheck(kit, d, b, dense));
+    Object.assign(lim, { rippenSeiten: EPS_FORM, rippenSchraege: EPS_FORM, rippenBoden: EPS_FORM, rippenVerloren: 0 });
   }
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }

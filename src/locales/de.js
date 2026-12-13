@@ -484,7 +484,7 @@ export default {
   "export.brepFailed": "Bau aus den Formeln gescheitert, aus dem Netz gebaut ({msg})",
   "export.brepWhy.ribs": "Rippen",
   "export.brepWhy.form": "Bauform",
-  "export.brepWhy.flangeRibs": "Stützrippen am Throat-Flansch",
+  "export.brepWhy.flangeRibs": "Stützrippen mit gerundeten Kanten",
   "export.brepWhy.edges": "gerundete Kanten",
   "export.brepWhy.mouthRound": "verrundete Mundecken",
   "export.brepWhy.morph": "Rund → eckig",

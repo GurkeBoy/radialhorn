@@ -7,7 +7,7 @@ import { createHornMath, makeProfile, computeFillet, throatMorph } from "./horn-
 import { buildShellGeometry, flangeLayout, triangulate, boltHoleCenters } from "./horn-mesh.js";
 import { meshVolume, computeVolumes } from "./volume.js";
 import { surfaceTriangles, sliceSegments, rayReach, ribWidth } from "./flange-ribs.js";
-import { edgeCheck } from "./test-helpers.js";
+import { edgeCheck, ribAboveOutside } from "./test-helpers.js";
 
 const RT = 25.4, WALL = 10, TH = 10;
 const math = createHornMath(140, { clothoid: 30 });
@@ -60,12 +60,14 @@ describe("Stützrippen am Flansch", () => {
 
   it("nie über dem Flanschrand, nur auf der Hornseite, höchstens so lang wie vorgegeben", () => {
     const R = layout.diameter / 2;
-    for (const rib of ribs) {
+    for (const [k, rib] of ribs.entries()) {
       for (const [x, h, z] of triangulate(rib).flat()) {
         expect(Math.hypot(x, h)).toBeLessThanOrEqual(R);
         expect(z).toBeGreaterThanOrEqual(TH - 1 - 1e-9);
-        expect(z).toBeLessThanOrEqual(TH + RIBS.length + 1e-9);
       }
+      // über der Länge nur, was in der Wand steckt (die Schräge läuft über die Spitze auf der Wand hinaus in die Wand)
+      expect(ribAboveOutside(geo, rib, geo.ribs.shapes[k].phi, TH + RIBS.length)).toEqual([]);
+      expect(geo.ribs.shapes[k].tip[1]).toBeLessThanOrEqual(TH + RIBS.length + 1e-9);
     }
     expect(geo.ribs.length).toBeGreaterThan(5);
     expect(geo.ribs.length).toBeLessThanOrEqual(RIBS.length);
@@ -138,7 +140,7 @@ describe("Stützrippen an der gerundeten Ecke", () => {
     const sliceAt = z => { if (!slices.has(z)) slices.set(z, sliceSegments(outer, z)); return slices.get(z); };
     for (const { phi, poly } of geo.ribs.shapes) {
       const c = Math.cos(phi), s = Math.sin(phi);
-      const chain = poly.slice(2, -1);                                   // Spitze → Platte: [ρ − Einbettung, z]
+      const chain = poly.slice(2, -1);                                   // Ende der Schräge in der Wand, Innenkante → Platte: [ρ − Einbettung, z]
       for (const [rho, z] of chain) {
         const segs = sliceAt(Math.max(z, TH + 0.05));
         for (const side of [-5, 0, 5]) {
@@ -192,9 +194,8 @@ describe("verjüngte Stützrippen (spitz zulaufend)", () => {
 
   it("zur Spitze am Horn (Richtung Mund) auf die eigene Endbreite", () => {
     for (const shape of geo.ribs.shapes) {
-      const top = shape.poly.reduce((a, p) => p[1] > a[1] ? p : a);   // innere Ecke oben, um die Einbettung neben der Spitze
-      expect(ribWidth(shape, top, RIBS.thickness)).toBeGreaterThan(TIP - 0.01);
-      expect(ribWidth(shape, top, RIBS.thickness)).toBeLessThan(TIP + 0.5);
+      // Spitze auf der Außenwand: genau die Endbreite
+      expect(ribWidth(shape, shape.tip, RIBS.thickness)).toBeCloseTo(TIP, 9);
     }
   });
 
@@ -203,8 +204,7 @@ describe("verjüngte Stützrippen (spitz zulaufend)", () => {
     for (const [k, shape] of one.ribs.shapes.entries()) {
       expect(edgeCheck(triangulate(ribsOf(one)[k]))).toEqual({ open: 0, flipped: 0 });
       expect(ribWidth(shape, [shape.poly[0][0], TH], RIBS.thickness)).toBeCloseTo(RIBS.thickness, 9);
-      const top = shape.poly.reduce((a, p) => p[1] > a[1] ? p : a);
-      expect(ribWidth(shape, top, RIBS.thickness)).toBeLessThan(1.5);
+      expect(ribWidth(shape, shape.tip, RIBS.thickness)).toBeCloseTo(1, 9);
     }
   });
 

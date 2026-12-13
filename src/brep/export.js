@@ -11,6 +11,7 @@ import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
 import { withThroatFlange } from "./flansch.js";
+import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
 import { formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
@@ -18,13 +19,14 @@ import { ovalSection, boxSection } from "./quer.js";
 
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
- * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch, beim Radialhorn mit Lamellen. Die Netze (bodies.js) nehmen
- * außerdem Stützrippen am Throat-Flansch, Wand- und Mantelrippen, beim Radialhorn auch gerundete Kanten und Morph – die fehlen hier noch.
+ * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen. Die
+ * Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, Wand- und Mantelrippen, beim Radialhorn auch gerundete Kanten und
+ * Morph – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
-  if (d.flange?.ribs) why.push("flangeRibs");
+  if (d.flange?.ribs?.edges) why.push("flangeRibs");   // Stützrippen mit gerundeten Kanten (Kopf, Kehlen) nur über das Netz
   if (d.wallRibs) why.push("ribs");
   if (d.edgeR > 0) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
@@ -36,7 +38,7 @@ export function brepUncovered(d) {
 /**
  * Körper des Entwurfs aus den Formeln, App-Koordinaten (x Breite, h Höhe, z Achse). Rund: Meridian gedreht (rund.js); oval und rechteckig:
  * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js).
- * @returns {{ body, log, w?, F?, sec? }}  w, F, sec für die Formelprüfung (pruefung.js)
+ * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js)
  */
 export function buildBody(kit, d) {
   let b;
@@ -47,8 +49,18 @@ export function buildBody(kit, d) {
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
     b = { ...(d.wall > 0 ? buildHull(kit, F, sec, d) : buildHullAir(kit, F, sec)), F, sec, air: () => buildHullAir(kit, F, sec).body };
   }
-  // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand)
-  if (d.flange && d.wall > 0) b.body = withThroatFlange(kit, b.body, b.air(), d.flange);
+  // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand); Stützrippen danach (stuetzrippen.js) – plain: Körper ohne Rippen
+  // für die Formelprüfung der Schale und des Flanschs, shell: Schale ohne Flansch (Wandlage), ribs: Lage der Rippen
+  if (d.flange && d.wall > 0) {
+    const shell = b.body, air = b.air();
+    b.body = withThroatFlange(kit, shell, air, d.flange);
+    if (d.flange.ribs) {
+      b.shell = shell;
+      b.ribs = ribPlan(kit, shell, d.flange, d.wall);
+      b.plain = b.body;
+      b.body = withFlangeRibs(kit, b.body, air, b.ribs);
+    }
+  }
   return b;
 }
 

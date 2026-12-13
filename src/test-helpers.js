@@ -1,6 +1,7 @@
 // Gemeinsame Hilfen der Tests für 3D-Netze (keine Testdatei: kein *.test.js).
 import { triangulate } from "./horn-mesh.js";
 import { meshVolume } from "./volume.js";
+import { surfaceTriangles, sliceSegments, rayReach } from "./flange-ribs.js";
 
 /** Rundung der Koordinaten, mit der Punkte als „gleich“ gelten (1e-6 mm). */
 export const key = p => p.map(v => Math.round(v * 1e6)).join(",");
@@ -64,3 +65,21 @@ export function edgeCheck(tris) {
 
 /** Zahl der Kanten ohne Gegenkante. */
 export const openEdges = tris => edgeCheck(tris).open;
+
+/**
+ * Punkte einer Stützrippe über der Höhe zMax (Plattendicke + Länge), die nicht in der Außenwand liegen: über der Spitze auf der Wand
+ * läuft die Schräge noch ein Stück in die Wand (flange-ribs.js), sichtbar darf dort nichts sein. Wand je Höhe aus dem Schnitt der
+ * Außenflächen, gemessen in der Rippenebene φ im seitlichen Abstand des Punkts.
+ */
+const outerCache = new WeakMap();
+export function ribAboveOutside(geo, rib, phi, zMax, margin = 1e-6) {
+  // Außenflächen und Schnitte je Höhe einmal je Körper (die Punkte einer Rippe teilen sich ihre Höhen)
+  if (!outerCache.has(geo)) outerCache.set(geo, { tris: surfaceTriangles(geo.surfaces.filter(f => f.name.startsWith("outer."))), slices: new Map() });
+  const { tris, slices } = outerCache.get(geo), c = Math.cos(phi), s = Math.sin(phi);
+  const sliceAt = z => { if (!slices.has(z)) slices.set(z, sliceSegments(tris, z)); return slices.get(z); };
+  return triangulate(rib).flat().filter(([x, h, z]) => {
+    if (z <= zMax + margin) return false;
+    const rho = c * x + s * h, side = -s * x + c * h, wall = rayReach(sliceAt(z), c, s, side);
+    return wall === null || rho > wall + margin;
+  });
+}

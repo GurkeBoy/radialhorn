@@ -89,13 +89,14 @@ describe("Prüfung im Export (formCheck, dünn)", () => {
 });
 
 describe("nicht abgedeckt", () => {
-  it("gerundete Kanten, Rund → eckig, Mundecken, Stützrippen und Radial-Ellipse werden gemeldet; Lamellen und Throat-Flansch nicht", () => {
+  it("gerundete Kanten, Rund → eckig, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch und Stützrippen nicht", () => {
     expect(brepUncovered(design({ ...wall, vanesOn: true }))).toEqual([]);
     expect(brepUncovered(design({ ...wall, edgeOn: true }))).toContain("edges");
     expect(brepUncovered(design({ morphOn: true }))).toContain("morph");
     expect(brepUncovered(design({ mouthRoundOn: true }))).toEqual(["mouthRound"]);
     expect(brepUncovered(design({ ...wall, flangeOn: true }))).toEqual([]);
-    expect(brepUncovered(design({ ...wall, flangeOn: true, ribsOn: true }))).toEqual(["flangeRibs"]);
+    expect(brepUncovered(design({ ...wall, flangeOn: true, ribsOn: true }))).toEqual([]);
+    expect(brepUncovered(design({ ...wall, flangeOn: true, ribsOn: true, ribRootR: 2 }))).toEqual(["flangeRibs"]);
     expect(brepUncovered(design({ crossShape: "ellipse" }))).toContain("form");
   });
 });

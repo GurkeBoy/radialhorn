@@ -484,7 +484,7 @@ export default {
   "export.brepFailed": "building from the formulas failed, built from the mesh ({msg})",
   "export.brepWhy.ribs": "ribs",
   "export.brepWhy.form": "shape",
-  "export.brepWhy.flangeRibs": "support ribs on the throat flange",
+  "export.brepWhy.flangeRibs": "support ribs with rounded edges",
   "export.brepWhy.edges": "rounded edges",
   "export.brepWhy.mouthRound": "rounded mouth corners",
   "export.brepWhy.morph": "round → square",
