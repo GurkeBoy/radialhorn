@@ -11,6 +11,7 @@ import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf } from "./kanten.js";
+import { buildRadialMorph, morphPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
 import { hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
@@ -26,9 +27,9 @@ import { meshVolume } from "../volume.js";
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
- * Wandrippen auf Deckel/Boden (wallRibsCovered). Die Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, die übrigen
- * Wandrippen und Mantelrippen, beim Radialhorn auch Morph und gerundete Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen
- * hier noch.
+ * Wandrippen auf Deckel/Boden (wallRibsCovered), als Luftvolumen mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
+ * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch Morph (mit Wand, Mundecken) und gerundete
+ * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
@@ -38,8 +39,17 @@ export function brepUncovered(d) {
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
   if (d.morph?.mouth) why.push("mouthRound");
-  if (d.morph?.r > 0) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
+  if (d.morph?.r > 0 && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
   return why;
+}
+
+/**
+ * Runder Throat aus den Formeln (morph.js): Radialhorn, Luftvolumen, nur der Übergang am Throat. Was morphPlan darüber hinaus nicht abdeckt
+ * (ohne Traktrix, Deckel im Eingang nicht eben, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
+ */
+function morphCovered(d) {
+  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.wall > 0 || d.morph?.mouth) return false;
+  try { morphPlan(d); return true; } catch { return false; }
 }
 
 /**
@@ -64,7 +74,7 @@ function edgesCovered(d) {
 export function buildBody(kit, d) {
   let b;
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene

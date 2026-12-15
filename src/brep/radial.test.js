@@ -98,9 +98,10 @@ describe("nicht abgedeckt", () => {
     expect(brepUncovered(design({ ...e, wandstaerke: 40 }))).toEqual(["edges"]);
   });
 
-  it("Rund → eckig, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch und Stützrippen nicht", () => {
+  it("Rund → eckig mit Wand, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch, Stützrippen und das Luftvolumen mit rundem Throat (morph.test.js) nicht", () => {
     expect(brepUncovered(design({ ...wall, vanesOn: true }))).toEqual([]);
-    expect(brepUncovered(design({ morphOn: true }))).toContain("morph");
+    expect(brepUncovered(design({ morphOn: true }))).toEqual([]);
+    expect(brepUncovered(design({ ...wall, morphOn: true }))).toContain("morph");
     expect(brepUncovered(design({ mouthRoundOn: true }))).toEqual(["mouthRound"]);
     expect(brepUncovered(design({ ...wall, flangeOn: true }))).toEqual([]);
     expect(brepUncovered(design({ ...wall, flangeOn: true, ribsOn: true }))).toEqual([]);

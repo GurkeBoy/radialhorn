@@ -13,6 +13,7 @@ import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
+import { morphPlan, rowPoint } from "./morph.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -358,6 +359,63 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   // Stirn der Seitenwände: Strahlen entlang der geraden Wand, beide Seiten, in mehreren Höhen innerhalb der Mundhöhe
   if (s.Ls > LS_APP) Object.assign(r, mouthCheck(kit, body, M, T, Er, a, t, (q, [sd, h]) => [sd * q[0], h, q[1]],
     [1, -1].flatMap(sd => pick(dense, [0, 0.25, -0.25, 0.45, -0.45], [0.25, -0.45]).map(k => [sd, k * hMouth])), pick(dense, MOUTH_F, MOUTH_F_FEW)));
+  return r;
+}
+
+/**
+ * Luftvolumen des Radialhorns mit rundem Throat gegen die Formel (morph.js, Rundung in den Zeilen). Je Abschnitt an Stellen w der Wand:
+ * Rundung – Strahl vom Mittelpunkt des Viertelkreises (in der Zeile, Höhe H − r) durch den Flächenpunkt, der Körper endet in dessen Abstand;
+ * Deckel – senkrecht von h = 0 auf halbem Weg zwischen q und der Achse, Ende bei H; Seite – entlang der Zeile auf die Wand, auf halber Höhe
+ * der Seite. Throat: Strahlen entlang der Achse innerhalb des Kreises, Beginn bei z = 0. Mund: wie radialAirCheck (der Übergang endet vor dem
+ * Mund). Stellen am oder hinter dem Mundbogen fallen weg (dort schneidet der Zylinder des Mundbogens).
+ */
+export function radialMorphAirCheck(kit, d, body, dense = true) {
+  const { s, rt, hMouth } = d, zF = s.zFocus, p = morphPlan(d);
+  const r = { strahlen: 0, rundung: 0, deckel: 0, seite: 0, throat: 0, mund: 0 }, rays = [];
+  const sub = (a, c) => a.map((x, i) => x - c[i]), add = (a, c) => a.map((x, i) => x + c[i]), mul = (a, k) => a.map(x => x * k), len = a => Math.hypot(...a);
+  const one = (segs, what) => { if (segs.length !== 1) throw new Error(`Formelprüfung Morph: ${what} trifft ${segs.length} Stücke`); return segs[0]; };
+  const ray = (A, Bp, key, want, what) => rays.push({ ray: [A, Bp], take: segs => {
+    const [s0, s1] = one(segs, what);
+    r.strahlen++; r[key] = Math.max(r[key], Math.abs(s0), Math.abs(s1 - want));
+  } });
+  const ws = pick(dense, [0.05, 0.25, 0.5, 0.75, 0.95], [0.25, 0.75]), vs = pick(dense, [0.1, 0.3, 0.5, 0.7, 0.9], [0.2, 0.5, 0.8]);
+  p.sections.forEach((sc, m) => {
+    for (const w of ws) {
+      const rw = p.gk(sc, w);
+      if (Math.hypot(rw.P[0], rw.P[1] - zF) > s.arcR - 0.5) continue;
+      const at = l => rowPoint(rw.P, rw.kappa, l);
+      if (rw.r > 0) for (const v of vs) {
+        const [cx, cz] = at(rw.r), C = [cx, rw.H - rw.r, cz], S = p.Fs[1][m](w, v), dv = sub(S, C);
+        ray(C, add(C, mul(dv, 1.5)), "rundung", len(dv), `Rundung w ${w}, v ${v}`);
+      }
+      const [x, z] = at(rw.r + 0.5 * (rw.lAx - rw.r));
+      ray([x, 0, z], [x, rw.H + 5, z], "deckel", rw.H, `Deckel x ${x.toFixed(1)}, z ${z.toFixed(1)}`);
+      if (rw.H - rw.r > 0.5) {
+        const [ax, az] = at(Math.min(2, rw.lAx / 2)), A = [ax, (rw.H - rw.r) / 2, az], dv = sub([rw.P[0], A[1], rw.P[1]], A);
+        ray(A, add(A, mul(dv, 2)), "seite", len(dv), `Seite x ${rw.P[0].toFixed(1)}, z ${rw.P[1].toFixed(1)}`);
+      }
+    }
+  });
+  // Throat: innerhalb des Kreises vom Radius rt beginnt der Körper bei z = 0
+  for (const f of pick(dense, [0, 0.3, 0.6, 0.9], [0.3, 0.9])) for (const a of pick(dense, [0, 30, 60, 90], [20, 70])) {
+    const x = f * rt * Math.cos(a * Math.PI / 180), h = f * rt * Math.sin(a * Math.PI / 180);
+    rays.push({ ray: [[x, h, -10], [x, h, 5]], take: segs => {
+      const [s0] = one(segs, `Throatstrahl x ${x.toFixed(1)}, h ${h.toFixed(1)}`);
+      r.strahlen++; r.throat = Math.max(r.throat, Math.abs(s0 - 10));
+    } });
+  }
+  shoot(kit, body, rays);
+  // Mund: auf den Mundbogen, Abstand senkrecht zum Bogen. Eigener Boolean: Mund- und Throatstrahl auf der Achse liegen auf derselben Geraden,
+  // rayHitsMany ordnet Ergebniskanten über die Gerade zu (offener Befund) – gebündelt bekam der Throatstrahl das Stück des Mundstrahls
+  const mouthRays = [];
+  for (const f of pick(dense, [0, 0.3, 0.6, 0.9], [0.3, 0.9])) for (const hf of pick(dense, [0, 0.4, 0.8], [0.4])) {
+    const xm = f * s.xMouth, hm = hf * hMouth / 2, zArc = zF + Math.sqrt(s.arcR ** 2 - xm * xm);
+    mouthRays.push({ ray: [[xm, hm, zArc - 5], [xm, hm, zArc + 20]], take: segs => {
+      const [, top] = one(segs, `Mundstrahl x ${xm.toFixed(1)}, h ${hm.toFixed(1)}`);
+      r.strahlen++; r.mund = Math.max(r.mund, Math.abs(top - 5) * (zArc - zF) / s.arcR);
+    } });
+  }
+  shoot(kit, body, mouthRays);
   return r;
 }
 
@@ -830,10 +888,15 @@ export function formCheck(kit, d, b, dense = false) {
     r = shell ? hullFormulaCheck(b.F, d, body, b.w, dense) : hullAirCheck(b.F, b.sec, body, dense);
     lim = shell ? { innen: EPS_FORM, aussen: EPS_FORM, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, deckel: EPS_FORM };
   } else {
-    r = shell ? radialFormulaCheck(kit, d, body, dense) : radialAirCheck(kit, d, body, dense);
     const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
-    lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
-      : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
+    if (!shell && d.morph?.r > 0) {
+      r = radialMorphAirCheck(kit, d, body, dense);
+      lim = { rundung: EPS_FORM, deckel: EPS_FORM, seite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
+    } else {
+      r = shell ? radialFormulaCheck(kit, d, body, dense) : radialAirCheck(kit, d, body, dense);
+      lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
+        : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
+    }
   }
   if (shell) lim.platteAnschluss = EPS_FORM;
   if (shell && !d.s.round && !d.s.oval && d.edgeR > 0) {

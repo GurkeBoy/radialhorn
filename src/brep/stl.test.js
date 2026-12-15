@@ -15,6 +15,7 @@ import { EXPORT_RES } from "../horn-mesh.js";
 const CASES = {
   "Radialhorn, Wand": { showWandstaerke: true },
   "Radialhorn, Luftvolumen": {},
+  "Radialhorn, Luftvolumen mit rundem Throat": { morphOn: true },
   "rund, Wand": { hornShape: "round", showWandstaerke: true },
   "oval, Wand": { hornShape: "oval", showWandstaerke: true },
   "rechteckig, Wand": { hornShape: "box", showWandstaerke: true },
