@@ -13,7 +13,7 @@ import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
-import { morphPlan, rowPoint } from "./morph.js";
+import { morphPlan, rowPoint, shellPlan } from "./morph.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -923,4 +923,96 @@ export function formCheck(kit, d, b, dense = false) {
     Object.assign(lim, { wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, wandrippeVerloren: 0, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
   }
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
+}
+
+// ── Genähte Schale des Radialhorns (morph.js, buildRadialSewnShell): Volumen und Bohrungen gegen die Formel ──
+// Beides ohne den Aufbau des Körpers: die Schale ist nach der Höhenregel gegliedert (eben bis zur ersten Höhenlinie, dann Bögen um den Fokus,
+// außen ab der Deckelbegrenzung eben), das Volumen also Fläche × Höhe der ebenen Stücke plus ∫ h(ρ)·ρ·φ(ρ) dρ der steigenden.
+
+const shoelace = pts => pts.reduce((a, p, i) => { const r = pts[(i + 1) % pts.length]; return a + p[0] * r[1] - r[0] * p[1]; }, 0) / 2;
+const simpson = (f, a, b, n) => { const h = (b - a) / n; let s = f(a) + f(b); for (let i = 1; i < n; i++) s += (i % 2 ? 4 : 2) * f(a + i * h); return s * h / 3; };
+
+/** Volumen der Schale aus der Formel, mit n Teilen je Rand bzw. Integral. */
+function sewnShellVolumeN(sp, n) {
+  const xz = p => [p[0], p[2]], { zF } = sp;
+  const side = (X, secs, hFlat, start) => {
+    const pts = [[0, 0], [start[0], start[1]]];
+    for (const F of X.flat) for (let i = 1; i <= n; i++) pts.push(xz(F(i / n, 0)));
+    for (let i = n; i >= 0; i--) pts.push(xz(X.arcs[1][0](0, i / n)));
+    let v = Math.abs(shoelace(pts)) * hFlat;
+    X.arcs[1].forEach((F, m) => {
+      const [r0, r1] = secs[m];
+      v += simpson(w => { const P = F(w, 1), rho = r0 + (r1 - r0) * w; return P[1] * rho * Math.atan2(P[0], P[2] - zF); }, 0, 1, n) * (r1 - r0);
+    });
+    return v;
+  };
+  const capPts = [], last = sp.outer.arcs[1].at(-1), phiM = Math.atan2(sp.M[0], sp.M[1] - zF);
+  for (let i = 0; i <= n; i++) capPts.push(xz(last(1, i / n)));
+  capPts.push([sp.E[0], sp.E[1]], [sp.M[0], sp.M[1]]);
+  for (let i = 1; i <= n; i++) { const ph = phiM * (1 - i / n); capPts.push([sp.arcR * Math.sin(ph), zF + sp.arcR * Math.cos(ph)]); }
+  return 4 * (side(sp.outer, sp.outSecs, sp.rt + sp.t, sp.Q0) + Math.abs(shoelace(capPts)) * sp.cap - side(sp.inner, sp.inSecs, sp.rt, sp.P0));
+}
+
+/**
+ * Wanddicke der Schale entlang der Senkrechten durch (x, z) aus der Formel: über der Luft 2·(hOut − hIn), im Wandband 2·hOut, sonst 0.
+ * Wand und Parallele als x(z) dicht tabelliert (z wächst entlang beider; über das Ende gerade verlängert).
+ */
+function sewnShellThickness(sp, d) {
+  const { zF, arcR, M, dir, K } = sp, n = 100000;
+  const table = (f, a) => { const zs = [], xs = []; for (let i = 0; i <= n; i++) { const X = f(a + (K - a) * i / n); zs.push(X[1]); xs.push(X[0]); } return { zs, xs }; };
+  const lookup = ({ zs, xs }) => z => {
+    if (z >= zs.at(-1)) return xs.at(-1) + (z - zs.at(-1)) * dir[0] / dir[1];
+    let lo = 0, hi = zs.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; zs[m] <= z ? (lo = m) : (hi = m); }
+    return xs[lo] + (xs[hi] - xs[lo]) * (z - zs[lo]) / (zs[hi] - zs[lo]);
+  };
+  const xIn = lookup(table(sp.wallAt, 0)), xOut = lookup(table(sp.offAt, sp.tauQ0)), zA = d.s.zApex;
+  return (xa, z) => {
+    const x = Math.abs(xa);
+    if (z < 0) return 0;
+    const w = sp.wOf(x, z), beyondArc = z >= zF && Math.hypot(x, z - zF) > arcR;
+    if (x <= (z <= sp.P0[1] ? sp.P0[0] : xIn(z))) return beyondArc ? 0 : 2 * (sp.hOut(w) - sp.hp(Math.min(w, zA)));
+    if (z < sp.Q0[1] || !(x <= xOut(z)) || (x - M[0]) * dir[0] + (z - M[1]) * dir[1] > 0) return 0;
+    return 2 * sp.hOut(w);
+  };
+}
+
+/**
+ * Genähte Schale gegen die Formel: Volumen (Grenze: Anpassung EPS_FORM × Oberfläche, eigene Fehlerschätzung von OpenCascade, Unterschied
+ * der Integrale mit n und n/2 Teilen) und senkrechte Bohrungen Ø 5 nahe der Innenwand, der Außenwand und im Deckel: der Rest ist gültig und
+ * ein Körper, das entfernte Volumen V(A) − V(A − T) gleich dem Integral der Wanddicke über die Kreisscheibe (Mittelpunktregel auf n und 2n
+ * Gitter; Grenze: dreifacher Unterschied der Gitter plus die Fehlerschätzungen beider Volumen). Bei den mit Booleans gebauten Körpern
+ * scheiterten solche Bohrungen in OpenCascade an der Kante Seitenwand/Deckel (entscheidungen.md, 2026-12-15).
+ */
+export function sewnShellCheck(kit, d, body, dense = true) {
+  const { oc } = kit, sp = shellPlan(d), A = kit.report(body), area = kit.areaOf(body);
+  const nV = 20000, vRef = sewnShellVolumeN(sp, nV), vErr = Math.abs(vRef - sewnShellVolumeN(sp, nV / 2));
+  const r = { volumen: Math.abs(A.volume - vRef), volumenGrenze: EPS_FORM * area + A.volumeError * A.volume + vErr, bohrungen: 0, bohrungHart: 0, bohrungUeber: 0, bohrungMax: 0 };
+  const thick = sewnShellThickness(sp, d), RB = 2.5, ng = pick(dense, 240, 120);
+  const disk = (x0, z0, n) => {
+    let s = 0, c = 0; const h = 2 * RB / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = -RB + (i + 0.5) * h, z = -RB + (j + 0.5) * h; if (x * x + z * z <= RB * RB) { s += thick(x0 + x, z0 + z); c++; } }
+    return s * Math.PI * RB * RB / c;   // Gewichte auf die genaue Kreisfläche
+  };
+  // Stellen: Innenwand und Parallele (auf der Linie und 1,2 mm daneben, beidseits), Deckel in der Mitte
+  const pts = [];
+  for (const [f, a] of [[sp.wallAt, 0], [sp.offAt, sp.tauQ0]]) for (const fr of pick(dense, [0.15, 0.4, 0.65, 0.9], [0.4, 0.9])) {
+    const tau = a + (sp.K - a) * fr, X = f(tau), X2 = f(tau + 1e-4), L = Math.hypot(X2[0] - X[0], X2[1] - X[1]), n = [(X2[1] - X[1]) / L, -(X2[0] - X[0]) / L];
+    for (const o of [-1.2, 0, 1.2]) pts.push([X[0] + o * n[0], X[1] + o * n[1]]);
+  }
+  pts.push([0, sp.zF + sp.arcR / 2]);
+  const H = sp.cap + 10;
+  for (const [x, z] of pts) {
+    const ref = disk(x, z, 2 * ng), refErr = Math.abs(ref - disk(x, z, ng));
+    if (!(ref > 0)) continue;
+    r.bohrungen++;
+    const T = new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(x, -H, z), new oc.gp_Dir(0, 1, 0)), RB, 2 * H).Shape();
+    let R;
+    try { R = kit.report(kit.cut(body, T)); } catch { r.bohrungHart++; continue; }
+    if (!R.valid || R.solids !== 1) { r.bohrungHart++; continue; }
+    const dev = Math.abs(A.volume - R.volume - ref), bound = 3 * refErr + A.volumeError * A.volume + R.volumeError * R.volume;
+    r.bohrungMax = Math.max(r.bohrungMax, dev);
+    if (dev > bound) r.bohrungUeber++;
+  }
+  return r;
 }

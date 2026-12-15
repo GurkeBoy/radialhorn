@@ -20,7 +20,7 @@ import { EPS_FORM } from "./formen.js";
 const engine = createGeometryEngine();
 const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
 
-// je Fall eine frische OpenCascade-Instanz: der wasm-Speicher wächst trotz Freigabe weiter (quer.test.js)
+// je Fall eine frische OpenCascade-Instanz: der wasm-Speicher wächst trotz Freigabe weiter (quer-helfer.js)
 async function built(d) {
   const kit = createKit(await initOC());
   const b = buildBody(kit, d), r = kit.report(b.body);

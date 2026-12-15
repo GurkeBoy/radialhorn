@@ -1,56 +1,21 @@
 /**
- * Throat-Flansch aus den Formeln (Stufe "occ", flansch.js): alle Bauformen, mit und ohne Randrundung, zusammen mit dem Mundflansch, rund mit
- * gebohrten Löchern (beim Standard landen dort alle vier in der Schale). Je Fall: gültig, ein Körper, STEP zurückgelesen gleich, Prüfung
- * gegen die Formel dicht (formCheck: Wand wie in rund/quer/radial.test.js, in der Plattenzone nur die Innenseite und der Anschluss; Platte:
- * Seiten, Rand, Rundung, Bohrungen; Grenzen EPS_FORM bzw. die der Wandprüfung).
+ * Throat-Flansch aus den Formeln (Stufe "occ"): Radialhorn, rund, oval; gebohrt nur wie die App, Mutationsprobe. Rechteckig:
+ * flansch-rechteck.test.js, flansch-rechteck-mund.test.js. Aufbau und Prüfung: flansch-helfer.js.
  */
 import { describe, it, expect } from "vitest";
 import initOC from "replicad-opencascadejs";
-import { DESIGN_DEFAULTS } from "../project.js";
-import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
-import { brepUncovered, brepInput, buildBody } from "./export.js";
+import { buildBody } from "./export.js";
 import { formCheck } from "./pruefung.js";
+import { CASES, design, itCases } from "./flansch-helfer.js";
 
-const engine = createGeometryEngine();
-const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, flangeOn: true, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
-
-// je Fall eine frische OpenCascade-Instanz: der wasm-Speicher wächst trotz Freigabe weiter (quer.test.js)
-async function built(d) {
-  const kit = createKit(await initOC());
-  const b = buildBody(kit, d), r = kit.report(b.body);
-  expect(r.valid).toBe(true);
-  expect(r.solids).toBe(1);
-  const back = kit.report(kit.readStep(kit.stepText(kit.toCad(b.body), "t.step")));
-  expect(back.valid).toBe(true);
-  expect(back.solids).toBe(1);
-  expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
-  return { b, kit };
-}
-
-const CASES = [
-  ["Radialhorn", {}],
-  ["Radialhorn, Randrundung 4, Wand 60", { roundOn: true, roundR: 4, wandstaerke: 60 }],
-  ["rund", { hornShape: "round" }],
-  ["rund, Bohrungen gebohrt, Randrundung 6, Mundflansch", { hornShape: "round", flangeD: 220, holeCircle: 180, roundOn: true, roundR: 6, mouthFlangeOn: true }],
-  ["oval", { hornShape: "oval" }],
-  ["rechteckig, Randrundung 4", { hornShape: "box", roundOn: true, roundR: 4 }],
-  ["rechteckig, Mundflansch", { hornShape: "box", mouthFlangeOn: true }],
-];
+const GEBOHRT = "rund, Bohrungen gebohrt, Randrundung 6, Mundflansch";
 
 describe("Throat-Flansch", () => {
-  it.each(CASES)("%s", async (_, p) => {
-    const d = design(p);
-    expect(brepUncovered(d)).toEqual([]);
-    expect(d.flange).toBeTruthy();
-    const { b, kit } = await built(d), f = formCheck(kit, d, b, true);
-    expect(f.over).toEqual([]);
-    expect(f.r.platteStrahlen).toBeGreaterThan(0);
-    expect(f.r.bohrungStrahlen).toBe(d.flange.centers.length);
-  }, 600000);
+  itCases(["Radialhorn", "Radialhorn, Randrundung 4, Wand 60", "rund", GEBOHRT, "oval"]);
 
   it("gebohrt wird nur, was die App bohrt (Fall rund, gebohrt)", () => {
-    const d = design(CASES[3][1]);
+    const d = design(CASES[GEBOHRT]);
     expect(d.flange.centers.length).toBeGreaterThan(0);
   });
 

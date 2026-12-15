@@ -4,14 +4,14 @@
  * Sicherung bei jedem Export: der Körper muss gültig und genau einer sein, der geschriebene STEP-Text (ohne Kegel auf dem zweiten Ast,
  * stepConeCheck) zurückgelesen ebenfalls, mit demselben Volumen. Gegen ein aus der Formel gerechnetes Volumen wird nicht geprüft:
  * BRepGProp rechnet gedrehte B-Spline-Flächen je nach Genauigkeitsvorgabe auf ≈ 2·10⁻⁵ relativ verschieden (gemessen 2026-12-11, siehe
- * pruefung.js), mehr als die Baugenauigkeit – die Formelprüfung mit Strahlen läuft in den Tests (rund.test.js, quer.test.js). Scheitert etwas, wirft
+ * pruefung.js), mehr als die Baugenauigkeit – die Formelprüfung mit Strahlen läuft in den Tests (rund.test.js, quer-*.test.js). Scheitert etwas, wirft
  * brepStep; der Aufrufer nimmt dann den Weg über das Netz.
  */
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf } from "./kanten.js";
-import { buildRadialMorph, morphPlan } from "./morph.js";
+import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
 import { hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
@@ -53,6 +53,18 @@ function morphCovered(d) {
 }
 
 /**
+ * Schale des Radialhorns genäht statt mit Booleans (morph.js, buildRadialSewnShell): scharf, ohne Throat-Flansch, Lamellen, gerundete Kanten
+ * und Wandrippen (die bauen auf Außenkörper und Luft aus radial.js auf). Grund: an der Kante Seitenwand/Deckel der mit Booleans gebauten
+ * Schale scheitern in OpenCascade Bohrungen, und ihr Volumen weicht um 5·10⁻⁶ von der Formel ab (entscheidungen.md, 2026-12-15). Was
+ * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung, …), wirft dort – dann radial.js.
+ */
+function sewnShellCovered(d) {
+  const s = d.s;
+  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.morph?.r > 0 || d.flange || d.wallRibs || d.vanes?.ok || d.edgeR > 0) return false;
+  try { shellPlan(d); return true; } catch { return false; }
+}
+
+/**
  * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn, ohne Übergangsbogen
  * (Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
  * nicht baut (z. B. dicke Wände: Deckel hinter dem Fokus nicht flach), wirft dort; der Export nimmt dann das Netz.
@@ -66,7 +78,8 @@ function edgesCovered(d) {
 
 /**
  * Körper des Entwurfs aus den Formeln, App-Koordinaten (x Breite, h Höhe, z Achse). Rund: Meridian gedreht (rund.js); oval und rechteckig:
- * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js).
+ * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js), die Schale ohne
+ * Anbauten genäht (morph.js, sewnShellCovered).
  * Wandrippen (wandrippen.js) zuletzt, an Schale, Flansch und Stützrippen.
  * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js); plain:
  *   Körper ohne Stütz- und Wandrippen
@@ -74,7 +87,7 @@ function edgesCovered(d) {
 export function buildBody(kit, d) {
   let b;
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene

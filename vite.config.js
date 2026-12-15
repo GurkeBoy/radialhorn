@@ -5,7 +5,7 @@ import { configDefaults } from "vitest/config";
 const host = process.env.TAURI_DEV_HOST;
 
 // Tests, die OpenCascade (Wasm) zum Vereinen der Körper starten
-const OCC_TESTS = ["src/export/step-fuse.test.js", "src/export/fuse-properties.test.js", "src/brep/rund.test.js", "src/brep/quer.test.js", "src/brep/radial.test.js", "src/brep/kanten.test.js", "src/brep/flansch.test.js", "src/brep/lamellen.test.js", "src/brep/stuetzrippen.test.js", "src/brep/wandrippen.test.js", "src/brep/stl.test.js", "src/brep/morph.test.js"];
+const OCC_TESTS = ["src/export/step-fuse.test.js", "src/export/fuse-properties.test.js", "src/brep/rund.test.js", "src/brep/quer-*.test.js", "src/brep/radial.test.js", "src/brep/kanten.test.js", "src/brep/flansch.test.js", "src/brep/flansch-rechteck.test.js", "src/brep/flansch-rechteck-mund.test.js", "src/brep/lamellen.test.js", "src/brep/lamellen-varianten.test.js", "src/brep/stuetzrippen.test.js", "src/brep/stuetzrippen-rund-oval.test.js", "src/brep/stuetzrippen-rechteck.test.js", "src/brep/wandrippen-*.test.js", "src/brep/stl.test.js", "src/brep/morph.test.js", "src/brep/schale-genaeht.test.js", "src/brep/schale-genaeht-varianten.test.js"];
 
 // https://vite.dev/config/
 export default defineConfig({
