@@ -158,6 +158,37 @@ export function createKit(oc) {
     const a = new oc.BRepBuilderAPI_Transform(shape, rot(new oc.gp_Dir(1, 0, 0), Math.PI / 2), true, false).Shape();
     return new oc.BRepBuilderAPI_Transform(a, rot(new oc.gp_Dir(0, 0, 1), Math.PI), true, false).Shape();
   }
+  /**
+   * Dreiecke des Körpers (BRepMesh, Abstand zur Fläche ≤ lin mm, Winkel ≤ ang), außen gegen den Uhrzeigersinn, in den Koordinaten der Form.
+   * Läuft eine Kante des Körpers auf einen Punkt zusammen (Fläche endet in einer Spitze), legt BRepMesh dort Dreiecke mit zwei gleichen
+   * Ecken an: ohne Fläche, aber mit doppelten Kanten im Netz – sie gehören nicht zur Form und fallen weg (flat zählt sie).
+   * @returns {{ triangles: number[][][], flat: number }}
+   */
+  function meshTriangles(shape, lin, ang) {
+    new oc.BRepMesh_IncrementalMesh(shape, lin, false, ang, false);
+    const triangles = [];
+    let flat = 0;
+    const same = (u, v) => u[0] === v[0] && u[1] === v[1] && u[2] === v[2];
+    for (const f of parts(shape, "TopAbs_FACE")) {
+      const face = oc.TopoDS.Face(f), loc = new oc.TopLoc_Location();
+      const tr = oc.BRep_Tool.Triangulation(face, loc, 0);
+      if (!tr || tr.IsNull?.()) throw new Error("Vernetzen: Fläche ohne Netz");
+      const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [];
+      for (let i = 1; i <= tr.NbNodes(); i++) { const q = tr.Node(i).Transformed(T); pts[i] = [q.X(), q.Y(), q.Z()]; }
+      for (let i = 1; i <= tr.NbTriangles(); i++) {
+        const t = tr.Triangle(i), a = pts[t.Value(1)], b = pts[t.Value(2)], c = pts[t.Value(3)];
+        if (same(a, b) || same(b, c) || same(c, a)) { flat++; continue; }
+        triangles.push(rev ? [a, c, b] : [a, b, c]);
+      }
+    }
+    return { triangles, flat };
+  }
+  /** Umkehrung von toCad: CAD → App-Koordinaten (Prüfung am zurückgelesenen STEP). */
+  function fromCad(shape) {
+    const rot = (axis, ang) => { const t = new oc.gp_Trsf(); t.SetRotation(new oc.gp_Ax1(new oc.gp_Pnt(0, 0, 0), axis), ang); return t; };
+    const a = new oc.BRepBuilderAPI_Transform(shape, rot(new oc.gp_Dir(0, 0, 1), -Math.PI), true, false).Shape();
+    return new oc.BRepBuilderAPI_Transform(a, rot(new oc.gp_Dir(1, 0, 0), -Math.PI / 2), true, false).Shape();
+  }
 
   // ── Formelkurven ──
   /** B-Spline exakt durch die Punkte [x, z] mit der Tangente an jedem Punkt (Hermite). */
@@ -403,7 +434,7 @@ export function createKit(oc) {
 
   return {
     oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, parts, revolve,
-    volumeOf, sameVolume, areaOf, report, stepText, readStep, toCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
+    volumeOf, sameVolume, areaOf, report, meshTriangles, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };
 }

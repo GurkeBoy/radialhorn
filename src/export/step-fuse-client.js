@@ -1,4 +1,4 @@
-// OpenCascade im Web Worker (step-fuse.worker.js): Körper im STEP vereinen oder den STEP aus den Formeln bauen. Der Worker wird nur für
+// OpenCascade im Web Worker (step-fuse.worker.js): Körper im STEP vereinen oder den STEP bzw. die STL-Dreiecke aus den Formeln bauen. Der Worker wird nur für
 // einen Export gestartet.
 
 function runWorker(message, onProgress) {
@@ -30,3 +30,10 @@ export const fuseStepInWorker = (step, fileName, onProgress = () => {}) => runWo
  * @returns {Promise<{ step: string, volume: number, faces: object }>}
  */
 export const brepStepInWorker = (design, fileName, onProgress = () => {}) => runWorker({ job: "brep", design, fileName }, onProgress);
+
+/**
+ * @param design    brepInput(exportDesign(…)) (brep/export.js)
+ * @param onProgress  optional ({ phase: "load" | "brep" | "check" | "mesh", done, total })
+ * @returns {Promise<{ triangles: Float64Array, volume: number }>} Dreiecke flach, je 9 Zahlen in App-Koordinaten (brepStl)
+ */
+export const brepStlInWorker = (design, onProgress = () => {}) => runWorker({ job: "stl", design }, onProgress);

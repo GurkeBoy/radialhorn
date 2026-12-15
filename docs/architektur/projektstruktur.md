@@ -60,7 +60,7 @@ src/
     FlanschSchnitt.jsx     — Schnittfläche des Throat-Flanschs (Draufsicht, Seitenriss; Kontur: flangeSectionOutline)
     WandSchnitt.jsx        — Schnittfläche der Schale (Wandstärke) in Draufsicht und Seitenriss
     Frequenzgang.jsx       — SPL und elektrische Impedanz über log f (Simulation), Phase zuschaltbar
-  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch, Lamellen): formen.js (Kurvenformeln:
+  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch, Lamellen, Wandrippen): formen.js (Kurvenformeln:
                              Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
                              fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
                              des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
@@ -68,11 +68,12 @@ src/
                              Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
                              Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), kanten.js (gerundete Längskanten des Radialhorns:
                              Kugelbahn und Streifen aus den Formeln – edgePlan –, Flächen, Nähen, Luft abziehen), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
-                             den Wandformeln, Grundriss mit Knick und Spitzen), export.js (brepUncovered, buildBody, brepStep mit
-                             Sicherung, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
+                             den Wandformeln, Grundriss mit Knick und Spitzen), wandrippen.js (Wandrippen auf Deckel/Boden des
+                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), export.js (brepUncovered, buildBody, brepStep mit
+                             Sicherung, buildStep/checkStep: Prüfung am zurückgelesenen STEP in frischer Instanz, brepStl: STL aus dem geprüften STEP vernetzt, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
                              dünn im Export – formCheck)
   export/
-    step-fuse.js           — Körper im STEP zu einem vereinen (OpenCascade-Wasm, reine Funktion fuseStepBodies(oc, step)); step-fuse.worker.js lädt das Wasm (nur beim Export) und vereint oder baut aus den Formeln (brep/), step-fuse-client.js startet den Worker
+    step-fuse.js           — Körper im STEP zu einem vereinen (OpenCascade-Wasm, reine Funktion fuseStepBodies(oc, step)); step-fuse.worker.js lädt das Wasm (nur beim Export) und vereint oder baut aus den Formeln (brep/: STEP oder STL-Dreiecke), step-fuse-client.js startet den Worker
     bspline.js             — kubische B-Spline-Interpolation für DXF-SPLINEs
     dxf.js                 — DXF-Writer (buildDXF) und Export – immer alle Kurven und Punkte (ALL_LAYERS), je Layer
     pdf.js                 — PDF-Datenblatt (buildDatasheet) und Export
@@ -80,7 +81,8 @@ src/
     csv.js                 — CSV-Export des Frequenzgangs
     download.js            — Speichern: „Speichern unter“-Dialog (showSaveFilePicker, Chromium/WebView2), sonst Download
   *.test.js                — Vitest, neben dem getesteten Modul
-  test-helpers.js          — gemeinsame Netzprüfung der Tests (edgeCheck, signedVolume, trianglesOf); kein Test
+  mesh-check.js            — Netzprüfung (edgeCheck, bodiesOf, meshDefects): Tests und STL-/STEP-Export aus dem Netz
+  test-helpers.js          — gemeinsame Hilfen der Tests (edgeCheck aus mesh-check.js, signedVolume, trianglesOf); kein Test
 validation/                — Prüfcode und Referenzdaten außerhalb der App (README.md)
   hornresp/                — Abgleich mit Hornresp: faelle.js (Fälle, einzige Quelle), modell.js (Hornresp-Konventionen),
                              hornresp-<Fall>.csv (Referenzdaten mit Herkunftskopf), hornresp.test.js, referenz.js → referenz.md,

@@ -4,7 +4,7 @@
 import initOC from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
 import { fuseStepBodies } from "./step-fuse.js";
-import { brepStep } from "../brep/export.js";
+import { brepStep, brepStl } from "../brep/export.js";
 
 let compiled = null;
 const wasmModule = () => (compiled ??= fetch(wasmUrl).then(r => r.arrayBuffer()).then(bytes => WebAssembly.compile(bytes)));
@@ -19,13 +19,18 @@ const openOC = async () => {
   });
 };
 
-// job "fuse": Körper im STEP vereinen; job "brep": STEP aus den Formeln bauen (src/brep/export.js)
+// job "fuse": Körper im STEP vereinen; job "brep": STEP aus den Formeln bauen; job "stl": STL-Dreiecke aus den Formeln (src/brep/export.js)
 self.onmessage = async ({ data: { job = "fuse", step, design, fileName } }) => {
   try {
     self.postMessage({ progress: { phase: "load", done: 0, total: 0 } });
     await wasmModule();
     const progress = p => self.postMessage({ progress: p });
-    self.postMessage({ result: job === "brep" ? brepStep(await openOC(), design, fileName, progress) : await fuseStepBodies(openOC, step, fileName, progress) });
+    if (job === "stl") {
+      const result = await brepStl(openOC, design, progress);
+      self.postMessage({ result }, [result.triangles.buffer]);
+      return;
+    }
+    self.postMessage({ result: job === "brep" ? await brepStep(openOC, design, fileName, progress) : await fuseStepBodies(openOC, step, fileName, progress) });
   } catch (error) {
     self.postMessage({ error: String(error?.message ?? error) });
   }

@@ -1,8 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { solveHorn, makeProfile, throatMorph } from "../horn-math.js";
 import { flangeLayout, triangulate, EXPORT_RES } from "../horn-mesh.js";
 import { buildHornGeometry } from "../horn-mesh.js";
-import { hornGeometry, hornTriangles, stlBinary, toCad } from "./stl.js";
+import { hornGeometry, hornTriangles, stlBinary, toCad, exportSTL } from "./stl.js";
+import { exportSTEP } from "./step.js";
+import { KNOWN } from "../test-designs.js";
+import { DESIGN_DEFAULTS } from "../project.js";
+import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { openEdges, trianglesOf, signedVolume, cross } from "../test-helpers.js";
 
 const RT = 25.4;
@@ -99,5 +103,38 @@ describe("CAD-Achsen", () => {
     const view = new DataView(stlBinary([tri]));
     const corner = k => [0, 1, 2].map(i => view.getFloat32(84 + 12 + 12 * k + 4 * i, true));
     expect([0, 1, 2].map(corner)).toEqual(tri.map(toCad));
+  });
+});
+
+// Netzfehler beim Export melden statt still speichern (meshDefects); jeder Export prüft sein eigenes Netz (STL in EXPORT_RES, STEP in der
+// Auflösung der Ansicht – die Fehler hängen an der Auflösung). Fehlerhafte Netze: bekannte Verstöße (test-designs.js; ist einer behoben,
+// ein anderes Beispiel aus KNOWN nehmen) – schale-offen-kurz für STL, luft-uebergang-doppelt für STEP (Morph: aus dem Netz)
+describe("Export meldet Netzfehler", () => {
+  const save = () => { globalThis.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {} }) }); };
+  afterEach(() => { delete globalThis.showSaveFilePicker; });
+  const designOf = example => { const p = { ...DESIGN_DEFAULTS, ...example }; return exportDesign(p, createGeometryEngine()(p).values); };
+  const known = id => designOf(KNOWN.find(k => k.id === id).example);
+
+  it("STL: fehlerhaftes Netz gespeichert, defects im Ergebnis", async () => {
+    save();
+    const stl = await exportSTL(known("schale-offen-kurz"));
+    expect(stl.status).toBe("saved");
+    expect(stl.defects).toEqual([expect.objectContaining({ body: "main" })]);
+    expect(stl.defects[0].open).toBeGreaterThan(0);
+  });
+
+  it("STEP aus dem Netz: fehlerhaftes Netz gespeichert, defects im Ergebnis", async () => {
+    save();
+    const step = await exportSTEP(known("luft-uebergang-doppelt"));
+    expect(step.status).toBe("saved");
+    expect(step.brep?.used).toBeUndefined();
+    expect(step.defects).toEqual([expect.objectContaining({ body: "main", open: 0 })]);
+    expect(step.defects[0].flipped).toBeGreaterThan(0);
+  });
+
+  it("dichtes Netz: keine defects", async () => {
+    save();
+    expect((await exportSTL(designOf({ morphOn: true }))).defects).toBeUndefined();
+    expect((await exportSTEP(designOf({ morphOn: true }))).defects).toBeUndefined();
   });
 });

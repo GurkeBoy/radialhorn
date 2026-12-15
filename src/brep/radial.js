@@ -14,7 +14,7 @@
  *   Schale = Außenkörper − (Luft − Lamellen). So füllt jede Lamelle den Kanal von Boden bis Deckel und ist mit der Wand ein Stück; am Throat
  *   und am Mund reicht der Grundriss über die Schale hinaus, die ihn dort quer abschneidet.
  * Throat-Flansch: flansch.js. Gerundete Längskanten: kanten.js (Außenkörper von dort, die Luft von hier). Nicht abgedeckt (brepUncovered in
- * export.js): Stützrippen, Wandrippen, Morph, Radial-Ellipse.
+ * export.js): Morph, Radial-Ellipse. Wandrippen: wandrippen.js (mit deck von hier).
  */
 import { flareStart, makeProfile } from "../horn-math.js";
 import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
@@ -46,7 +46,7 @@ export function filletClothoidForm(d) {
  * Körper des Radialhorns in App-Koordinaten: mit Wand (d.wall > 0) die Schale, sonst das Luftvolumen.
  * @param d     brepInput(exportDesign(…)): s, rt, wall, hMouth, curve, hypexT, fillet
  * @param opts  { airOnly }: nur die Luft (für die gerundeten Kanten, kanten.js: der Außenkörper kommt von dort)
- * @returns {{ body, log, air }}
+ * @returns {{ body, log, air, deck? }}  deck mit Wand: Bausteine für die Wandrippen (wandrippen.js)
  */
 export function buildRadial(kit, d, opts = {}) {
   const { oc, pnt, segment, polygon, cut, common, fuse, faceOfAny, offsetSmooth, fitForm } = kit;
@@ -180,5 +180,10 @@ export function buildRadial(kit, d, opts = {}) {
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));
   log.mundabschluss = { aufS: Er.isS ?? false };
   // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
-  return { body: cut(outer, channel), log, air: () => channel };
+  // deck: für die Wandrippen (wandrippen.js) – Draufsicht außen, Höhenkörper außen und Höhenkörper zu einem Zug im Seitenriss (u, z) von a0
+  // nach a1 (rechte Hälfte, gespiegelt geschlossen)
+  return { body: cut(outer, channel), log, air: () => channel, deck: {
+    plan: planFace, outerHeight: () => heightBody(sideOuter),
+    heightOf: (edges, a0, a1) => heightBody([toSide(faceOfAny([segment([-a0[0], a0[1]], a0), ...edges, segment(a1, [-a1[0], a1[1]]), ...edges.map(mir)]))]),
+  } };
 }

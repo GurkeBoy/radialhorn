@@ -19,18 +19,22 @@ import { formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
+import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
+import { meshDefects } from "../mesh-check.js";
+import { meshVolume } from "../volume.js";
 
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
- * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen. Die
- * Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, Wand- und Mantelrippen, beim Radialhorn auch Morph und gerundete
- * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
+ * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
+ * Wandrippen auf Deckel/Boden (wallRibsCovered). Die Netze (bodies.js) nehmen außerdem Stützrippen mit gerundeten Kanten, die übrigen
+ * Wandrippen und Mantelrippen, beim Radialhorn auch Morph und gerundete Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen
+ * hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
   if (d.flange?.ribs?.edges) why.push("flangeRibs");   // Stützrippen mit gerundeten Kanten (Kopf, Kehlen) nur über das Netz
-  if (d.wallRibs) why.push("ribs");
+  if (d.wallRibs && !wallRibsCovered(d)) why.push("ribs");   // wandrippen.js: Deckel/Boden scharfkantig, ohne Rampen, ohne gerundete Kanten
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
   if (d.morph?.mouth) why.push("mouthRound");
@@ -53,7 +57,9 @@ function edgesCovered(d) {
 /**
  * Körper des Entwurfs aus den Formeln, App-Koordinaten (x Breite, h Höhe, z Achse). Rund: Meridian gedreht (rund.js); oval und rechteckig:
  * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js).
- * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js)
+ * Wandrippen (wandrippen.js) zuletzt, an Schale, Flansch und Stützrippen.
+ * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js); plain:
+ *   Körper ohne Stütz- und Wandrippen
  */
 export function buildBody(kit, d) {
   let b;
@@ -64,6 +70,7 @@ export function buildBody(kit, d) {
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
     b = { ...(d.wall > 0 ? buildHull(kit, F, sec, d) : buildHullAir(kit, F, sec)), F, sec, air: () => buildHullAir(kit, F, sec).body };
   }
+  const shell0 = b.body;   // Schale ohne Flansch (Fläche unter den Zylindern der Wandrippen)
   // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand); Stützrippen danach (stuetzrippen.js) – plain: Körper ohne Rippen
   // für die Formelprüfung der Schale und des Flanschs, shell: Schale ohne Flansch (Wandlage), ribs: Lage der Rippen
   if (d.flange && d.wall > 0) {
@@ -76,6 +83,13 @@ export function buildBody(kit, d) {
       b.body = withFlangeRibs(kit, b.body, air, b.ribs);
     }
   }
+  if (d.wallRibs) {
+    if (!b.deck) throw new Error("Wandrippen nur am Radialhorn mit Wand ohne gerundete Kanten");
+    b.plain ??= b.body;
+    const r = withWallRibs(kit, d, b.body, { ...b.deck, shell: shell0 }, b.air());
+    b.body = r.body;
+    b.log.wandrippen = r.log;
+  }
   return b;
 }
 
@@ -87,16 +101,54 @@ export const brepInput = d => ({
 });
 
 /**
- * @param oc          OpenCascade-Instanz (replicad-opencascadejs)
+ * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
+ * die Prüfung in einer frischen Instanz (checkStep).
+ * @returns {{ step, r, parts: { plain?, shell? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
+ */
+export function buildStep(kit, d, fileName) {
+  const b = buildBody(kit, d);
+  const cad = kit.toCad(b.body), r = kit.report(cad);
+  if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
+  const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
+  return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, faces: r.faces },
+    parts: { plain: text(b.plain), shell: text(b.shell) }, ribs: b.ribs, log: b.log };
+}
+
+/**
+ * Prüfung am zurückgelesenen STEP (in einer anderen Instanz als der Bau: der wasm-Speicher einer Instanz wächst nur, Bau und Prüfung der
+ * gekippten Wandrippen brauchen zusammen über 4 GB, gemessen 2026-12-14): gültig, ein Körper, Volumen wie gebaut bis auf die
+ * Fehlerschätzungen, Formelprüfung (formCheck) am zurückgelesenen Körper – geprüft wird die Datei, die der Nutzer bekommt.
+ * @param built  Ergebnis von buildStep
+ * @returns {{ r, over }}  formCheck
+ */
+export function checkStep(kit, d, built, dense = false) {
+  const back = kit.readStep(built.step), rb = kit.report(back);
+  if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
+    throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);
+  const read = text => text && kit.fromCad(kit.readStep(text));
+  const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribs: built.ribs };
+  return formCheck(kit, d, b, dense);
+}
+
+/**
+ * @param openOC      () => Promise<OpenCascade-Instanz> (replicad-opencascadejs); mit Wandrippen zweimal aufgerufen (Bau, Prüfung)
  * @param d           brepInput(exportDesign(…))
  * @param fileName    Dateiname für den STEP-Kopf
  * @param onProgress  optional ({ phase: "brep" | "check" })
- * @returns {{ step: string, volume: number, faces: object }}
+ * @returns {Promise<{ step: string, volume: number, faces: object }>}
  */
-export function brepStep(oc, d, fileName, onProgress = () => {}) {
+export async function brepStep(openOC, d, fileName, onProgress = () => {}) {
   const why = brepUncovered(d);
   if (why.length) throw new Error(`nicht aus den Formeln: ${why.join(", ")}`);
-  const kit = createKit(oc);
+  if (d.wallRibs) {
+    onProgress({ phase: "brep", done: 0, total: 0 });
+    const built = buildStep(createKit(await openOC()), d, fileName);
+    onProgress({ phase: "check", done: 0, total: 0 });
+    const fc = checkStep(createKit(await openOC()), d, built);
+    if (fc.over.length) throw new Error(`Formelprüfung: ${fc.over.join(", ")}`);
+    return { step: built.step, volume: built.r.volume, faces: built.r.faces };
+  }
+  const kit = createKit(await openOC());
   onProgress({ phase: "brep", done: 0, total: 0 });
   const b = buildBody(kit, d);
   onProgress({ phase: "check", done: 0, total: 0 });
@@ -111,4 +163,28 @@ export function brepStep(oc, d, fileName, onProgress = () => {}) {
   if (!back.valid || back.solids !== 1 || !kit.sameVolume(r, back))
     throw new Error(`STEP zurückgelesen: ${back.valid ? "gültig" : "ungültig"}, ${back.solids} Körper, Volumen ${back.volume.toFixed(1)} statt ${r.volume.toFixed(1)} mm³`);
   return { step, volume: r.volume, faces: r.faces };
+}
+
+/** Netz des STL aus dem Formelkörper: Abstand der Dreiecke zur Fläche (mm; das Netz-STL hat ≈ 0,016 mm, EXPORT_RES) und Winkel (rad). */
+export const STL_LIN = 0.01, STL_ANG = 0.1;
+
+/**
+ * STL aus den Formeln: den geprüften STEP (brepStep) in einer frischen Instanz einlesen und vernetzen (meshTriangles) – das STL ist genau
+ * der Körper der STEP-Datei. Geprüft: dicht und richtig herum (meshDefects), Volumen wie der Körper bis auf die Sehnen (|ΔV| ≤ Fläche ·
+ * STL_LIN, jedes Dreieck liegt höchstens STL_LIN von der Fläche).
+ * @returns {Promise<{ triangles: Float64Array, volume: number }>} Dreiecke flach (je 9 Zahlen, App-Koordinaten [x, h, z]), Volumen des Körpers
+ */
+export async function brepStl(openOC, d, onProgress = () => {}) {
+  const { step } = await brepStep(openOC, d, "stl.step", onProgress);
+  onProgress({ phase: "mesh", done: 0, total: 0 });
+  const kit = createKit(await openOC()), body = kit.readStep(step), r = kit.report(body);
+  const { triangles } = kit.meshTriangles(body, STL_LIN, STL_ANG);
+  const app = triangles.map(t => t.map(([X, Y, Z]) => [-X, Z, Y]));   // CAD → App ([x, h, z]; toCad rückwärts)
+  const defects = meshDefects([{ name: "stl", triangles: app, oriented: true }]);
+  if (defects.length) throw new Error(`STL-Netz: ${JSON.stringify(defects)}`);
+  const vol = meshVolume(app), bound = kit.areaOf(body) * STL_LIN;
+  if (!(Math.abs(vol - r.volume) <= bound)) throw new Error(`STL-Netz: Volumen ${vol.toFixed(1)} statt ${r.volume.toFixed(1)} mm³ (Grenze ±${bound.toFixed(1)})`);
+  const flat = new Float64Array(app.length * 9);
+  app.forEach((t, i) => t.forEach((p, k) => flat.set(p, 9 * i + 3 * k)));
+  return { triangles: flat, volume: r.volume };
 }
