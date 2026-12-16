@@ -3,7 +3,7 @@
  * (geschlossen, ebene Flächen, im Luftkanal gemessen) und ihr Einfluss auf Volumen und Netz.
  */
 import { describe, it, expect } from "vitest";
-import { solveHorn, makeProfile, computeFillet, throatMorph, mouthRounding, focusRadius, createHornMath, wavefrontAtAxis } from "./horn-math.js";
+import { solveHorn, makeProfile, computeFillet, throatMorph, mouthRounding, focusRadius, createHornMath, wavefrontAtAxis, rayAngle } from "./horn-math.js";
 import { buildShellGeometry, triangulate, gridLines } from "./horn-mesh.js";
 import { buildAir } from "./bodies.js";
 import { meshBuffers } from "./mesh-buffers.js";
@@ -66,8 +66,10 @@ describe("resolveVanes: Anzahl, Anteile, Grenzen", () => {
       expect(Math.abs(p[0][0])).toBeLessThan(RT);
     }
     expect(v.paths[0][0][0] * v.paths[2][0][0]).toBeLessThan(0);   // gegenüberliegende Seiten
-    // Anteil an der Throat-Breite: die äußeren Lamellen bei ±½ der halben Breite
-    expect(v.paths[2][0][0]).toBeCloseTo(RT * 0.5, 0);
+    // auf der Throat-Wellenfront: Winkel des Schallstrahls, nicht ½·θ (innen schmaler; am Mund ist der Anteil ½)
+    const w0 = wavefrontAtAxis(s, -Infinity), [x1, z1] = v.paths[2][1];
+    expect(Math.atan2(x1, z1 - w0.zCenter)).toBeCloseTo(rayAngle(s, 0.5, w0.halfAngle), 9);
+    expect(rayAngle(s, 0.5, w0.halfAngle)).toBeLessThan(0.5 * w0.halfAngle);
     expect(resolveVanes(s, spec({ count: 3, start: { mode: "z", value: 200 } })).atThroat).toBe(false);
   });
 
@@ -80,7 +82,7 @@ describe("resolveVanes: Anzahl, Anteile, Grenzen", () => {
     });
   });
 
-  it("im Eingang folgen die Lamellen den Wellenfronten: jeder Punkt liegt bei f·θ auf dem Bogen, der Weg ist stetig", () => {
+  it("im Eingang folgen die Lamellen den Wellenfronten: jeder Punkt liegt beim Winkel des Schallstrahls auf dem Bogen, der Weg ist stetig", () => {
     const v = resolveVanes(s, spec({ count: 2, start: { mode: "z", value: 0 }, end: { mode: "z", value: 150 } }));
     v.paths.forEach((p, i) => {
       const off = p.length - (VANE_SAMPLES + 1);   // verlängerter erster Punkt in der Throat-Ebene
@@ -88,7 +90,7 @@ describe("resolveVanes: Anzahl, Anteile, Grenzen", () => {
         const w = wavefrontAtAxis(s, v.zStart + (v.zEnd - v.zStart) * k / VANE_SAMPLES);
         const [x, z] = p[k + off];
         expect(Math.hypot(x, z - w.zCenter)).toBeCloseTo(w.radius, 9);
-        expect(Math.atan2(x, z - w.zCenter)).toBeCloseTo(v.fractions[i] * w.halfAngle, 9);
+        expect(Math.atan2(x, z - w.zCenter)).toBeCloseTo(rayAngle(s, v.fractions[i], w.halfAngle), 9);
         if (k) expect(Math.hypot(x - p[k + off - 1][0], z - p[k + off - 1][1])).toBeLessThan(10);
       }
     });
@@ -458,20 +460,85 @@ describe("Kanalwinkel am Ende der Lamellen", () => {
     expect(straight.endAngle).toBeCloseTo(2 * s.alpha2 / 4, 9);
   });
 
-  it("enden die Lamellen im Traktrix-Eingang, wird der Winkel kleiner: 2θ/(n + 1) mit dem Halbwinkel der Wellenfront dort", () => {
+  it("enden die Lamellen im Traktrix-Eingang, wird der Winkel kleiner: der schmalste Sektor dort, an der Achse", () => {
     const v = resolveVanes(s, spec({ count: 3, start: { mode: "z", value: 0 }, end: { mode: "z", value: 30 } }));
     expect(v.ok).toBe(true);
     const w = wavefrontAtAxis(s, v.zEnd);
     expect(w.halfAngle).toBeLessThan(s.alpha2);
-    expect(v.endAngle).toBeCloseTo(2 * w.halfAngle / 4, 12);
+    expect(v.endAngle).toBeLessThan(2 * w.halfAngle / 4);
     expect(v.endAngle).toBeLessThan(v.delta);
-    // die Enden der Lamellen liegen im Winkelabstand endAngle auf dem Bogen der Wellenfront
+    // die Enden der Lamellen liegen auf dem Bogen der Wellenfront bei endAngles; die Sektoren wachsen von der Achse zur Wand
     const ends = v.paths.map(p => p.at(-1));
     const ang = ([px, pz]) => Math.atan2(px, pz - v.endWave.zCenter);
-    for (let i = 1; i < ends.length; i++) expect(ang(ends[i]) - ang(ends[i - 1])).toBeCloseTo(v.endAngle, 6);
+    ends.forEach((e, i) => expect(ang(e)).toBeCloseTo(v.endAngles[i + 1], 6));
+    const sectors = v.endAngles.slice(1).map((g, i) => g - v.endAngles[i]);
+    expect(sectors.reduce((a, b) => a + b, 0)).toBeCloseTo(2 * w.halfAngle, 12);
+    expect(sectors[1]).toBeCloseTo(v.endAngle, 12);
+    expect(sectors[0]).toBeGreaterThan(sectors[1]);
     // je weiter hinten sie enden, desto größer der Winkel
     const later = resolveVanes(s, spec({ count: 3, start: { mode: "z", value: 0 }, end: { mode: "z", value: 60 } }));
     expect(later.endAngle).toBeGreaterThan(v.endAngle);
+  });
+});
+
+describe("Lamellen als Schallstrahlen", () => {
+  /**
+   * Unabhängige Referenz: den Strahl rückwärts verfolgen, Schritt für Schritt entlang des Radius der Wellenfront (Mittelpunktregel:
+   * Richtung in halber Schrittweite) bis zum nächsten Bogen – ohne rayAngle. Start im geraden Bereich bei f·α.
+   */
+  const trace = (sol, f, zTo, steps = 4000) => {
+    const zJ = (() => { let lo = wavefrontAtAxis(sol, -Infinity).zAxis, hi = sol.zApex; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; wavefrontAtAxis(sol, m).part === "linear" ? (hi = m) : (lo = m); } return hi; })();
+    const meet = (P, u, w) => {   // P + t·u auf dem Bogen w (kleinstes t > 0 gegen die Laufrichtung, u zeigt zum Mittelpunkt)
+      const d = [P[0], P[1] - w.zCenter], b = d[0] * u[0] + d[1] * u[1], c = d[0] * d[0] + d[1] * d[1] - w.radius * w.radius;
+      const t = -b - Math.sqrt(b * b - c);
+      return [P[0] + t * u[0], P[1] + t * u[1]];
+    };
+    const toCenter = (P, w) => { const v = [-P[0], w.zCenter - P[1]], l = Math.hypot(...v); return [v[0] / l, v[1] / l]; };
+    let w = wavefrontAtAxis(sol, zJ), P = [w.radius * Math.sin(f * sol.alpha2), w.zCenter + w.radius * Math.cos(f * sol.alpha2)];
+    for (let k = 1; k <= steps; k++) {
+      const wa = wavefrontAtAxis(sol, zJ + (zTo - zJ) * (k - 0.5) / steps), wb = wavefrontAtAxis(sol, zJ + (zTo - zJ) * k / steps);
+      const M = meet(P, toCenter(P, w), wa);
+      P = meet(P, toCenter(M, wa), wb);
+      w = wb;
+    }
+    return P;
+  };
+
+  it("die App-Wege stimmen mit dem rückwärts verfolgten Strahl überein (Traktrix kurz und lang, Klothoide)", () => {
+    const clo = createHornMath(140, { clothoid: 60 }).solveHorn(500, 60, RT, 182, 90);
+    for (const sol of [s, createHornMath(140).solveHorn(700, 132.3, RT, 182, 90), clo]) {
+      const v = resolveVanes(sol, spec({ count: 3, start: { mode: "z", value: 0 } }));
+      const z0 = wavefrontAtAxis(sol, -Infinity).zAxis;
+      v.fractions.forEach((f, i) => {
+        const Q = trace(sol, f, z0), P = v.paths[i][1];   // [0] ist die Verlängerung in die Throat-Ebene
+        expect(Math.hypot(P[0] - Q[0], P[1] - Q[1])).toBeLessThan(1e-4);
+      });
+    }
+  });
+
+  it("reine Traktrix: jede Lamelle ist die Wand-Traktrix, um −r0·ln(tan(f·α/2)/tan(α/2)) zum Mund verschoben", () => {
+    const sol = createHornMath(140).solveHorn(500, 60, RT, 182, 90), w0 = wavefrontAtAxis(sol, -Infinity), r0 = w0.radius;
+    // Wand-Traktrix aus dem gezogenen Stab: Zugpunkt A(ψ) = z_c0 + r0·ln(tan(ψ/2)/tan(θ0/2)), Punkt A + r0·(sin ψ, cos ψ)
+    const wall = (psi, dz) => [r0 * Math.sin(psi), w0.zCenter + r0 * Math.log(Math.tan(psi / 2) / Math.tan(w0.halfAngle / 2)) + dz + r0 * Math.cos(psi)];
+    const v = resolveVanes(sol, spec({ count: 3, start: { mode: "z", value: 0 }, end: { mode: "z", value: 80 } }));
+    expect(wavefrontAtAxis(sol, 80).part).not.toBe("linear");
+    v.fractions.filter(f => f > 0).forEach(f => {   // f < 0 gespiegelt
+      const i = v.fractions.indexOf(f), dz = -r0 * Math.log(Math.tan(f * sol.alpha2 / 2) / Math.tan(sol.alpha2 / 2));
+      v.paths[i].slice(1).forEach(([x, z], k) => {
+        const w = wavefrontAtAxis(sol, v.zStart + (v.zEnd - v.zStart) * k / VANE_SAMPLES);
+        expect(w.radius).toBeCloseTo(r0, 9);
+        const Q = wall(Math.atan2(x, z - w.zCenter), dz);
+        expect(Math.hypot(x - Q[0], z - Q[1])).toBeLessThan(1e-9);
+      });
+    });
+  });
+
+  it("die Kanalbreite ist die des schmalsten Kanals: im Eingang der an der Achse", () => {
+    const sol = createHornMath(140).solveHorn(500, 60, RT, 182, 90), w0 = wavefrontAtAxis(sol, -Infinity);
+    const g = [-w0.halfAngle, ...[-0.5, 0, 0.5].map(f => rayAngle(sol, f, w0.halfAngle)), w0.halfAngle];
+    const inner = 2 * w0.radius * Math.sin((g[2] - g[1]) / 2) - 2;
+    expect(vaneValue(sol, 3, 2, "channel", w0.zAxis)).toBeCloseTo(inner, 9);
+    expect(g[1] - g[0]).toBeGreaterThan(g[2] - g[1]);
   });
 });
 
@@ -482,13 +549,13 @@ describe("Spitzen (druckbarer Keil an Beginn und Ende)", () => {
   it("ohne Spitzen: überall volle Dicke, Wege unverändert", () => {
     const plain = resolveVanes(s, spec({ count: 3, start: { mode: "z", value: 160 } })), off = resolveVanes(s, tip(false, false));
     expect(plain.widths.every(w => w.every(v => v === 2))).toBe(true);
-    expect(plain.tip).toEqual({ start: false, end: false, length: 0 });
+    expect(plain.tip).toEqual({ start: false, end: false, length: 0, want: 0 });
     expect(off.paths).toEqual(plain.paths);
   });
 
   it("spitzer Beginn und spitzes Ende: Dicke 0,4 mm an den Enden, nach der Spitzenlänge wieder voll, dazwischen linear", () => {
     const v = resolveVanes(s, tip(true, true, 12));
-    expect(v.tip).toEqual({ start: true, end: true, length: 12 });
+    expect(v.tip).toEqual({ start: true, end: true, length: 12, want: 12 });
     v.paths.forEach((p, i) => {
       const w = v.widths[i];
       expect(p).toHaveLength(w.length);
@@ -581,14 +648,14 @@ describe("gestaffelter Beginn", () => {
     expect(v.delta).toBeCloseTo(2 * s.alpha2 / 4, 12);
   });
 
-  it("jede Lamelle beginnt auf ihrer Wellenfront bei f·θ, die der Stufen an der Stufenstelle", () => {
+  it("jede Lamelle beginnt auf ihrer Wellenfront beim Winkel ihres Schallstrahls, die der Stufen an der Stufenstelle", () => {
     const v = resolveVanes(s, stag());
     v.paths.forEach((p, i) => {
-      const z = v.stages[i] ? v.stageStarts[0] : v.zStart, w = wavefrontAtAxis(s, z);
-      if (v.stages[i] || !v.atThroat) expect(p[0][0]).toBeCloseTo(w.radius * Math.sin(v.fractions[i] * w.halfAngle), 6);
-      if (v.stages[i] || !v.atThroat) expect(p[0][1]).toBeCloseTo(w.zCenter + w.radius * Math.cos(v.fractions[i] * w.halfAngle), 6);
+      const z = v.stages[i] ? v.stageStarts[0] : v.zStart, w = wavefrontAtAxis(s, z), psi = rayAngle(s, v.fractions[i], w.halfAngle);
+      if (v.stages[i] || !v.atThroat) expect(p[0][0]).toBeCloseTo(w.radius * Math.sin(psi), 6);
+      if (v.stages[i] || !v.atThroat) expect(p[0][1]).toBeCloseTo(w.zCenter + w.radius * Math.cos(psi), 6);
       const end = wavefrontAtAxis(s, v.zEnd);
-      expect(p.at(-1)[0]).toBeCloseTo(end.radius * Math.sin(v.fractions[i] * end.halfAngle), 6);
+      expect(p.at(-1)[0]).toBeCloseTo(end.radius * Math.sin(rayAngle(s, v.fractions[i], end.halfAngle)), 6);
     });
   });
 

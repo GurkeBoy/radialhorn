@@ -5,7 +5,7 @@
 // Aufbau in zwei Stufen:
 // 1. resolveWallRibs (Draufsicht, ohne Netz; im Geometrie-Kern): die Wege der Rippen als [[x, z], …], die Zylinder und die
 //    „Wirte“ (Rippen, entlang derer Abzweige und Zylinder liegen).
-//    - Längsrippen folgen wie die Lamellen den Wellenfronten: Anteil f am Halbwinkel θ der Wellenfront, Punkt bei ψ = f·θ –
+//    - Längsrippen folgen den Wellenfronten: Anteil f am Halbwinkel θ der Wellenfront, Punkt bei ψ = f·θ (die Lamellen sind seit 2026-12 Schallstrahlen) –
 //      im geraden Bereich Strahlen vom Fokus, im Traktrix-Eingang gekrümmt vom Throat her. Mit Aufteilen läuft jede Rippe bis
 //      zur Stelle zs und teilt sich dort in k Rippen; jede neue gleitet über die Übergangslänge (glatt, ohne Knick) auf
 //      ihren eigenen Anteil. n Rippen, k-fach geteilt: n·k Rippen, gleichmäßig verteilt wie n·k Lamellen.
@@ -79,6 +79,96 @@ const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
 
 /**
+ * Weg der Längsrippen (x, z) über der Achsenstelle z beim Anteil f: auf der Wellenfront bei ψ = f·θ, bis zum Beginn des geraden Bereichs
+ * zJ geglättet (quintische Hermite-Kurve: am Beginn zA Ort, Richtung und Krümmung des Wellenfront-Wegs, bei zJ Ort und Richtung des
+ * Strahls mit Krümmung 0). Gemeinsam für resolveWallRibs (Punkte) und ribCurve (Formel für den STEP).
+ */
+function longPointOf(s, zA, zJ) {
+  const waveCache = new Map();
+  const wave = z => { let w = waveCache.get(z); if (!w) waveCache.set(z, w = wavefrontAtAxis(s, z)); return w; };
+  const pointAt = (z, f) => { const w = wave(z); return [w.radius * Math.sin(f * w.halfAngle), w.zCenter + w.radius * Math.cos(f * w.halfAngle)]; };
+  const H = 0.5;
+  return (z, f) => {
+    if (z >= zJ || zJ - zA < 1) return pointAt(z, f);
+    const span = zJ - zA, u = Math.max(0, (z - zA) / span);
+    const P0 = pointAt(zA, f), P1 = pointAt(zJ, f), a = pointAt(zA + H, f), a2 = pointAt(zA + 2 * H, f), b = pointAt(zJ + H, f);
+    const D0 = [0, 1].map(i => (-3 * P0[i] + 4 * a[i] - a2[i]) / (2 * H) * span);
+    const A0 = [0, 1].map(i => (P0[i] - 2 * a[i] + a2[i]) / (H * H) * span * span);   // Krümmung am Beginn wie der Wellenfront-Weg
+    const D1 = [(b[0] - P1[0]) / H * span, (b[1] - P1[1]) / H * span];
+    const u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
+    const h0 = 1 - 10 * u3 + 15 * u4 - 6 * u5, h1 = u - 6 * u3 + 8 * u4 - 3 * u5, h2 = 0.5 * u2 - 1.5 * u3 + 1.5 * u4 - 0.5 * u5;
+    const h3 = 10 * u3 - 15 * u4 + 6 * u5, h4 = -4 * u3 + 7 * u4 - 3 * u5;
+    return [0, 1].map(i => h0 * P0[i] + h1 * D0[i] + h2 * A0[i] + h3 * P1[i] + h4 * D1[i]);
+  };
+}
+/** Ableitung dP/dz des Längsrippen-Wegs nach der Achsenstelle am Beginn zA (einseitig, zweite Ordnung: davor ist er nicht erklärt). */
+const longStart = (lp, zA, f) => {
+  const h = 1e-3, a = lp(zA, f), b = lp(zA + h, f), c = lp(zA + 2 * h, f);
+  return [0, 1].map(i => (-3 * a[i] + 4 * b[i] - c[i]) / (2 * h));
+};
+/** … am Mund zM (einseitig rückwärts: dahinter hält wavefrontAtAxis die Wellenfront des Munds fest). */
+const longEnd = (lp, zM, f) => {
+  const h = 1e-3, a = lp(zM, f), b = lp(zM - h, f), c = lp(zM - 2 * h, f);
+  return [0, 1].map(i => (3 * a[i] - 4 * b[i] + c[i]) / (2 * h));
+};
+/** Richtung des Bogens nach der Teilung bei σ ∈ [0, L] und ihre Ableitung nach σ (splitPath). */
+const turnHeading = (g, sg) => {
+  const u = sg / g.L, sm = smooth(u), smd = u <= 0 || u >= 1 ? 0 : 6 * u * (1 - u);
+  const th = g.h0 + g.turn * sm + g.k * g.L * (u - 2 * u * u + u * u * u) + g.A * u * u * (1 - u) * (1 - u);
+  const dth = (g.turn * smd + g.k * g.L * (1 - 4 * u + 3 * u * u) + g.A * (2 * u * (1 - u) ** 2 - 2 * u * u * (1 - u))) / g.L;
+  return [th, dth];
+};
+const GL8 = [[-0.9602898564975363, 0.1012285362903763], [-0.7966664774136267, 0.2223810344533745], [-0.5255324099163290, 0.3137066458778873],
+  [-0.1834346424956498, 0.3626837833783620], [0.1834346424956498, 0.3626837833783620], [0.5255324099163290, 0.3137066458778873],
+  [0.7966664774136267, 0.2223810344533745], [0.9602898564975363, 0.1012285362903763]];
+/** Ort auf dem Bogen nach der Teilung: S + ∫ (sin θ, cos θ) dσ, Gauß-Legendre mit 8 Punkten je Stück ≤ 5 mm (θ ist ein Polynom vom Grad 4). */
+const turnPoint = (g, sg) => {
+  const m = Math.max(1, Math.ceil(sg / 5)), hh = sg / m;
+  let x = g.S[0], z = g.S[1];
+  for (let j = 0; j < m; j++) for (const [xi, wt] of GL8) {
+    const th = turnHeading(g, (j + (xi + 1) / 2) * hh)[0];
+    x += wt * hh / 2 * Math.sin(th); z += wt * hh / 2 * Math.cos(th);
+  }
+  return [x, z];
+};
+
+/**
+ * Kurve eines Rippenwegs aus seiner Beschreibung (rib.form aus resolveWallRibs; Daten, damit sie in den Worker übertragen werden kann):
+ * P(t), D(t) = dP/dt, D2(t) in der Draufsicht [x, z], t wie rib.range. Arten:
+ *   long   { f, zA, zJ }: t = Achsenstelle z; vor zA gerade weiter, P(zA) + (t − zA)·P′(zA) (Throat bzw. Flansch), ebenso hinter dem Mund
+ *          (s.zApex; der STEP verlängert Rippen über den Rand)
+ *   branch { fp, zA, zJ, zs, g, Q }: Ast der Teilung – t < 0 auf dem Stamm (z = zs + t), 0 … L Bogen (σ = t), danach gerade in Richtung des
+ *          Strahls ab dem Bogenende Q; L = 0 (Teilung im Fokus auf dem Strahl): bei t = 0 ein Knick vom Stamm auf den Strahl
+ *   arc    { R, zc }: Querrippe auf der Wellenfront, t = Winkel ψ: (R sin ψ, zc + R cos ψ)
+ *   line   { P0, d }: Abzweig, t = Weglänge
+ */
+export function ribCurve(s, form) {
+  const num = P => ({ P, D: t => { const h = 1e-3, a = P(t - h), b = P(t + h); return [(b[0] - a[0]) / (2 * h), (b[1] - a[1]) / (2 * h)]; },
+    D2: t => { const h = 1e-2, a = P(t - h), m = P(t), b = P(t + h); return [(a[0] - 2 * m[0] + b[0]) / (h * h), (a[1] - 2 * m[1] + b[1]) / (h * h)]; } });
+  if (form.type === "arc") {
+    const { R, zc } = form;
+    return { P: p => [R * Math.sin(p), zc + R * Math.cos(p)], D: p => [R * Math.cos(p), -R * Math.sin(p)], D2: p => [-R * Math.sin(p), -R * Math.cos(p)] };
+  }
+  if (form.type === "line") return { P: u => [form.P0[0] + u * form.d[0], form.P0[1] + u * form.d[1]], D: () => form.d, D2: () => [0, 0] };
+  const lp = longPointOf(s, form.zA, form.zJ);
+  if (form.type === "long") {
+    const f = form.f, P0 = lp(form.zA, f), D0 = longStart(lp, form.zA, f), zM = s.zApex, PM = lp(zM, f), DM = longEnd(lp, zM, f);
+    const curve = num(z => z < form.zA ? [P0[0] + D0[0] * (z - form.zA), P0[1] + D0[1] * (z - form.zA)]
+      : z > zM ? [PM[0] + DM[0] * (z - zM), PM[1] + DM[1] * (z - zM)] : lp(z, f));
+    return { P: curve.P, D: z => z < form.zA ? D0 : z > zM ? DM : curve.D(z), D2: z => z < form.zA || z > zM ? [0, 0] : curve.D2(z) };
+  }
+  if (form.type === "branch") {
+    const { g, Q, zs, fp } = form, dir = [Math.sin(form.phi), Math.cos(form.phi)], trunk = num(t => lp(zs + t, fp));
+    return {
+      P: t => t < 0 ? trunk.P(t) : t < g.L ? turnPoint(g, t) : [Q[0] + (t - g.L) * dir[0], Q[1] + (t - g.L) * dir[1]],
+      D: t => { if (t < 0) return trunk.D(t); if (t >= g.L) return dir; const th = turnHeading(g, t)[0]; return [Math.sin(th), Math.cos(th)]; },
+      D2: t => { if (t < 0) return trunk.D2(t); if (t >= g.L) return [0, 0]; const [th, dth] = turnHeading(g, t); return [dth * Math.cos(th), -dth * Math.sin(th)]; },
+    };
+  }
+  throw new Error(`Rippenweg: unbekannte Art ${form.type}`);
+}
+
+/**
  * Weg einer neuen Rippe nach der Teilung, ohne Wendepunkt: vom Aufteilungspunkt S (Richtung h0 und Krümmung k0 des Stamms
  * dort) ein Bogen, dessen Richtung gleichmäßig auf die des Strahls φ dreht (smoothstep; am Ende Krümmung 0, am Anfang die des
  * Stamms, soweit sie in dieselbe Richtung dreht), danach genau auf dem Strahl vom Fokus F bis zum Abstand rEnd. Die Länge des
@@ -87,8 +177,9 @@ const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
  * Strahls ist, der Strahl aber daneben liegt (der Abstand schrumpft höchstens mit sin(φ − h0) je Weglänge). Ist der Bogen
  * ohne Wendepunkt länger als Lmax (Übergang), darf er einen haben: über Lmax kommt zur gleichmäßigen Drehung eine Ausbuchtung
  * A·u²(1 − u)² der Richtung (an beiden Enden Wert und Ableitung 0, Krümmung bleibt stetig), A so gelöst, dass er landet.
- * @returns {{ points, length, inflection }}  Punkte (Bogen je ≈ 1 mm, Strahl je LONG_STEP), Länge des Bogens [mm],
- *   inflection: mit Wendepunkt
+ * @returns {{ points, ts, length, inflection, g, Q }}  Punkte (Bogen je ≈ 1 mm, Strahl je LONG_STEP), ihre Parameter (Weglänge im Bogen,
+ *   danach L + Weg auf dem Strahl; ribCurve), Länge des Bogens [mm], inflection: mit Wendepunkt; g: Kennwerte der Richtung (turnHeading),
+ *   Q: Bogenende aus dem Integral (turnPoint) – die Punkte sind mit der Mittelpunktregel integriert, die Formel genau
  */
 function splitPath(S, h0, k0, F, phi, rEnd, Lmax) {
   const dir = [Math.sin(phi), Math.cos(phi)];
@@ -134,12 +225,15 @@ function splitPath(S, h0, k0, F, phi, rEnd, Lmax) {
   }
   const arc = L > 0 ? curve(L) : [S], Q = arc.at(-1);
   const step = Math.max(1, Math.round(arc.length / Math.max(1, L)));
-  const keep = arc.filter((_, i) => i % step === 0 || i === arc.length - 1);
+  const keepIdx = arc.map((_, i) => i).filter(i => i % step === 0 || i === arc.length - 1), keep = keepIdx.map(i => arc[i]);
   // weiter genau auf dem Strahl (Lage auf der Geraden: Projektion von Q)
   const tQ = (Q[0] - F[0]) * dir[0] + (Q[1] - F[1]) * dir[1];
   const m = Math.max(1, Math.ceil((rEnd - tQ) / LONG_STEP));
-  const ray = rEnd > tQ + 1e-6 ? Array.from({ length: m }, (_, i) => { const r = tQ + (rEnd - tQ) * (i + 1) / m; return [F[0] + r * dir[0], F[1] + r * dir[1]]; }) : [];
-  return { points: [...keep, ...ray], length: L, inflection };
+  const rays = rEnd > tQ + 1e-6 ? Array.from({ length: m }, (_, i) => tQ + (rEnd - tQ) * (i + 1) / m) : [];
+  const ray = rays.map(r => [F[0] + r * dir[0], F[1] + r * dir[1]]);
+  const nArc = arc.length - 1, g = { S, h0, turn, k, A, L };
+  return { points: [...keep, ...ray], ts: [...keepIdx.map(i => nArc > 0 ? L * i / nArc : 0), ...rays.map(r => L + r - tQ)], length: L, inflection, g,
+    Q: L > 0 ? turnPoint(g, L) : S };
 }
 
 /** Weg bis zur Lauflänge D von beiden Enden auf Stücke ≤ RAMP_STEP verdichten (gebogene Rampen). */
@@ -195,11 +289,20 @@ function insidePolygon(poly, [x, z]) {
  * Weg in Stücke teilen, deren Punkte keep erfüllen; an den Grenzen wird der Übergang per Halbieren gesucht.
  * @param ends     [Beginn, Ende]: Rampe möglich (true: frei, Throat, Mund, Rand) oder angebunden (false: an einer anderen Rippe)
  * @param cutFree  neue Schnittstellen: am Rand der Grundfläche (true) oder an einem Zylinder (false)
- * @returns {{ path, free: [boolean, boolean] }[]}  Stücke ab MIN_RUN Länge
+ * @param curve    { P } und ts (Parameter der Punkte): die Grenzen auch auf der Formel suchen (ts der Stücke, für den STEP)
+ * @param rimEnds  [Beginn, Ende] des Wegs liegen auf dem Rand der Grundfläche (Mund, Throat-Ebene)
+ * @returns {{ path, free: [boolean, boolean], rim: [boolean, boolean], ts? }[]}  Stücke ab MIN_RUN Länge; rim: das Ende liegt auf dem Rand der
+ *   Grundfläche (Beschnitt mit cutFree oder Ende des Wegs dort) – der STEP lässt die Rippe dort über den Rand laufen und schneidet mit dem Umriss
  */
-function splitRuns(path, keep, ends = [true, true], cutFree = true) {
+function splitRuns(path, keep, ends = [true, true], cutFree = true, curve = null, ts = null, rimEnds = [false, false]) {
   const runs = [];
   let current = null;
+  const boundaryT = (k0, k1) => {   // wie boundary, auf der Formel zwischen den Parametern zweier Punkte
+    let lo = ts[k0], hi = ts[k1];
+    const ka = keep(curve.P(lo));
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; keep(curve.P(mid)) === ka ? (lo = mid) : (hi = mid); }
+    return ka ? lo : hi;
+  };
   const boundary = (a, b) => {   // a erfüllt keep, b nicht (oder umgekehrt): Übergang auf der Strecke
     let lo = 0, hi = 1;
     const ka = keep(a);
@@ -212,20 +315,24 @@ function splitRuns(path, keep, ends = [true, true], cutFree = true) {
   for (let k = 0; k < path.length; k++) {
     const p = path[k], ok = keep(p);
     if (ok && !current) {
-      current = { path: [], free: [k === 0 ? ends[0] : cutFree, ends[1]] };
-      if (k > 0) current.path.push(boundary(path[k - 1], p));
-      current.path.push(p);
-    } else if (ok) current.path.push(p);
+      current = { path: [], ts: [], free: [k === 0 ? ends[0] : cutFree, ends[1]], rim: [k === 0 ? rimEnds[0] : cutFree, rimEnds[1]] };
+      if (k > 0) { current.path.push(boundary(path[k - 1], p)); if (curve) current.ts.push(boundaryT(k - 1, k)); }
+      current.path.push(p); if (curve) current.ts.push(ts[k]);
+    } else if (ok) { current.path.push(p); if (curve) current.ts.push(ts[k]); }
     else if (current) {
-      current.path.push(boundary(path[k - 1], p));
+      current.path.push(boundary(path[k - 1], p)); if (curve) current.ts.push(boundaryT(k - 1, k));
       current.free[1] = cutFree;
+      current.rim[1] = cutFree;
       runs.push(current);
       current = null;
     }
   }
   if (current) runs.push(current);
   return runs
-    .map(r => ({ ...r, path: r.path.filter((p, i) => i === 0 || dist(p, r.path[i - 1]) > 1e-6) }))
+    .map(r => {
+      const keepI = r.path.map((p, i) => i === 0 || dist(p, r.path[i - 1]) > 1e-6);
+      return { ...r, path: r.path.filter((_, i) => keepI[i]), ts: curve ? r.ts.filter((_, i) => keepI[i]) : undefined };
+    })
     .filter(r => r.path.length >= 2 && cumulative(r.path).at(-1) >= MIN_RUN);
 }
 
@@ -254,9 +361,10 @@ export function deckFootprint(s, outline) {
  *                 nodes: [{ rib, s, spokes: [{ angle, length }], mirror, boss: { d, h, bore, depth } | null }]
  * @param outline  Außenkontur der Schale, rechte Seite [[x, z], …] (shellPlanOutline, ab der Flanschebene)
  * @param zShell   Beginn der Schale (Flanschdicke oder 0)
- * @returns {object | null}  { side, thickness, height, ramps, cap, zShell, ribs: [{ id, kind, path, free }], hosts: { id: path },
+ * @returns {object | null}  { side, thickness, height, ramps, cap, zShell, ribs: [{ id, kind, path, free, form, range, rim, trunk? }], hosts: { id: path },
  *   bosses: [{ id, center, d, h, bore, depth }], nodes: [{ rib, s, ok }], missing: number } – Wege [[x, z], …] in mm; free: [Beginn, Ende]
- *   darf eine Rampe bekommen (Throat, Mund, Rand oder offenes Ende; nicht, wo die Rippe an eine andere oder einen Zylinder stößt)
+ *   darf eine Rampe bekommen (Throat, Mund, Rand oder offenes Ende; nicht, wo die Rippe an eine andere oder einen Zylinder stößt);
+ *   form/range: Weg als Formel (ribCurve) und Bereich des Stücks; rim: Ende auf dem Rand des Deckels; trunk: Ast einer Teilung, Kennung des Stamms
  */
 export function resolveWallRibs(s, spec, outline, zShell = 0) {
   if (!s || s.round || s.oval || !spec || !(spec.thickness > 0) || !(spec.height > 0) || !outline?.length) return null;
@@ -265,7 +373,6 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
   const zFirst = wavefrontAtAxis(s, -Infinity).zAxis, zMouth = s.zApex;
   const waveCache = new Map();
   const wave = z => { let w = waveCache.get(z); if (!w) waveCache.set(z, w = wavefrontAtAxis(s, z)); return w; };
-  const pointAt = (z, f) => { const w = wave(z); return [w.radius * Math.sin(f * w.halfAngle), w.zCenter + w.radius * Math.cos(f * w.halfAngle)]; };
 
   const ribs = [], hosts = {};
   const ribFrac = [];   // je Längsrippe (Wirt) f(z), für die Spanne der Querrippen
@@ -294,19 +401,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; wave(mid).part === "linear" ? (hi = mid) : (lo = mid); }
       return hi;
     })();
-    const H = 0.5;
-    const longPoint = (z, f) => {
-      if (z >= zJ || zJ - zA < 1) return pointAt(z, f);
-      const span = zJ - zA, u = Math.max(0, (z - zA) / span);
-      const P0 = pointAt(zA, f), P1 = pointAt(zJ, f), a = pointAt(zA + H, f), a2 = pointAt(zA + 2 * H, f), b = pointAt(zJ + H, f);
-      const D0 = [0, 1].map(i => (-3 * P0[i] + 4 * a[i] - a2[i]) / (2 * H) * span);
-      const A0 = [0, 1].map(i => (P0[i] - 2 * a[i] + a2[i]) / (H * H) * span * span);   // Krümmung am Beginn wie der Wellenfront-Weg
-      const D1 = [(b[0] - P1[0]) / H * span, (b[1] - P1[1]) / H * span];
-      const u2 = u * u, u3 = u2 * u, u4 = u3 * u, u5 = u4 * u;
-      const h0 = 1 - 10 * u3 + 15 * u4 - 6 * u5, h1 = u - 6 * u3 + 8 * u4 - 3 * u5, h2 = 0.5 * u2 - 1.5 * u3 + 1.5 * u4 - 0.5 * u5;
-      const h3 = 10 * u3 - 15 * u4 + 6 * u5, h4 = -4 * u3 + 7 * u4 - 3 * u5;
-      return [0, 1].map(i => h0 * P0[i] + h1 * D0[i] + h2 * A0[i] + h3 * P1[i] + h4 * D1[i]);
-    };
+    const longPoint = longPointOf(s, zA, zJ);
     const zs = split ? split.z : zB;
     const stations = (a, b) => {
       const m = Math.max(2, Math.ceil((b - a) / LONG_STEP));
@@ -315,13 +410,17 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     // Querschnitt zur Seite (Flanke, mit Kehle bis zu deren Fuß): eine schräg aus dem Flansch laufende Rippe reicht so weit
     // hinein, dass ihre Stirnfläche ganz im Flansch liegt (sonst stünde sie samt Kehle auf einer Seite davor)
     const side = spec.thickness / 2 + edgesOf(spec.edges, spec.thickness).long.root;
-    const throatExtension = p => {   // Throat-Wellenfront liegt hinter der Ebene z = 0: bis dorthin (bzw. in den Flansch) verlängern
-      if (long.start.mode === "z" || p.length < 2) return p;
-      const [x0, z0] = p[0], [x1, z1] = p[1], slant = Math.abs(x1 - x0) / (Math.hypot(x1 - x0, z1 - z0) || 1);
+    // Throat-Wellenfront liegt hinter der Ebene z = 0: bis dorthin (bzw. in den Flansch) verlängern, gerade in Richtung der Tangente
+    // (ribCurve „long“ ebenso); ts: Parameter z der Punkte
+    const throatExtension = (p, ts, f) => {
+      if (long.start.mode === "z" || p.length < 2) return { p, ts };
+      const [x0, z0] = p[0], D0 = longStart(longPoint, ts[0], f), slant = Math.abs(D0[0]) / Math.hypot(...D0);
       const target = zShell > 0 ? Math.max(0, zShell - THROAT_OVERLAP - side * slant) : 0, near = zShell + THROAT_OVERLAP;
-      const at = z => [x0 - (x1 - x0) / ((z1 - z0) || 1) * (z0 - z), z];
+      const tAt = z => ts[0] - (z0 - z) / D0[1], at = z => [x0 - D0[0] / D0[1] * (z0 - z), z];
       // dazu ein Punkt knapp hinter dem Beginn des Deckels: von dort übernimmt der Punkt im Flansch die Höhen
-      return z0 > target + 1e-9 ? [at(target), ...(z0 > near + 0.1 ? [at(near)] : []), ...p] : p;
+      if (!(z0 > target + 1e-9)) return { p, ts };
+      const zs_ = [target, ...(z0 > near + 0.1 ? [near] : [])];
+      return { p: [...zs_.map(at), ...p], ts: [...zs_.map(tAt), ...ts] };
     };
     // Beginn je Weg im Flansch: um die Schräglage an der Flanschfläche tiefer, damit die Stirnfläche ganz darin liegt
     const deckFrom = p => {
@@ -330,7 +429,9 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       return Math.max(0, zShell - THROAT_OVERLAP - side * Math.abs(x1 - x0) / (Math.hypot(x1 - x0, z1 - z0) || 1));
     };
     const keepDeck = zMin => p => p[1] >= zMin - 1e-9 && (p[1] < zShell + 1 || insidePolygon(footprint, p));
-    const trunkPaths = base.map(f => throatExtension(stations(zA, zs).map(z => longPoint(z, f))));
+    const trunkRaw = base.map(f => { const st = stations(zA, zs); return throatExtension(st.map(z => longPoint(z, f)), st, f); });
+    const trunkPaths = trunkRaw.map(r => r.p), trunkTs = trunkRaw.map(r => r.ts);
+    const longForm = f => ({ type: "long", f, zA, zJ });
     // Äste der Teilung erst nach den Stämmen: in dieser Reihenfolge entstehen die Körper im STEP, und OpenCascade vereint
     // die am Stamm deckungsgleich beginnenden Äste nur zuverlässig, wenn der Stamm schon am Horn ist (umgekehrt am Boden
     // eines Nutzerentwurfs 3 Körper statt einem)
@@ -339,16 +440,18 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     for (let j = 0; j < n * k; j++) {
       const parent = Math.floor(j / k), fp = base[parent], fc = all[j];
       ribFrac.push(z => z <= zs ? fp : fc);   // nur Rückfall für die Spanne der Querrippen (sonst über die Wege)
-      let own = [];
+      let own = [], ownTs = [], branchForm = null;
       if (split) {
-        // Richtung und Krümmung des Stamms am Aufteilungspunkt (zentrale Differenzen über die Achsenstelle)
+        // Richtung des Stamms am Aufteilungspunkt genau wie seine Formel (ribCurve, Differenz ±10⁻³ mm: Stamm und Ast stoßen im STEP
+        // ohne Knick aneinander), Krümmung aus zentralen Differenzen über die Achsenstelle
         const d = 0.5, Pm = longPoint(Math.max(zA, zs - d), fp), P0 = longPoint(zs, fp), Pp = longPoint(zs + d, fp);
-        const h0 = Math.atan2(Pp[0] - Pm[0], Pp[1] - Pm[1]);
+        const T0 = ribCurve(s, longForm(fp)).D(zs), h0 = Math.atan2(T0[0], T0[1]);
         const ha = Math.atan2(P0[0] - Pm[0], P0[1] - Pm[1]), hb = Math.atan2(Pp[0] - P0[0], Pp[1] - P0[1]);
         const k0 = (hb - ha) / ((dist(Pm, P0) + dist(P0, Pp)) / 2 || 1);
         const wEnd = wave(zMouth), F = [0, wEnd.zCenter], phi = fc * wEnd.halfAngle;
         const sp = splitPath(P0, h0, k0, F, phi, dist(F, longPoint(zB, fc)), Math.max(1, split.length));
-        own = sp.points;
+        own = sp.points; ownTs = sp.ts;
+        branchForm = { type: "branch", fp, zA, zJ, zs, g: sp.g, Q: sp.Q, phi };
         splitLength = Math.max(splitLength ?? 0, sp.length);
         if (sp.inflection) splitInfo.inflections.push(`L${j + 1}`);
       }
@@ -357,12 +460,17 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       if (run) hosts[`L${j + 1}`] = run.path;
       if (split) {
         // neue Rippe ab kurz vor der Teilungsstelle, auf dem alten Weg
-        const before = longPoint(Math.max(zA, zs - SPLIT_OVERLAP), fp);
-        for (const r of splitRuns([before, ...own], keepDeck(deckFrom(trunkPaths[parent])), [false, true])) branches.push({ id: `L${j + 1}`, kind: "long", ...r });
+        const zBefore = Math.max(zA, zs - SPLIT_OVERLAP), before = longPoint(zBefore, fp);
+        for (const r of splitRuns([before, ...own], keepDeck(deckFrom(trunkPaths[parent])), [false, true], true, ribCurve(s, branchForm), [zBefore - zs, ...ownTs],
+          [false, long.end.mode !== "z"]))
+          branches.push({ id: `L${j + 1}`, kind: "long", ...r, form: branchForm, trunk: `T${parent + 1}` });
       }
     }
     trunkPaths.forEach((p, i) => {
-      for (const r of splitRuns(p, keepDeck(deckFrom(p)), [true, !split])) ribs.push({ id: split ? `T${i + 1}` : `L${i + 1}`, kind: "long", ...r });
+      const form = longForm(base[i]);
+      // Rand: Throat-Ebene (ohne Flansch; mit Flansch reicht die Rippe absichtlich hinein) und Mund
+      const rim = [long.start.mode !== "z" && !(zShell > 0), !split && long.end.mode !== "z"];
+      for (const r of splitRuns(p, keepDeck(deckFrom(p)), [true, !split], true, ribCurve(s, form), trunkTs[i], rim)) ribs.push({ id: split ? `T${i + 1}` : `L${i + 1}`, kind: "long", ...r, form });
     });
     ribs.push(...branches);
   }
@@ -399,19 +507,18 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
         psi = hi + 1e-3;   // knapp darüber: der Rand wird beim Beschneiden genau gesucht
       }
       const steps = Math.max(4, Math.ceil(2 * psi * w.radius / ARC_STEP));
-      const path = Array.from({ length: steps + 1 }, (_, q) => {
-        const p = -psi + 2 * psi * q / steps;
-        return [w.radius * Math.sin(p), w.zCenter + w.radius * Math.cos(p)];
-      });
+      const angles = Array.from({ length: steps + 1 }, (_, q) => -psi + 2 * psi * q / steps);
+      const path = angles.map(p => [w.radius * Math.sin(p), w.zCenter + w.radius * Math.cos(p)]);
+      const form = { type: "arc", R: w.radius, zc: w.zCenter };
       // zwischen den Längsrippen bzw. über die Seite verbunden: an beiden Enden angebunden (keine Rampe)
       const tied = (cross.span === "ribs" && ribFrac.length >= 2) || (spec.flank?.connect && cross.span === "wall");
-      const runs = splitRuns(path, onDeck, tied ? [false, false] : [true, true], !tied);
+      const runs = splitRuns(path, onDeck, tied ? [false, false] : [true, true], !tied, ribCurve(s, form), angles);
       const host = runs.sort((x, y) => y.path.length - x.path.length)[0];
       if (host) hosts[`Q${i + 1}`] = host.path;
       // über die Seite verbunden: die Rippe läuft als Ring über die Kante die Seite hinunter (ringOf)
       const connected = spec.flank?.connect && cross.span === "wall" && spec.flank.height > 0;
       const corner = connected ? { side: spec.flank.height, r: Math.max(0, spec.flank.corner ?? 0) } : null;
-      for (const r of runs) ribs.push({ id: `Q${i + 1}`, kind: "cross", ...r, ...(corner ? { corner, z } : {}) });
+      for (const r of runs) ribs.push({ id: `Q${i + 1}`, kind: "cross", ...r, form, ...(corner ? { corner, z } : {}) });
     });
   }
 
@@ -457,8 +564,9 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
         const a = sign * sp.angle * Math.PI / 180;
         const d = [Math.cos(a) * dir[0] + Math.sin(a) * normal[0], Math.cos(a) * dir[1] + Math.sin(a) * normal[1]];
         const steps = Math.max(1, Math.ceil(sp.length / SPOKE_STEP));
-        const path = Array.from({ length: steps + 1 }, (_, q) => [point[0] + d[0] * sp.length * q / steps, point[1] + d[1] * sp.length * q / steps]);
-        for (const r of splitRuns(path, onDeck, [false, true])) ribs.push({ id: `${node.rib}.${i + 1}`, kind: "spoke", ...r });
+        const us = Array.from({ length: steps + 1 }, (_, q) => sp.length * q / steps);
+        const path = us.map(u => [point[0] + d[0] * u, point[1] + d[1] * u]), form = { type: "line", P0: point, d };
+        for (const r of splitRuns(path, onDeck, [false, true], true, ribCurve(s, form), us)) ribs.push({ id: `${node.rib}.${i + 1}`, kind: "spoke", ...r, form });
       }
     }
     if (node.boss) addBoss(point, node.boss);
@@ -479,7 +587,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     // whole: Lage des Stücks auf der ungeschnittenen Rippe – für Rampen, die durch die Zylinder hindurch gemessen werden
     cut = ribs.flatMap(r => {
       const length = cumulative(r.path).at(-1);
-      return splitRuns(r.path, keep, r.free, false).map(x => ({
+      return splitRuns(r.path, keep, r.free, false, ribCurve(s, r.form), r.ts, r.rim).map(x => ({
         ...r, ...x, free: [x.free[0], x.free[1]], whole: { length, offset: arcPosition(r.path, x.path[0]), free: r.free },
       }));
     });
@@ -493,7 +601,8 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
   return {
     side: spec.side, thickness: spec.thickness, height: spec.height, ramps: rampsOf(spec.ramps), edges: edgesOf(spec.edges, spec.thickness), cap: spec.cap ?? null, normal: !!spec.normal, bossNormal: !!spec.normal && !!spec.bossNormal, zShell, flank,
     splitLength, split: splitInfo,
-    ribs: cut, hosts: Object.fromEntries(Object.entries(hosts).map(([id, p]) => [id, { path: p, length: cumulative(p).at(-1) }])),
+    // form/range: Weg als Formel (ribCurve) und Bereich des Stücks darauf – für den STEP aus den Formeln
+    ribs: cut.map(({ ts, ...r }) => ({ ...r, range: [ts[0], ts.at(-1)] })), hosts: Object.fromEntries(Object.entries(hosts).map(([id, p]) => [id, { path: p, length: cumulative(p).at(-1) }])),
     bosses, nodes, missing, crossings,
   };
 }

@@ -11,7 +11,9 @@ import { fitBSpline, fitBSplineSurface } from "./bspline.js";
 import { gridArea } from "../plate-body.js";
 import { hornGeometry, toCad } from "./stl.js";
 import { triangulate } from "../horn-mesh.js";
+import { brepInput, brepUncovered } from "../brep/export.js";
 import { downloadFile } from "./download.js";
+import { meshDefects } from "../mesh-check.js";
 
 const KEY_DIGITS = 5;     // Rundung für das Wiedererkennen gemeinsamer Punkte [mm]
 const SAME = 1e-7;        // Punkte gelten als gleich [mm]
@@ -489,8 +491,8 @@ function closedBrep(patches, what) {
  * STEP-Inhalt: der geschlossene Körper, bei Stützrippen am Flansch und Lamellen dazu je Rippe bzw. Lamelle ein eigener
  * geschlossener Körper; wirft bei einem offenen Körper.
  */
-export function hornStep(design, meta) {
-  const { surfaces } = hornGeometry(design);
+export function hornStep(design, meta, geo = hornGeometry(design)) {
+  const { surfaces } = geo;
   const body = closedBrep(patchesOf(surfaces), "Körper");
   const extras = surfaces.filter(f => f.rib);
   const parts = ribPatchesOf(surfaces).map((patches, k) => {
@@ -514,22 +516,42 @@ export function hornStep(design, meta) {
 }
 
 /**
+ * STEP des Entwurfs. Rundes, ovales und rechteckiges Horn ohne Throat-Flansch und Rippen: aus den Formeln gebaut (brep/, im Worker, mit Sicherung); sonst und wenn
+ * das scheitert aus dem Netz (hornStep), mit Rippen wahlweise vereint.
  * @param design
- * @param onProgress  optional ({ phase: "build" | "load" | "read" | "fuse" | "unify" | "write", done, total }): Fortschritt nach dem
- *              Speichern-Dialog (Aufbau des STEP, dann das Vereinen im Worker)
+ * @param onProgress  optional ({ phase: "build" | "load" | "brep" | "check" | "read" | "fuse" | "unify" | "write", done, total }):
+ *              Fortschritt nach dem Speichern-Dialog
  * @param fuse  true: Rippen, Lamellen und Horn zu einem Körper vereinen (step-fuse.js, im Worker); schlägt das fehl, wird die Datei
  *              mit getrennten Körpern geschrieben und das Ergebnis trägt warning
- * @returns Ergebnis wie downloadFile, bei misslungener Vereinigung zusätzlich { warning }
+ * @returns Ergebnis wie downloadFile, dazu brep: { used: true } (aus den Formeln), { why: [...] } (Bauform abgedeckt, der Entwurf nicht) oder
+ *              { failed: Meldung } (aus den Formeln gescheitert, aus dem Netz gebaut); bei misslungener Vereinigung warning; aus dem Netz gebaut
+ *              und das Netz fehlerhaft (meshDefects): defects – gespeichert wird trotzdem, die Meldung warnt
  */
 export async function exportSTEP(design, { fuse = false, onProgress = () => {} } = {}) {
   const { s, rt, wall = 0 } = design;
   const kind = wall > 0 ? `schale_${wall}mm${design.flange ? "_flansch" : ""}` : "luftvolumen";
   const fname = `radialhorn_${s.round ? "rund_" : s.box ? "rechteck_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.step`;
-  let warning = null;
+  let warning = null, brep = null, defects = [];
   const result = await downloadFile(async () => {
     onProgress({ phase: "build", done: 0, total: 0 });
     await new Promise(r => setTimeout(r, 0));   // Meldung zeichnen, bevor der Aufbau den Haupt-Thread belegt
-    const step = hornStep(design, { fileName: fname });
+    const input = brepInput(design), why = brepUncovered(input);
+    if (!why.includes("form")) {
+      if (why.length) brep = { why };
+      else {
+        try {
+          const { brepStepInWorker } = await import("./step-fuse-client.js");
+          const r = await brepStepInWorker(input, fname, onProgress);
+          brep = { used: true };
+          return r.step;
+        } catch (err) {
+          brep = { failed: err?.message ?? String(err) };
+        }
+      }
+    }
+    const geo = hornGeometry(design);
+    defects = meshDefects(geo.surfaces);
+    const step = hornStep(design, { fileName: fname }, geo);
     if (!fuse || !(design.flange?.ribs || design.vanes || design.wallRibs)) return step;
     try {
       const { fuseStepInWorker } = await import("./step-fuse-client.js");
@@ -539,5 +561,5 @@ export async function exportSTEP(design, { fuse = false, onProgress = () => {} }
       return step;
     }
   }, fname, "model/step");
-  return warning ? { ...result, warning } : result;
+  return { ...result, ...(warning ? { warning } : {}), ...(brep ? { brep } : {}), ...(defects.length ? { defects } : {}) };
 }

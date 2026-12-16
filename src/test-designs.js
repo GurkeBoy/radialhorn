@@ -147,7 +147,7 @@ export const KNOWN = [
   { id: "schale-offen-kurz", what: "rechteckiges Horn, kurz mit kleinem Mund: Schale undicht (STEP geht durch)",
     example: { hornShape: "box", boxCorner: 29, ovalL: 100, ovalHFamily: "exponential", ovalHMouth: 80, ovalVFamily: "hyperbola", throatDiam: 25.4, showWandstaerke: true },
     match: [/^netz: box w[1-9]\d* main: open [1-9]/] },
-  { id: "luft-uebergang-doppelt", what: "Radialhorn mit Übergang, lang bei kleinem Treiber: Luftkörper mit doppelten Kanten (STEP geht durch)",
+  { id: "luft-uebergang-doppelt", what: "Radialhorn mit Übergang, lang bei kleinem Treiber: Luftkörper mit doppelten Kanten im Netz (STEP und STL kommen aus den Formeln, morph.js)",
     example: { morphOn: true, openingAngle: 130, L: 890, dw: 10, dh: 18 },
     match: [/^netz: radial w0 main: open 0, flipped [1-9]/] },
 ];

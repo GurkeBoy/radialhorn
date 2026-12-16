@@ -1,13 +1,15 @@
 // Lamellen: dünne senkrechte Platten im Horn, die die Wellenfront in Sektoren teilen und den Schall weiter streuen.
 //
-// Eine Lamelle folgt den Wellenfronten der Draufsicht (horn-math.js, wavefrontAt): in jedem Querschnitt ein Kreisbogen
-// mit Halbwinkel θ, den sie im festen Winkelverhältnis f = φ/α teilt – ihr Punkt liegt bei ψ = f·θ auf dem Bogen. So steht
-// sie der Wellenfront überall senkrecht und teilt sie in gleiche Anteile. Im geraden Bereich der Wand (Bogen um den Fokus,
-// θ = α) ist das ein Strahl vom Fokus unter dem Winkel φ = f·α; im Eingang (Traktrix, Klothoide, Bogen) läuft sie
-// gekrümmt vom Throat dorthin. n Lamellen teilen jede Wellenfront in n + 1 gleiche Winkel: fᵢ = −1 + 2·i/(n + 1).
+// Eine Lamelle ist ein Schallstrahl der Draufsicht: sie kreuzt jede Wellenfront (horn-math.js, wavefrontAt: Kreisbogen mit Halbwinkel θ)
+// senkrecht. Ihr Punkt liegt beim Winkel ψ = rayAngle(s, f, θ) auf dem Bogen, tan(ψ/2) = tan(f·α/2)·tan(θ/2)/tan(α/2). Im geraden Bereich
+// der Wand (Bogen um den Fokus, θ = α) ist das ein Strahl vom Fokus unter φ = f·α, dort und am Mund teilen die Lamellen die Wellenfront in
+// n + 1 gleiche Winkel: fᵢ = −1 + 2·i/(n + 1). Im Eingang (Traktrix, Klothoide, Bogen) laufen sie gekrümmt und ohne Knick vom Throat
+// dorthin; die Teilung ist dort ungleich, die Kanäle an der Achse sind die schmalsten (140°: am Throat ≈ 0,9 … 1,17 des gleichen Anteils).
+// Feste Anteile ψ = f·θ auf jedem Bogen (so bis 2026-12) kreuzen die Wellenfronten im Eingang schief und knicken, wo die Wandkrümmung
+// springt (docs/entscheidungen.md).
 //
 // Die Wellenfronten werden durch ihre Achsenstelle z (der Bogen schneidet die Hornachse bei z) gekennzeichnet – das Maß
-// „z“ der Regler. Die lichte Kanalbreite zwischen zwei Lamellen ist 2·R·sin(θ/(n + 1)) − Dicke.
+// „z“ der Regler. Die lichte Kanalbreite ist die des schmalsten Kanals der Wellenfront: 2·R·sin(Δψ/2) − Dicke.
 //
 // Die Höhe jeder Lamelle (Boden und Deckel des Luftkanals an ihrer Stelle) wird aus dem Netz des Luftvolumens gelesen
 // (senkrechter Strahl durch die Mittellinie): Verrundungen, runder Throat, Klothoide und gerundete Mundecken gelten ohne
@@ -17,14 +19,14 @@
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { surfaceTriangles } from "./flange-ribs.js";
 import { plateBody, plateOutline, plateArea, heightsAt, volumeOf } from "./plate-body.js";
-import { wavefrontAtAxis } from "./horn-math.js";
+import { wavefrontAtAxis, rayAngle } from "./horn-math.js";
 
 export const VANE_START_MODES = ["z", "channel"];
 export const VANE_END_MODES = ["mouth", "z", "channel"];
 export const VANE_STAGE_MODES = ["channel", "z"];
 
 const MIN_LENGTH = 5;          // kürzeste Lamelle (Unterschied der Achsenstellen) [mm]
-const MIN_CHANNEL = 1;         // kleinste lichte Kanalbreite am Beginn [mm]
+export const MIN_CHANNEL = 1;       // kleinste lichte Kanalbreite am Beginn [mm]
 export const TIP_WIDTH = 0.4;         // Breite der Spitze [mm]: eine Düsenbahn, so schmal druckt ein 0,4-mm-Drucker noch sauber
 export const TIP_MAX_SHARE = 0.4;     // eine Spitze nimmt höchstens diesen Anteil der Lamellenlänge ein
 export const VANE_SAMPLES = 32;       // Stützstellen entlang der Lamelle
@@ -38,10 +40,17 @@ const LIMIT_TOLERANCE = 0.5;   // so weit darf ein Maß außerhalb des Bereichs 
 /** Anteile fᵢ der Lamellen am Halbwinkel der Wellenfront, symmetrisch zur Achse. */
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 
-/** Maße der Wellenfront bei der Achsenstelle zAxis: lichte Kanalbreite zwischen zwei Lamellen. */
+/**
+ * Winkel der n Lamellen und der Wand auf der Wellenfront w, aufsteigend: [−θ, ψ₁ … ψₙ, θ]. Die Sektoren dazwischen sind am Mund gleich,
+ * im Eingang an der Achse am kleinsten.
+ */
+const vaneAngles = (s, n, w) => [-w.halfAngle, ...fractions(n).map(f => rayAngle(s, f, w.halfAngle)), w.halfAngle];
+
+/** Maße der Wellenfront bei der Achsenstelle zAxis: lichte Breite des schmalsten Kanals und dessen Winkel. */
 function measures(s, n, thickness, zAxis) {
-  const w = wavefrontAtAxis(s, zAxis);
-  return { w, channel: 2 * w.radius * Math.sin(w.halfAngle / (n + 1)) - thickness };
+  const w = wavefrontAtAxis(s, zAxis), g = vaneAngles(s, n, w);
+  const sector = Math.min(...g.slice(1).map((v, i) => v - g[i]));
+  return { w, sector, channel: 2 * w.radius * Math.sin(sector / 2) - thickness };
 }
 
 /**
@@ -188,11 +197,12 @@ function endByChannel(s, n, t, value, zStart, zMouth, starts) {
  *              laufen ab start; jede Stufe setzt in jeden Kanal eine weitere Lamelle in die Mitte (Sektoren verdoppeln sich)
  * @returns {object | null}  null ohne Lamellen (rundes Horn, Anzahl 0, Dicke 0); sonst
  *   { count, baseCount, thickness, fractions, stages, stageStarts, starts (Achsenstelle des Beginns je Lamelle), staggerLimited, delta, zStart, zEnd, atThroat,
- *     channelStart, channelEnd, startLimited, endLimited, endChannelRange, ok, paths, widths, tip } – Winkel im Bogenmaß, Längen
+ *     channelStart, channelEnd (schmalster Kanal), startLimited, endLimited, endChannelRange, ok, paths, widths, tip } – Winkel im Bogenmaß, Längen
  *   in mm; count = tatsächliche Zahl der Lamellen (mit Staffelung (count + 1)·2^Stufen − 1, zu kurze entfallen); baseCount =
  *   Lamellen ab dem Beginn; stages = je Lamelle die Stufe (0 = ab dem Beginn); delta = Sektorwinkel am Mund; endAngle =
- *   Winkel, in dem sich ein Kanal am Ende der Lamellen öffnet (2θ/(count + 1) mit dem Halbwinkel θ der Wellenfront bei zEnd;
- *   im geraden Bereich und am Mund gleich delta, im Eingang kleiner); endWave = { zCenter, radius, halfAngle } dieser Wellenfront; zStart/zEnd =
+ *   Winkel, in dem sich der schmalste Kanal am Ende der Lamellen öffnet (auf der Wellenfront bei zEnd; im geraden Bereich und am Mund
+ *   gleich delta, im Eingang kleiner); endAngles = Winkel der Wand, Lamellen und Gegenwand auf dieser Wellenfront, aufsteigend
+ *   [−θ, ψ…, θ]; endWave = { zCenter, radius, halfAngle } dieser Wellenfront; zStart/zEnd =
  *   Achsenstellen der ersten und letzten Wellenfront; atThroat: die Lamellen der Stufe 0 beginnen an der Throat-Wellenfront und
  *   sind bis in die Throat-Ebene (z = 0) verlängert; paths = je Lamelle die Mittellinie [[x, z], …] mit VANE_SAMPLES + 1 Punkten
  *   (atThroat: ein Punkt mehr, in der Throat-Ebene; mit Spitzen Punkte am Spitzenende; leer, wenn nicht ok); ok = lang genug für
@@ -221,6 +231,8 @@ export function resolveVanes(s, spec) {
   }).filter(v => !ok || zEnd - v.z >= MIN_LENGTH);
   const count = list.length;
   const a = measures(s, n, t, zStart), b = measures(s, count, t, zEnd);
+  // Winkel der Lamellen und der Wand auf der letzten Wellenfront, aufsteigend (die laufenden Lamellen, auch nach entfallenen Stufenlamellen)
+  const endAngles = [-b.w.halfAngle, ...list.map(v => rayAngle(s, v.f, b.w.halfAngle)).sort((x, y) => x - y), b.w.halfAngle];
 
   let paths = [];
   if (ok) {
@@ -228,7 +240,8 @@ export function resolveVanes(s, spec) {
       const p = [];
       for (let k = 0; k <= VANE_SAMPLES; k++) {
         const { zCenter, radius, halfAngle } = k === VANE_SAMPLES ? b.w : k === 0 && z === zStart ? a.w : measures(s, n, t, z + (zEnd - z) * k / VANE_SAMPLES).w;
-        p.push([radius * Math.sin(f * halfAngle), zCenter + radius * Math.cos(f * halfAngle)]);
+        const psi = rayAngle(s, f, halfAngle);
+        p.push([radius * Math.sin(psi), zCenter + radius * Math.cos(psi)]);
       }
       return p;
     });
@@ -240,7 +253,8 @@ export function resolveVanes(s, spec) {
       if (z0 > 1e-9) p.unshift([x0 - (x1 - x0) / ((z1 - z0) || 1) * z0, 0]);
     });
   }
-  const tip = { start: !!spec.tip?.start && t > TIP_WIDTH, end: !!spec.tip?.end && t > TIP_WIDTH, length: 0 };
+  // want: gewünschte Spitzenlänge (je Lamelle höchstens TIP_MAX_SHARE ihrer Länge, STEP aus den Formeln: brep/lamellen.js); length: kürzeste wirksame
+  const tip = { start: !!spec.tip?.start && t > TIP_WIDTH, end: !!spec.tip?.end && t > TIP_WIDTH, length: 0, want: spec.tip?.length ?? 0 };
   const widths = paths.map(p => p.map(() => t));
   if (ok && (tip.start || tip.end) && spec.tip.length > 0) {
     let shortest = Infinity;
@@ -255,7 +269,8 @@ export function resolveVanes(s, spec) {
   return {
     count, baseCount: n, thickness: t, fractions: list.map(v => v.f), stages: list.map(v => v.stage), stageStarts: stagger.starts, starts: list.map(v => v.z),
     staggerLimited: stagger.limited, delta: 2 * s.alpha2 / (count + 1),
-    endAngle: 2 * b.w.halfAngle / (count + 1), endWave: { zCenter: b.w.zCenter, radius: b.w.radius, halfAngle: b.w.halfAngle },
+    endAngle: Math.min(...endAngles.slice(1).map((g, i) => g - endAngles[i])), endAngles,
+    endWave: { zCenter: b.w.zCenter, radius: b.w.radius, halfAngle: b.w.halfAngle },
     zStart, zEnd, atThroat, channelStart: a.channel, channelEnd: b.channel,
     startLimited: start.limited, endLimited: end.limited, endChannelRange: byChannel.range,
     ok, paths, widths, tip,

@@ -6,7 +6,7 @@ import { describe, it, expect } from "vitest";
 import { createHornMath, makeProfile, computeFillet, throatMorph } from "./horn-math.js";
 import { buildShellGeometry, flangeLayout, triangulate } from "./horn-mesh.js";
 import { meshVolume, computeVolumes } from "./volume.js";
-import { edgeCheck } from "./test-helpers.js";
+import { edgeCheck, ribAboveOutside } from "./test-helpers.js";
 import { surfaceTriangles, sliceSegments, rayReach } from "./flange-ribs.js";
 import { buildBrep } from "./export/step.js";
 import { gridArea } from "./plate-body.js";
@@ -41,15 +41,17 @@ describe("verrundete Stützrippen", () => {
   it("jede Rippe geschlossen, nach außen orientiert, im Flanschrand, über der Plattenunterseite", () => {
     expect(ribsOf(geo)).toHaveLength(4);
     const R = layout.diameter / 2;
-    for (const rib of ribsOf(geo)) {
+    for (const [k, rib] of ribsOf(geo).entries()) {
       const tris = triangulate(rib);
       expect(edgeCheck(tris)).toEqual({ open: 0, flipped: 0 });
       expect(meshVolume(tris)).toBeGreaterThan(0);
       for (const [x, h, z] of tris.flat()) {
         expect(Math.hypot(x, h)).toBeLessThanOrEqual(R);
         expect(z).toBeGreaterThan(0);
-        expect(z).toBeLessThanOrEqual(TH + RIBS.length + 1e-6);
       }
+      // über der Länge außerhalb der Wand nur die Kehle an der Ecke Schräge ↔ Wand: sie füllt die Ecke über der Spitze auf, bei
+      // stumpfer Ecke (hier 126°, gemessen 2026-12-13) höchstens um ihren Radius höher
+      for (const [, , z] of ribAboveOutside(geo, rib, geo.ribs.shapes[k].phi, TH + RIBS.length)) expect(z).toBeLessThanOrEqual(TH + RIBS.length + EDGES.root);
     }
   });
 

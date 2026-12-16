@@ -109,7 +109,18 @@ export default function App() {
         : r.status === "opened" ? { kind: "ok", text: t("save.printOpened") }
         : { kind: "ok", text: t(r.status === "downloaded" ? "save.downloaded" : r.html ? "save.savedHtml" : "save.saved", { name: r.name }) };
       const n = conflictNote && r.status !== "cancelled" ? flange?.invalidHoles ?? 0 : 0;
+      // STEP, STL: Weg des Körpers (aus den Formeln, aus dem Netz mit Grund, Rückfall nach Fehlschlag)
+      if (r.brep?.used) saved.text = `${saved.text} · ${t("export.brepUsed")}`;
+      if (r.brep?.why) saved.text = `${saved.text} · ${t("export.brepUncovered", { why: r.brep.why.map(k => t("export.brepWhy." + k)).join(", ") })}`;
+      if (r.brep?.failed) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.brepFailed", { msg: r.brep.failed })}`; }
       if (r.warning) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.fuseFailed", { msg: r.warning })}`; }
+      // STL, STEP aus dem Netz: Netz fehlerhaft (meshDefects) – gespeichert, aber gewarnt
+      if (r.defects && r.status !== "cancelled") {
+        saved.kind = "warn";
+        saved.text = `${saved.text} · ${t("export.meshDefects", { list: r.defects.map(x => [
+          x.open && t("export.meshOpen", { n: x.open }), x.flipped && t("export.meshFlipped", { n: x.flipped }), x.inverted && t("export.meshInverted"),
+        ].filter(Boolean).join(", ")).join("; ") })}`;
+      }
       setNotice(n > 0 ? {
         kind: "warn",
         text: `${saved.text} · ${conflictText(n)}${conflictNote === "3d" ? ", " + t("export.conflict3d") : conflictNote === "dxf" ? ", " + t("export.conflictDxf") : ""}`,
@@ -510,7 +521,7 @@ export default function App() {
             <div style={{ marginTop: 4 }}>
               <Button primary onClick={() => reportSave(() => exportDXF(design), "dxf")}>{t("export.dxf")}</Button>
               <Button onClick={() => reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions }, lang), "pdf")}>{t("export.pdf")}</Button>
-              <Button onClick={() => reportSave(() => exportSTL(design), "3d")}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
+              <Button onClick={() => reportSave(() => exportSTL(design, { onProgress: stepProgress() }), "3d")}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
               <Button onClick={() => reportSave(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() }), "3d")}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
             </div>
           </Card>

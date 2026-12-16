@@ -4,9 +4,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 
 export default [
-  { ignores: ["dist", "src-tauri"] },
+  // validation/prototyp/out: lokale Wegwerf-Skripte (in .gitignore), nicht im Repo – lokal dasselbe prüfen wie die CI
+  { ignores: ["dist", "src-tauri", "validation/prototyp/out"] },
   {
-    files: ["**/*.{js,jsx}"],
+    files: ["**/*.{js,jsx,mjs}"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",

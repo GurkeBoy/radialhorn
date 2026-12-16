@@ -34,7 +34,10 @@ src/
   wall-ribs.js             — Wandrippen auf Deckel und Boden (Radialhorn): Wege (resolveWallRibs: Längs-, Quer-, Abzweigrippen, Zylinder), Körper (wallRibBodies), Umrisse für Zeichnung/DXF/PDF (wallRibOutlines), Prüfung der Knoten (checkRibNodes)
   mantle-ribs.js          — Wandrippen der übrigen Bauformen (Oval, Rechteck, Rund, Radial-Ellipse) auf dem Mantel: Längsrippen unter Winkeln, Ringe (Wellenfront/eben), Zylinder an Kreuzungen (resolveMantleRibs, mantleRibBodies, mantleRibSpec, checkMantleLong, spreadMantleLong, rayIndex); Mantel je Bauform: ovalMantle (oval-mesh.js), roundMantle (round-mesh.js), ellipseMantle (ellipse-mesh.js)
   flank-ribs.js           — seitliche Wandrippen (Seitenwände, beide Seiten): Längsrippen hochkant auf einem Anteil der Wandhöhe, Querrippen mit Eckbogen am freien Ende, eigene Rampen und Zylinder an Kreuzungen (resolveFlankRibs, flankRibBodies, flankOutlines); Achsenstellen der Querrippen (crossAxes); den Ring der verbundenen Deckel-Querrippen baut wall-ribs.js (ringOf)
+  flange-round.js          — Randverrundung der Throat-Flanschplatte: wirksamer Radius (flangeRounds), auch für den STEP-Bau aus den Formeln
   flange-ribs.js           — Stützrippen am Flansch: Schnitt mit dem Außenkörper, ein geschlossener Körper je Rippe, Überlapp für das Volumen
+  edge-limit.js            — gerundete Längskanten des Radialhorns: Ausrundung der Kehle am Aufweitungsbeginn (kleinstes R mit
+                             glatter Rundung, Füllhöhe ≤ FILL_MAX), größter Kantenradius; Bausteine innerSide, kehleArc für brep/kanten.js
   wall-advice.js           — Wandstärke-Empfehlung: Plattenmechanik (Kasten mit starren Ecken), Werkstoffe, Ampel; rein funktional
   theme.js                 — Farben (UI, COLOR), Schrift, SVG-Stile, Raumecken-Strichmuster, GLOBAL_CSS
   fonts.js                 — eingebettete Schrift DM Mono (@font-face aus assets/fonts/, OFL 1.1)
@@ -57,8 +60,22 @@ src/
     FlanschSchnitt.jsx     — Schnittfläche des Throat-Flanschs (Draufsicht, Seitenriss; Kontur: flangeSectionOutline)
     WandSchnitt.jsx        — Schnittfläche der Schale (Wandstärke) in Draufsicht und Seitenriss
     Frequenzgang.jsx       — SPL und elektrische Impedanz über log f (Simulation), Phase zuschaltbar
+  brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch, Lamellen, Wandrippen): formen.js (Kurvenformeln:
+                             Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
+                             fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
+                             des runden Horns), flaeche.js (createSurfaces(kit): Anpassung von Flächen
+                             an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
+                             Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
+                             Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), kanten.js (gerundete Längskanten des Radialhorns:
+                             Kugelbahn und Streifen aus den Formeln – edgePlan –, Flächen, Nähen, Luft abziehen), morph.js (runder Throat des Radialhorns,
+                             Luftvolumen: Rundung in den Zeilen – morphPlan, rowPoint –, Streifen, Nähen; genähte scharfe Schale nach Höhenlinien – shellPlan,
+                             buildRadialSewnShell), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
+                             den Wandformeln, Grundriss mit Knick und Spitzen), wandrippen.js (Wandrippen auf Deckel/Boden des
+                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), export.js (brepUncovered, buildBody, brepStep mit
+                             Sicherung, buildStep/checkStep: Prüfung am zurückgelesenen STEP in frischer Instanz, brepStl: STL aus dem geprüften STEP vernetzt, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,
+                             dünn im Export – formCheck)
   export/
-    step-fuse.js           — Körper im STEP zu einem vereinen (OpenCascade-Wasm, reine Funktion fuseStepBodies(oc, step)); step-fuse.worker.js lädt das Wasm (nur beim Export), step-fuse-client.js startet den Worker
+    step-fuse.js           — Körper im STEP zu einem vereinen (OpenCascade-Wasm, reine Funktion fuseStepBodies(oc, step)); step-fuse.worker.js lädt das Wasm (nur beim Export) und vereint oder baut aus den Formeln (brep/: STEP oder STL-Dreiecke), step-fuse-client.js startet den Worker
     bspline.js             — kubische B-Spline-Interpolation für DXF-SPLINEs
     dxf.js                 — DXF-Writer (buildDXF) und Export – immer alle Kurven und Punkte (ALL_LAYERS), je Layer
     pdf.js                 — PDF-Datenblatt (buildDatasheet) und Export
@@ -66,11 +83,16 @@ src/
     csv.js                 — CSV-Export des Frequenzgangs
     download.js            — Speichern: „Speichern unter“-Dialog (showSaveFilePicker, Chromium/WebView2), sonst Download
   *.test.js                — Vitest, neben dem getesteten Modul
-  test-helpers.js          — gemeinsame Netzprüfung der Tests (edgeCheck, signedVolume, trianglesOf); kein Test
+  mesh-check.js            — Netzprüfung (edgeCheck, bodiesOf, meshDefects): Tests und STL-/STEP-Export aus dem Netz
+  test-helpers.js          — gemeinsame Hilfen der Tests (edgeCheck aus mesh-check.js, signedVolume, trianglesOf); kein Test
 validation/                — Prüfcode und Referenzdaten außerhalb der App (README.md)
   hornresp/                — Abgleich mit Hornresp: faelle.js (Fälle, einzige Quelle), modell.js (Hornresp-Konventionen),
                              hornresp-<Fall>.csv (Referenzdaten mit Herkunftskopf), hornresp.test.js, referenz.js → referenz.md,
                              import.js (Export → Referenzdatei)
   wellenfront/               — Studie zu den Wellenfronten: 3D-Referenz (fdtd.js, vergleich3d.js, Fälle: faelle3d.js), unsicherheit.js
                              (erzeugt das Unsicherheitsband aus referenzen.json), etappen/ (Referenz bis 6 kHz in Etappen, README.md dort)
+  prototyp/                — Prototyp „Formel statt Netz“ (STEP-Körper aus den Formeln in OpenCascade, nicht in der App): kern.mjs (OCC, Prüfungen,
+                             Mundflansch), flaeche.mjs (exakte Tensorflächen, Interpolation, Strahlprüfung), huelle.mjs (Hülle aus einem
+                             Querschnitt: Außenwand als Versatz, Mundabschlüsse), form-<Bauform>.mjs (rund, radial, oval, rechteck, rippen),
+                             wand-traktrix.mjs, lauf.mjs (alt gegen neu); erzeugte STEP-Dateien in out/ (nicht im Repository)
 ```

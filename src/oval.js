@@ -6,7 +6,7 @@
  *
  * Rechteckige Bauform (s.box = { r }): dieselben beiden Profile, der Querschnitt ist aber ein Rechteck 2a × 2b (das horizontale Profil nach
  * oben/unten, das vertikale zur Seite extrudiert) mit gerundeten Ecken. Der Eckradius läuft linear über die Länge vom Treiberkreis (rt, am
- * Throat a = b = r = rt) auf den Radius am Mund und ist nirgends größer als die kleinere Halbachse (boxRadius). s.oval bleibt dabei gesetzt:
+ * Throat a = b = r = rt) auf den Radius am Mund und ist nirgends größer als die kleinere Halbachse (boxRadius); hinter dem Mund mit der Tangente verlängert. s.oval bleibt dabei gesetzt:
  * alles, was nur an den beiden Profilen hängt, gilt für beide Formen.
  *
  * Fläche der Wellenfront (1D-Modell): die Wellenfront steht senkrecht zur Wand und ist näherungsweise eine Kugelkappe. Für a = b
@@ -44,8 +44,15 @@ export function ovalSolution({ rt, L, h, v, rim = { mode: "plane", angle: 0 }, b
     throatAngleH: curves.h.throatAngle, throatAngleV: curves.v.throatAngle,
     mouthAngleH: curves.h.mouthAngle, mouthAngleV: curves.v.mouthAngle,
   };
-  // rechteckig: Eckradius am Mund, höchstens die kleinere halbe Mundweite
-  if (box) s.box = { r: Math.max(0, Math.min(box.r, curves.h.rm, curves.v.rm)) };
+  // rechteckig: Eckradius am Mund, höchstens die kleinere halbe Mundweite. dr: seine Steigung am Mund, von innen (boxRadius): die Rampe,
+  // außer sie liegt knapp vor dem Mund über der kleineren Halbachse – dann die Steigung dieser Halbachse. Das ist genau dann, wenn der
+  // Radius am Mund auf die Halbachse begrenzt ist und die Halbachse dort steiler wächst als die Rampe; bei gleichen Halbachsen gilt die
+  // steilere (sie ist knapp vor dem Mund die kleinere).
+  if (box) {
+    const m = Math.min(curves.h.rm, curves.v.rm), r = Math.max(0, Math.min(box.r, m)), ramp = (r - rt) / L;
+    const dm = curves.h.rm < curves.v.rm ? curves.h.slope(L) : curves.v.rm < curves.h.rm ? curves.v.slope(L) : Math.max(curves.h.slope(L), curves.v.slope(L));
+    s.box = { r, dr: r < m ? ramp : Math.max(ramp, dm) };
+  }
   return { s, problems: [] };
 }
 
@@ -64,11 +71,16 @@ export function curvesOf(s) {
 
 /**
  * Eckradius der rechteckigen Form an der Stelle z und seine Ableitung nach z. a, b, da, db: Halbachsen und Steigungen dort.
+ * Vor dem Mund die Rampe vom Treiberkreis zum Radius am Mund, wo sie über der kleineren Halbachse läge, diese. Ab dem Mund (gedachte
+ * Innenwand für die Außenwand und den Mundabschluss) mit der Tangente von innen verlängert wie a und b (s.box.r, s.box.dr), ebenfalls
+ * höchstens die kleinere Halbachse. Am Mund selbst gilt so die Steigung von innen; früher entschied dort der Vergleich Rampe = Halbachse,
+ * und beim größten Eckradius kam die Steigung der Rampe statt der Halbachse heraus.
  * @returns {[number, number]}
  */
 export function boxRadius(s, z, a, b, da = 0, db = 0) {
-  const slope = (s.box.r - s.rt) / s.L, ramp = s.rt + slope * Math.min(z, s.L);
-  if (ramp <= Math.min(a, b)) return [ramp, z <= s.L ? slope : 0];
+  const slope = (s.box.r - s.rt) / s.L;
+  const [ramp, dRamp] = z < s.L ? [s.rt + slope * z, slope] : [s.box.r + s.box.dr * (z - s.L), s.box.dr];
+  if (ramp <= Math.min(a, b)) return [ramp, dRamp];
   return a < b ? [a, da] : [b, db];
 }
 
