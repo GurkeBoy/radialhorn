@@ -14,8 +14,9 @@
  *   Fußlinie einer Seite = Draufsicht von P ± Dicke/2 · B auf der Bezugsfläche (B quer zur Rippe in der Tangentialebene): die Breite am Fuß
  *   ist genau die Dicke, auf halber Höhe weicht sie mit der Wölbung der Wand ab (gemessen ≤ 0,03 mm).
  * Zylinder: Prisma über der Kreisscheibe bis Fläche(Mitte) + h, Bohrung von oben; Bauhöhe: Schnitt mit h ≤ cap. Mit der Schale vereint,
- * die Luft danach abgezogen. Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seiten- und Mantelrippen,
- * Rampen, Kopf- und Kehlradien, Zylinder senkrecht zur Wand.
+ * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
+ * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
+ * Radien (flankRibsCovered), Mantelrippen, Rampen, Kopf- und Kehlradien, Zylinder senkrecht zur Wand.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { flareStart } from "../horn-math.js";
@@ -23,6 +24,7 @@ import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
+import { flankRibsCovered, flankRibSolids } from "./seitenrippen.js";
 
 /** Rippen-Enden auf dem Rand des Deckels: gerade in Richtung der Tangente so weit über den Rand hinaus [mm]; der Umriss schneidet dort. */
 const RIM_EXT = 4;
@@ -36,7 +38,8 @@ const B = 10000;
 export function wallRibsCovered(d) {
   const w = d.wallRibs, s = d.s;
   if (!w || w.mantle || !s || s.round || s.oval || s.ellipse || !(d.wall > 0)) return false;
-  if (d.edgeR > 0 || w.flank) return false;   // Stufe 2: Ring über die gerundete Kante, Seitenrippen
+  if (d.edgeR > 0) return false;   // Stufe 2: Ring über die gerundete Kante
+  if (w.flank && !flankRibsCovered(d)) return false;   // Seitenrippen: seitenrippen.js
   if (["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) return false;   // Stufe 3: Rampen
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
   if (w.normal && w.bossNormal) return false;   // Zylinder mit Achse entlang der Wandnormalen
@@ -327,8 +330,8 @@ export function withWallRibs(kit, d, body, deck, air) {
   for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); plan = plan ? fuse(plan, f) : f; }
   log.speicher.grundriss = memMB();
 
-  let ribs;
-  if (!tilt) {
+  let ribs = null;
+  if (!plan) { /* nur Seitenrippen */ } else if (!tilt) {
     // ── senkrecht: Höhenkörper außen um H nach oben, oberhalb h = 0, über dem beschnittenen Grundriss ──
     plan = unify(common(plan, planOuter));
     ribs = common(common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B)), upright(plan));
@@ -484,9 +487,15 @@ export function withWallRibs(kit, d, body, deck, air) {
     ribs = fuse(ribs, common(upright(disk(b.center[0], b.center[1], b.d / 2)), box(-B, 0, -B, B, topB, B)));
     if (b.bore > 0) bores.push(common(upright(disk(b.center[0], b.center[1], b.bore / 2)), box(-B, topB - b.depth, -B, B, B, B)));
   }
-  if (w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
+  if (ribs && w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
-  for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
+  if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
+  // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)
+  if (w.flank) {
+    const fr = flankRibSolids(kit, d), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
+    for (const so of fr.solids) body = fuse(fuse(body, so), mirrorX(so));
+    log.seitenrippen = fr.log;
+  }
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
   log.speicher.ende = memMB();

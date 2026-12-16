@@ -13,6 +13,7 @@ import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
+import { flankGeometry } from "./seitenrippen.js";
 import { morphPlan, rowPoint, shellPlan } from "./morph.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
@@ -809,12 +810,64 @@ export function wallRibCheck(kit, d, b, dense = true) {
     });
     run(b.body, across);
   }
-  if (!spots.length) throw new Error("Wandrippenprüfung: keine Stelle zum Prüfen");
+  if (w.ribs.length && !spots.length) throw new Error("Wandrippenprüfung: keine Stelle zum Prüfen");
   if (w.bosses.length) Object.assign(r, bossCheck(S, w, b, sides));
   if (!b.ribs) {
     const lost = kit.cut(b.plain, b.body);
     r.wandrippeVerloren = kit.parts(lost, "TopAbs_SOLID").length ? kit.volumeOf(lost) : 0;
   }
+  return r;
+}
+
+/**
+ * Seitenrippen (seitenrippen.js) gegen die Formel, beide Seiten, in drei Bündeln (Strahlen eines Bündels kreuzen sich nicht):
+ * - senkrecht: Längsrippen bei Abstand Hs/2 auf der Normalen der Stelle τ – je Rippe ein Stück f·Y(τ) ± t/2 (die Senkrechte liegt auf der
+ *   Normalen, trifft die Bänder also genau bei τ); Querrippen bei Hs/2 und im Eckbogen (Hs − Ro/2): ein Stück ±min(yTop, Bogen);
+ * - quer (entlang T): Querrippen in einer Höhe fern der Längsrippen, ein Stück der Dicke t, mittig;
+ * - entlang der Normalen von außen: Eintritt bei Hs (Längsrippen auf Mitte yc, Querrippen in der Höhe des Querstrahls).
+ */
+export function flankRibCheck(kit, d, b, dense = true) {
+  const S = createSurfaces(kit), G = flankGeometry(d), { Hs, t, frame, Y } = G, BIG = 10000;
+  const r = { seiteStrahlen: 0, seiteLaengs: 0, seiteAussen: 0, seiteQuerDicke: 0, seiteQuerOben: 0 };
+  const bundles = [[], [], []], at = (P, N, T, a, dd, y) => [P[0] + a * T[0] + dd * N[0], y, P[1] + a * T[1] + dd * N[1]];
+  const mx = p => [-p[0], p[1], p[2]];
+  const shoot = (k, ray, what, take) => { for (const m of [false, true]) bundles[k].push({ ray: m ? ray.map(mx) : ray, what: `${what}${m ? " links" : ""}`, take }); };
+  const near = tau => G.cross.some(c => Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) < t + 4);
+  for (const L of G.long.slice(0, 1)) for (const f of pick(dense, [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.97], [0.3, 0.7])) {
+    const tau = L.a + (L.b - L.a) * f;
+    if (near(tau)) continue;
+    const { P, N, T } = frame(tau), want = G.long.map(l => l.f * Y(tau)).sort((x, y) => x - y);
+    shoot(0, [at(P, N, T, 0, Hs / 2, -BIG), at(P, N, T, 0, Hs / 2, BIG)], `Längsrippen senkrecht bei τ ${tau.toFixed(3)}`, hs => {
+      if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: senkrecht bei τ ${tau.toFixed(3)} ${hs.length} Stücke statt ${want.length}`);
+      hs.forEach(([a0, a1], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(a0 - BIG - (want[i] - t / 2)), Math.abs(a1 - BIG - (want[i] + t / 2))); });
+    });
+    for (const yc of want) shoot(2, [at(P, N, T, 0, Hs + 3, yc), at(P, N, T, 0, 1, yc)], `Längsrippe außen bei τ ${tau.toFixed(3)}`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+  }
+  for (const c of G.cross) {
+    const { P, N, T, Ro, cy, yTop } = c, bands = G.long.map(l => l.f * Y(c.tau));
+    // Höhe fern der Längsrippen (Mitte der größten Lücke zwischen ihren Bändern und ±0,8·cy)
+    const edges = [-0.8 * Math.min(cy, yTop), ...bands.flatMap(y => [y - t / 2 - 1, y + t / 2 + 1]), 0.8 * Math.min(cy, yTop)].sort((x, y) => x - y);
+    let yq = 0, gap = -1;
+    for (let i = 0; i + 1 < edges.length; i += 2) if (edges[i + 1] - edges[i] > gap) { gap = edges[i + 1] - edges[i]; yq = (edges[i] + edges[i + 1]) / 2; }
+    if (!(gap > 0)) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} ohne freie Höhe`);
+    for (const dd of Ro > 0.5 ? [Hs / 2, Hs - Ro / 2] : [Hs / 2]) {
+      const u = dd - (Hs - Ro), top = Ro > 0 && u > 0 ? Math.min(yTop, cy + Math.sqrt(Ro * Ro - u * u)) : yTop;
+      shoot(0, [at(P, N, T, 0, dd, -BIG), at(P, N, T, 0, dd, BIG)], `Querrippe ${c.id} senkrecht bei ${dd.toFixed(1)}`, hs => {
+        if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} senkrecht ${hs.length} Stücke`);
+        r.seiteQuerOben = Math.max(r.seiteQuerOben, Math.abs(hs[0][0] - BIG + top), Math.abs(hs[0][1] - BIG - top));
+      });
+    }
+    shoot(1, [at(P, N, T, -t / 2 - 3, Hs / 2, yq), at(P, N, T, t / 2 + 3, Hs / 2, yq)], `Querrippe ${c.id} quer`, hs => {
+      if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} quer ${hs.length} Stücke`);
+      r.seiteQuerDicke = Math.max(r.seiteQuerDicke, Math.abs(hs[0][0] - 3), Math.abs(hs[0][1] - 3 - t));
+    });
+    shoot(2, [at(P, N, T, 0, Hs + 3, yq), at(P, N, T, 0, 1, yq)], `Querrippe ${c.id} außen`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+  }
+  for (const list of bundles) if (list.length) S.rayHitsMany(b.body, list.map(x => x.ray)).forEach((hs, k) => {
+    if (!hs.length) throw new Error(`Seitenrippenprüfung: ${list[k].what} trifft nichts`);
+    list[k].take(hs); r.seiteStrahlen++;
+  });
+  if (!r.seiteStrahlen) throw new Error("Seitenrippenprüfung: keine Stelle zum Prüfen");
   return r;
 }
 
@@ -932,6 +985,10 @@ export function formCheck(kit, d, b, dense = false) {
     // Formel), die Seitenfläche geht an ihren Enden durch diese Ecken (sonst teilten Nachbarflächen keine Kante) und ist selbst auf
     // EPS_FORM angepasst – Schranke 2·EPS_FORM (gemessen 2026-12-14: bis 1,013·10⁻⁵ mm, Verrundung im Seitenriss)
     Object.assign(lim, { wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, wandrippeVerloren: 0, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
+    if (d.wallRibs.flank) {
+      Object.assign(r, flankRibCheck(kit, d, b, dense));
+      Object.assign(lim, { seiteLaengs: EPS_FORM, seiteAussen: EPS_FORM, seiteQuerDicke: EPS_FORM, seiteQuerOben: EPS_FORM });
+    }
   }
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }
@@ -991,8 +1048,9 @@ function sewnShellThickness(sp, d) {
 /**
  * Genähte Schale gegen die Formel: Volumen (Grenze: Anpassung EPS_FORM × Oberfläche, eigene Fehlerschätzung von OpenCascade, Unterschied
  * der Integrale mit n und n/2 Teilen) und senkrechte Bohrungen Ø 5 nahe der Innenwand, der Außenwand und im Deckel: der Rest ist gültig und
- * ein Körper, das entfernte Volumen V(A) − V(A − T) gleich dem Integral der Wanddicke über die Kreisscheibe (Mittelpunktregel auf n und 2n
- * Gitter; Grenze: dreifacher Unterschied der Gitter plus die Fehlerschätzungen beider Volumen). Bei den mit Booleans gebauten Körpern
+ * ein Körper, das Schnittstück A ∩ T (Volumen aus dem Netz, meshVolume) gleich dem Integral der Wanddicke über die Kreisscheibe
+ * (Mittelpunktregel auf n und 2n Gitter; Grenze: dreifacher Unterschied der Gitter, Anpassung der getroffenen Wandflächen 4·EPS_FORM·Kreisfläche
+ * und die Schranke des Netzvolumens). Bei den mit Booleans gebauten Körpern
  * scheiterten solche Bohrungen in OpenCascade an der Kante Seitenwand/Deckel (entscheidungen.md, 2026-12-15).
  */
 export function sewnShellCheck(kit, d, body, dense = true) {
@@ -1018,10 +1076,10 @@ export function sewnShellCheck(kit, d, body, dense = true) {
     if (!(ref > 0)) continue;
     r.bohrungen++;
     const T = new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(x, -H, z), new oc.gp_Dir(0, 1, 0)), RB, 2 * H).Shape();
-    let R;
-    try { R = kit.report(kit.cut(body, T)); } catch { r.bohrungHart++; continue; }
-    if (!R.valid || R.solids !== 1) { r.bohrungHart++; continue; }
-    const dev = Math.abs(A.volume - R.volume - ref), bound = 3 * refErr + A.volumeError * A.volume + R.volumeError * R.volume;
+    let R, C;
+    try { R = kit.report(kit.cut(body, T)); C = kit.common(body, T); } catch { r.bohrungHart++; continue; }
+    if (!R.valid || R.solids !== 1 || !kit.report(C).valid) { r.bohrungHart++; continue; }
+    const m = meshVolume(kit, C), dev = Math.abs(m.volume - ref), bound = 3 * refErr + 4 * EPS_FORM * Math.PI * RB * RB + m.error;
     r.bohrungMax = Math.max(r.bohrungMax, dev);
     if (dev > bound) r.bohrungUeber++;
   }
@@ -1068,28 +1126,27 @@ function hullThickness(w) {
 }
 
 /**
- * Volumen eines Boolean-Ergebnisses mit Fehlerschranke aus seinen eigenen Toleranzen. OpenCascade rechnet V = ⅓·∮ p·n dA über die
- * Randflächen; liegt ein Flächenrand um bis zu τ (Toleranz der Kante) neben seiner Kurve, ändert sich die Fläche um ≤ Länge·τ und ihr Beitrag
- * um ≤ ⅓·|p|·Länge·τ – je Kante für beide Flächen. Jedes Stück wird in seiner Mitte gemessen (|p| ≤ halbe Diagonale statt des Abstands vom
- * Ursprung: dort gingen die Schnittkurven der Bohrungen mit 60–90 mm Abstand ein, gemessen 2026-12-16). Dazu die Fehlerschätzung der Integration.
+ * Volumen eines (kleinen) Stücks aus dem Netz: in seiner Mitte vernetzt (BRepMesh, Abstand zur Fläche ≤ LIN_BORE), Summe der Tetraeder
+ * vom Ursprung. Fehlerschranke LIN_BORE × Oberfläche des Netzes: jedes Dreieck liegt höchstens LIN_BORE neben seiner Fläche. Nicht die
+ * Integration von OpenCascade (Volume): die verrechnete sich an einzelnen Flächen – bis 1,8 mm³ an einem Bohrstück der genähten Schale
+ * (Randkurve anders geteilt als an der Spiegelstelle), am runden Horn örtlich bis 1100 mm³ an Kegel- und Drehflächen; aus dem Netz gingen
+ * dieselben Bilanzen auf ≤ 0,13 mm³ auf (gemessen 2026-12-16 in FreeCAD, entscheidungen.md). Die frühere Schranke aus den Kantentoleranzen
+ * fing das Rauschen nur ab.
  */
-function measuredPieces(kit, shape) {
-  const { oc } = kit;
-  let volume = 0, error = 0, rand = 0;
-  for (const so of kit.parts(shape, "TopAbs_SOLID")) {
-    const bb = new oc.Bnd_Box(); oc.BRepBndLib.Add(so, bb, false);
-    const c = bb.CornerMin(), e = bb.CornerMax(), tr = new oc.gp_Trsf();
-    tr.SetTranslation(new oc.gp_Vec(-(c.X() + e.X()) / 2, -(c.Y() + e.Y()) / 2, -(c.Z() + e.Z()) / 2));
-    const moved = new oc.BRepBuilderAPI_Transform(so, tr, true, false).Shape(), rep = kit.report(moved);
-    const half = Math.hypot(e.X() - c.X(), e.Y() - c.Y(), e.Z() - c.Z()) / 2;
-    for (const ed of kit.parts(moved, "TopAbs_EDGE")) {
-      const edge = oc.TopoDS.Edge(ed), g = new oc.GProp_GProps();
-      oc.BRepGProp.LinearProperties(edge, g, false, false);
-      rand += 2 / 3 * half * g.Mass() * oc.BRep_Tool.Tolerance(edge);
-    }
-    volume += rep.volume; error += rep.volumeError * Math.abs(rep.volume);
+const LIN_BORE = 1e-4;
+function meshVolume(kit, shape) {
+  const { oc } = kit, bb = new oc.Bnd_Box(); oc.BRepBndLib.Add(shape, bb, false);
+  const c = bb.CornerMin(), e = bb.CornerMax(), tr = new oc.gp_Trsf();
+  tr.SetTranslation(new oc.gp_Vec(-(c.X() + e.X()) / 2, -(c.Y() + e.Y()) / 2, -(c.Z() + e.Z()) / 2));
+  const moved = new oc.BRepBuilderAPI_Transform(shape, tr, true, false).Shape();
+  let volume = 0, area = 0;
+  for (const [a, b, d] of kit.meshTriangles(moved, LIN_BORE, 0.5).triangles) {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    area += Math.hypot(...n) / 2;
+    volume += (a[0] * (b[1] * d[2] - b[2] * d[1]) + a[1] * (b[2] * d[0] - b[0] * d[2]) + a[2] * (b[0] * d[1] - b[1] * d[0])) / 6;
   }
-  return { volume, error: error + rand, rand };
+  return { volume, error: LIN_BORE * area };
 }
 
 /** Gauß-Legendre-Stützstellen und Gewichte auf [−1, 1] (Newton auf P_n). */
@@ -1114,7 +1171,7 @@ function gaussLegendre(n) {
  * Körper, das Schnittstück A ∩ T gültig mit dem Volumen des Integrals der Wanddicke über die Kreisscheibe (hullThickness; Integration
  * siehe unten). V(A ∩ T) statt V(A) − V(A − T): das kleine Stück rechnet OpenCascade genau, die Differenz zweier großer Volumen nicht
  * (gemessen 2026-12-16 in FreeCAD: Tausende mm³). Grenze: dreifacher Unterschied der Integrationsstufen, Anpassung der vier getroffenen Wandflächen
- * (4·EPS_FORM·Kreisfläche) und die Schranke der Volumenrechnung aus den Kantentoleranzen des Schnittstücks (measuredPieces). Stellen im Inneren des Querschnitts (Senkrechte trifft die Innenwand auf der
+ * (4·EPS_FORM·Kreisfläche) und die Schranke des Netzvolumens (meshVolume). Stellen im Inneren des Querschnitts (Senkrechte trifft die Innenwand auf der
  * ganzen Scheibe), darunter die, an denen die frühere rationale Innenwand in FreeCAD scheiterte (entscheidungen.md, 2026-12-16).
  * Integration: die Wanddicke ist auf der Scheibe glatt (keine Seitenwand darin) – Gauß-Legendre im Radius, gleich verteilte Winkel (für
  * periodische Funktionen spektral genau), zwei Stufen; die Mittelpunktregel auf einem Gitter konvergierte am Kreisrand unregelmäßig, ihr
@@ -1149,9 +1206,9 @@ export function hullBoreCheck(kit, d, b, dense = true) {
     let R, C;
     try { R = kit.report(kit.cut(b.body, T)); C = kit.report(kit.common(b.body, T)); } catch { r.bohrungHart++; r.liste.push({ x, z, ref, hart: "wirft" }); continue; }
     if (!R.valid || R.solids !== 1 || !C.valid) { r.bohrungHart++; r.liste.push({ x, z, ref, hart: `Rest ${R.valid ? "gültig" : "ungültig"}, ${R.solids} Körper, Schnittstück ${C.valid ? "gültig" : "ungültig"}` }); continue; }
-    const m = measuredPieces(kit, kit.common(b.body, T));
+    const m = meshVolume(kit, kit.common(b.body, T));
     const dev = Math.abs(m.volume - ref), bound = 3 * Math.abs(ref - ref1) + 4 * EPS_FORM * area + m.error;
-    r.liste.push({ x, z, ref, V: m.volume, dev, bound, rand: m.rand });
+    r.liste.push({ x, z, ref, V: m.volume, dev, bound });
     if (dev > bound) r.bohrungUeber++;
     r.bohrungMax = Math.max(r.bohrungMax, dev);
   }

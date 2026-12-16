@@ -5,7 +5,7 @@
  * Je Fall wie der Export (brepStep): Bau und STEP in einer Instanz (buildStep), in einer frischen zurückgelesen gültig, ein Körper, Volumen
  * gleich, Prüfung gegen die Formel dicht am zurückgelesenen Körper (checkStep → formCheck mit wallRibCheck: Höhe über der Wand bzw. entlang
  * der Normalen, Breite bzw. Lage der Seitenflächen, Zylinder – Oberseite, Bohrungsboden, Radien –, nichts verloren; Grenzen EPS_FORM,
- * gekippte Seitenflächen 2·EPS_FORM).
+ * gekippte Seitenflächen 2·EPS_FORM; Seitenrippen mit flankRibCheck, Grenzen EPS_FORM).
  */
 import { it, expect } from "vitest";
 import initOC from "replicad-opencascadejs";
@@ -31,6 +31,10 @@ export const CASES = {
   "gekippt, Zylinder, Bauhöhe 120": { wallRibNormal: true, wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 120 },
   "gekippt, Verrundung im Seitenriss": { wallRibNormal: true, filletOn: true },
   "gekippt, Throat-Flansch mit Stützrippen": { wallRibNormal: true, flangeOn: true, ribsOn: true },
+  // Seitenrippen (seitenrippen.js)
+  "Seite: drei Längsrippen, eigene Querrippen, ohne Deckelrippen": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankCrossCount: 3 },
+  "Seite: Querrippen wie auf dem Deckel, eckig, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibCornerR: 0 },
+  "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
 
 /** Ein it je genanntem Fall: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
@@ -43,7 +47,8 @@ export function itCases(names) {
       const built = await build(d), f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
       expect(f.over).toEqual([]);
-      expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
+      if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
+      if (d.wallRibs.flank) expect(f.r.seiteStrahlen).toBeGreaterThan(0);
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
     }, 3600000);
   }
