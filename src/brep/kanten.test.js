@@ -47,11 +47,12 @@ describe("gerundete Kanten", () => {
     expect(d.edgeR).toBeGreaterThan(0);
     expect(brepUncovered(d)).toEqual([]);
     const b = await built(d), { kit } = b;
+    expect(b.log.luft).toBe("genäht");   // Luft aus den Formelflächen (morph.js), nicht aus radial.js (Bohrungen scheiterten dort)
     expect(new kit.oc.BRepCheck_Analyzer(b.body, true, false, true).IsValid()).toBe(true);
     const { r, over } = formCheck(kit, d, b, true);
     expect(over).toEqual([]);
     expect(r.kantenStrahlen).toBeGreaterThan(0);
-  }, 600000);
+  }, 1800000);   // Zeitgrenze nur gegen Hängen (unter voller Last bis 10 min, wie lamellen-helfer.js)
 
   it("Mutationsprobe: scharfer Körper fällt in den Kantenstrahlen", async () => {
     const d = design({ ...wall, edgeOn: true, edgeR: 15 }), kit = createKit(await initOC());

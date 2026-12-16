@@ -313,9 +313,10 @@ export function shellPlan(d) {
  * Schale des Radialhorns genäht (scharf), App-Koordinaten. Viertel (x ≥ 0, h ≥ 0) nach shellPlan, Throat-Ring z = 0 (eben), am Mund die
  * Stirn auf dem Mundbogen (Regelfläche zwischen innerem Deckelrand und dem Bogen auf Höhe hMouth/2 + t) und die Stirn der Seitenwand (eben,
  * senkrecht zur Wand durch die Mundkante); gespiegelt, genäht.
+ * @param opts  { airOnly }: nur die Luft (ohne Lamellen-Grundriss: der Kanal), für die gerundeten Kanten (kanten.js)
  * @returns {{ body, log }}
  */
-export function buildRadialSewnShell(kit, d) {
+export function buildRadialSewnShell(kit, d, opts = {}) {
   const { oc } = kit, S = createSurfaces(kit), sp = shellPlan(d), { zF, cap, rt, t } = sp;
   const grid = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1], vgrid = [0, 0.25, 0.5, 0.75, 1], v2 = [0, 1];
   const sh = sf => sf.get ? sf.get() : sf;
@@ -329,18 +330,19 @@ export function buildRadialSewnShell(kit, d) {
     quarter.push(...SD, ...DK, ...FL);
     return { SD, DK, FL };
   };
-  const I = side(sp.inner), O = side(sp.outer);
+  const I = side(sp.inner), O = opts.airOnly ? null : side(sp.outer);
   const faces = quarter.map(sf => S.faceOfSurface(sf));
   // flache Deckel: Throat-Strecke, Oberkanten der flachen Seitenwand, erste Höhenlinie, Achse
   const flatDeck = (X, Pstart, h, rho0) => S.capOf([seg([0, h, 0], [Pstart[0], h, Pstart[1]]), ...X.FL.map(sf => isoV(sf, 1)), isoU(X.DK[0], 0), seg([0, h, zF + rho0], [0, h, 0])]);
+  const phiM = Math.atan2(sp.M[0], sp.M[1] - zF), lastI = I.DK.length - 1;
+  if (opts.airOnly) { const ch = channelOf(airOf()); return { air: () => ch, log: { luftGenaeht: log } }; }
   faces.push(flatDeck(I, sp.P0, rt, sp.inSecs[0][0]), flatDeck(O, sp.Q0, rt + t, sp.outSecs[0][0]));
   // Throat-Ring z = 0
   faces.push(S.capOf([isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0]), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], [sp.Q0[0], rt + t, 0]),
     isoU(O.FL[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])]));
   // außen begrenzt: Seitenwand auf der geraden Parallele von der letzten Höhenlinie bis E, Deckel bis Stirn und Mundbogen
   const Oc = [sp.Ocap[0], cap, sp.Ocap[1]], Ec = [sp.E[0], cap, sp.E[1]], Mc = [sp.M[0], cap, sp.M[1]], Mi = [sp.M[0], sp.hMouth / 2, sp.M[1]];
-  const lastO = O.DK.length - 1, lastI = I.DK.length - 1;
-  const phiM = Math.atan2(sp.M[0], sp.M[1] - zF);
+  const lastO = O.DK.length - 1;
   const capArc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, cap, zF + sp.arcR]),
     P3([sp.arcR * Math.sin(phiM / 2), cap, zF + sp.arcR * Math.cos(phiM / 2)]), P3(Mc)).Value()).Edge();
   faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
@@ -353,7 +355,7 @@ export function buildRadialSewnShell(kit, d) {
   // vor dem Throat um 1 mm gerade verlängert (die Wand beginnt dort parallel zur Achse: Traktrix), damit sie die Platte ganz durchsetzt; am
   // Mund die senkrechte Fläche über dem Mundbogen (Deckel dort auf hMouth/2)
   let air = null;
-  const airOf = () => {
+  function airOf() {
     const Pt = sp.P0, z0 = -1;
     const arc0 = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, 0, zF + sp.arcR]),
       P3([sp.arcR * Math.sin(phiM / 2), 0, zF + sp.arcR * Math.cos(phiM / 2)]), P3([sp.M[0], 0, sp.M[1]])).Value()).Edge();
@@ -363,16 +365,20 @@ export function buildRadialSewnShell(kit, d) {
       S.capOf([seg([0, 0, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, 0, z0])]),
       S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
     return S.solidOf(af.flatMap(f => S.fourQuarters(f)));
-  };
+  }
   // Lamellen (lamellen.js): Grundriss senkrecht hochgezogen, mit der Luft geschnitten – Ober- und Unterseite sind so die Innenflächen
   // selbst, die Seiten kreuzen den Deckel nicht; ab der Throat-Ebene an die Schale. Die Luft für Flansch und Wandrippen ist dann der Kanal
   // ohne die Lamellen (wie radial.js), damit die Lamellen durch die Öffnung des Throat-Flanschs laufen.
-  if (d.vanes?.ok) {
+  function vaneTools() {
     const B = 1e5, upright = face => {
       const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, -B, 0));
       return new oc.BRepPrimAPI_MakePrism(new oc.BRepBuilderAPI_Transform(face, tr, true, false).Shape(), new oc.gp_Vec(0, 2 * B, 0), false, true).Shape();
     };
-    const tools = vanePlanFaces(kit, d, log).map(upright), raw = airOf();
+    return vanePlanFaces(kit, d, log).map(upright);
+  }
+  function channelOf(raw) { return d.vanes?.ok ? vaneTools().reduce((a, tool) => kit.cut(a, tool), raw) : raw; }
+  if (d.vanes?.ok) {
+    const B = 1e5, tools = vaneTools(), raw = airOf();
     const front = new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-B, -B, 0), new oc.gp_Pnt(B, B, B)).Shape();
     for (const tool of tools) body = kit.fuse(body, kit.common(kit.common(tool, raw), front));
     air = tools.reduce((a, tool) => kit.cut(a, tool), raw);

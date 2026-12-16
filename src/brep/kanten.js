@@ -21,6 +21,7 @@ import { hasTraktrix, hasClothoid, makeProfile } from "../horn-math.js";
 import { rimDelta } from "../rim.js";
 import { traktrixForm, transitionForm, LS_APP, EPS_FORM } from "./formen.js";
 import { sideProfile, buildRadial } from "./radial.js";
+import { buildRadialSewnShell } from "./morph.js";
 import { createSurfaces } from "./flaeche.js";
 import { innerSide, kehleArc, kehleRounding } from "../edge-limit.js";
 
@@ -320,8 +321,13 @@ export function buildRadialEdges(kit, d) {
   const throatEdges = [isoU(SS[0], 0), isoU(RL[0], 0), isoU(RH[0], 0), E3(p.tStart, [0, p.hFlat, 0])].filter(nonDeg);
   const faces = [...quarter.flatMap(f => S.fourQuarters(f)), S.capOf(throatEdges.flatMap(e => S.fourQuarters(e)))];
   const outer = S.solidOf(faces);
-  const rb = buildRadial(kit, d, { airOnly: true }), channel = rb.air();
-  const log = { ...rb.log, kanten: { R: p.kx?.R ?? null, glatt: p.glatt, maxDev: fit.maxDev, gitter: fit.gitter, flaechen: faces.length } };
+  // Luft aus den Formelflächen (morph.js, genähte Schale: die Innenseite hängt nicht vom Kantenradius ab); die Luft aus radial.js (Draufsicht ∩
+  // gedrehter Höhenkörper) ließ Bohrungen scheitern – 38–40 von 406 je Fall, 2026-12-16. Was shellPlan nicht abdeckt (z. B. Klothoide als
+  // Verrundung), nimmt weiter radial.js; log.luft sagt, welche.
+  let rb, luft = "genäht";
+  try { rb = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { airOnly: true }); } catch { rb = buildRadial(kit, d, { airOnly: true }); luft = "radial.js"; }
+  const channel = rb.air();
+  const log = { ...rb.log, luft, kanten: { R: p.kx?.R ?? null, glatt: p.glatt, maxDev: fit.maxDev, gitter: fit.gitter, flaechen: faces.length } };
   return { body: kit.cut(outer, channel), log, air: () => channel };
 }
 
