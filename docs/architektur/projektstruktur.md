@@ -63,7 +63,7 @@ src/
   brep/                    — STEP aus den Formeln („Formel statt Netz“, Review 2026-12; rund, oval, rechteckig, Radialhorn, Throat-Flansch, Lamellen, Wandrippen): formen.js (Kurvenformeln:
                              Traktrix, Übergang, Mundkante nach rim.js; ohne OpenCascade), kern.js (createKit(oc): Kurven, Booleans,
                              fitForm, Versatz aus der Formel, STEP schreiben/zurücklesen, Mundflansch), rund.js (Schale und Luftvolumen
-                             des runden Horns), flaeche.js (createSurfaces(kit): Profil-Splines, Tensorflächen, Anpassung von Flächen
+                             des runden Horns), flaeche.js (createSurfaces(kit): Anpassung von Flächen
                              an die Formel, Nähen, Strahlen), huelle.js (Hülle aus einem Querschnitt: Wand, Throat, Mundabschluss,
                              Mundflansch, Luftvolumen), quer.js (Querschnitte oval und rechteckig), radial.js (Radialhorn:
                              Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), kanten.js (gerundete Längskanten des Radialhorns:

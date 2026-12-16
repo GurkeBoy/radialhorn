@@ -14,11 +14,11 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { brepUncovered, brepInput, buildBody } from "./export.js";
-import { hullFormulaCheck, hullAirCheck } from "./pruefung.js";
+import { hullFormulaCheck, hullAirCheck, hullBoreCheck } from "./pruefung.js";
 import { EPS_FORM } from "./formen.js";
 
 const engine = createGeometryEngine();
-const design = p => { const q = { ...DESIGN_DEFAULTS, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
+export const design = p => { const q = { ...DESIGN_DEFAULTS, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
 
 // je Fall eine frische OpenCascade-Instanz: der wasm-Speicher wächst trotz Freigabe weiter (gemessen 2026-12-11: alle Fälle in einer
 // Instanz – Rechteck 3,6 s → 424 s, dann „memory access out of bounds“; wie step-fuse.js, CHUNK). In der App: ein Worker je Export.
@@ -66,6 +66,21 @@ export function itShell(names) {
       expect(r.aussen).toBeLessThanOrEqual(EPS_FORM);
       if (r.mundStrahlen) expect(r.mundSenkrecht).toBeLessThanOrEqual(EPS_FORM);
     }, 600000);
+  }
+}
+
+/**
+ * Bohrungen (hullBoreCheck): ein it je genanntem Fall mit Abschluss in der Mundebene. Keine harten Fehler, Schnittstück wie die Formel.
+ */
+export function itBores(names) {
+  for (const name of names) {
+    if (!(name in SHELL)) throw new Error(`quer: unbekannter Fall ${name}`);
+    it(`Bohrungen: ${name}`, async () => {
+      const d = design(SHELL[name]), b = await built(d), r = hullBoreCheck(b.kit, d, b);
+      expect(r.bohrungen).toBeGreaterThan(5);
+      expect(r.bohrungHart).toBe(0);
+      expect(r.bohrungUeber).toBe(0);
+    }, 900000);
   }
 }
 

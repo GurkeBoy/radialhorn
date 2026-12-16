@@ -2,11 +2,8 @@
  * Flächen aus der Formel (STEP-Export „Formel statt Netz“; erprobt in validation/prototyp/flaeche.mjs): Bausteine für Bauformen, deren Wand
  * keine Dreh- oder Auszugsfläche ist (oval, rechteckig).
  *
- * - profileFit: Profilfunktionen f(z) (Halbachsen, Eckradius) mit gemeinsamen Stützstellen als B-Splines über dem Parameter z selbst
- *   (Hermite: Wert und Ableitung an jeder Stützstelle, dadurch Z(z) = z exakt). Gemeinsame Knoten → Flächen, die aus denselben Funktionen
- *   gebaut sind, haben exakt dieselben Randkurven. Fehler direkt am selben z gemessen, adaptiv bis EPS_FORM.
- * - Tensorflächen: Querschnitt exakt als rationale Spline (Viertelkreis, Gerade), Längsrichtung aus den Profil-Splines. Für einen
- *   Querschnitt C(z) + R(z)·(cos ψ, sin ψ) bzw. a(z)·cos φ, b(z)·sin φ ist das exakt: der Fehler der Fläche ist der Fehler der Profile.
+ * - Bis 2026-12-16 auch exakte Tensorflächen (rationaler Querschnitt, Hermite-Profile längs, profileFit/tensorSurface) für die Innenwand
+ *   oval/rechteckig – entfernt: an ihnen scheiterte der Schnitt mit Bohrzylindern (entscheidungen.md); die Innenwand wird jetzt angepasst.
  * - fitPatches: allgemeine Flächen F(u, v) (z. B. Versatz senkrecht zur Fläche) durch Tensor-Interpolation mit den Parametern der Formel,
  *   Gitter adaptiv, Fehler bei gleichen Parametern geprüft.
  * - solidOf: Körper aus Flächen (Nähen identischer Ränder – die Ränder sind aus derselben Rechnung, die Toleranz trägt keine Näherung).
@@ -27,69 +24,6 @@ export function quarterCs(v) {
 export function createSurfaces(kit) {
   const { oc, parts, volumeOf } = kit;
   const P3 = ([x, y, z]) => new oc.gp_Pnt(x, y, z);
-
-  /** B-Spline-Kurve (x, y, z) über dem Parameter z = Stützstellen zs, Hermite (Wert und Ableitung nach z an jeder Stützstelle). */
-  function interpZ(zs, val, der) {
-    const pts = new oc.NCollection_Array1_gp_Pnt(1, zs.length), par = new oc.NCollection_Array1_double(1, zs.length);
-    zs.forEach((z, i) => { pts.SetValue(i + 1, P3(val(z))); par.SetValue(i + 1, z); });
-    const ip = new oc.GeomAPI_Interpolate(new oc.NCollection_HArray1_gp_Pnt(pts), new oc.NCollection_HArray1_double(par), false, 1e-12);
-    const tv = new oc.NCollection_Array1_gp_Vec(1, zs.length), fl = new oc.NCollection_Array1_bool(1, zs.length);
-    zs.forEach((z, i) => { const d = der(z); tv.SetValue(i + 1, new oc.gp_Vec(d[0], d[1], d[2])); fl.SetValue(i + 1, true); });
-    ip.Load(tv, new oc.NCollection_HArray1_bool(fl), false);   // Ableitung nach z, nicht nur Richtung
-    ip.Perform();
-    if (!ip.IsDone()) throw new Error("Profil-Interpolation gescheitert");
-    return ip.Curve();
-  }
-
-  /**
-   * Profilfunktionen fns = [[f, df], …] über z0 … z1 mit gemeinsamen Stützstellen; Knicke nur an breaks (dort muss jede Funktion von beiden
-   * Seiten dieselbe Ableitung haben – sonst getrennt anpassen). Ergebnis: knots/mults/degree der Längsrichtung, poles(k) = Polwerte der
-   * Funktion k, value(k, z) zur Kontrolle, maxDev (größter Fehler aller Funktionen), zDev (Z(z) − z), stuetzpunkte.
-   */
-  function profileFit(fns, z0, z1, { eps = EPS_FORM, breaks = [] } = {}) {
-    const fixed = [...new Set([z0, ...breaks.filter(z => z > z0 && z < z1), z1])].sort((a, b) => a - b);
-    let zs = fixed.flatMap((z, i) => i ? [0.25, 0.5, 0.75, 1].map(f => fixed[i - 1] + (z - fixed[i - 1]) * f) : [z]);
-    const pairs = []; for (let k = 0; k < fns.length; k += 2) pairs.push([fns[k], fns[k + 1] ?? [() => 0, () => 0]]);
-    for (let it = 0; it < 30; it++) {
-      const curves = pairs.map(([[fa, da], [fb, db]]) => interpZ(zs, z => [fa(z), fb(z), z], z => [da(z), db(z), 1]));
-      const value = (k, z) => { const p = curves[k >> 1].Value(z); return k & 1 ? p.Y() : p.X(); };
-      const dev = new Array(zs.length - 1).fill(0);
-      let zDev = 0;
-      for (let i = 0; i + 1 < zs.length; i++) for (let j = 1; j <= 8; j++) {
-        const z = zs[i] + (zs[i + 1] - zs[i]) * j / 9;
-        fns.forEach(([f], k) => { dev[i] = Math.max(dev[i], Math.abs(value(k, z) - f(z))); });
-        zDev = Math.max(zDev, Math.abs(curves[0].Value(z).Z() - z));
-      }
-      if (dev.every(x => x <= eps)) {
-        const c = curves[0], nk = c.NbKnots();
-        return {
-          degree: c.Degree(), knots: Array.from({ length: nk }, (_, i) => c.Knot(i + 1)), mults: Array.from({ length: nk }, (_, i) => c.Multiplicity(i + 1)),
-          poles: k => Array.from({ length: curves[k >> 1].NbPoles() }, (_, i) => { const p = curves[k >> 1].Pole(i + 1); return k & 1 ? p.Y() : p.X(); }),
-          zPoles: () => Array.from({ length: c.NbPoles() }, (_, i) => c.Pole(i + 1).Z()),
-          value, maxDev: Math.max(...dev), zDev, stuetzpunkte: zs.length,
-        };
-      }
-      const next = [zs[0]];
-      for (let i = 0; i + 1 < zs.length; i++) { if (dev[i] > eps) next.push((zs[i] + zs[i + 1]) / 2); next.push(zs[i + 1]); }
-      zs = next;
-    }
-    throw new Error(`Profile: Genauigkeit ${eps} mm nach 30 Halbierungen nicht erreicht`);
-  }
-
-
-  /**
-   * Tensorfläche: Längsrichtung aus profileFit (Pole je Stützstelle i), Querrichtung rational mit Polen j (Grad, Knoten, Gewichte).
-   * pole(i, j) → [x, y, z]. Für Querschnitte, die affin aus den Profilwerten und einem festen rationalen Querschnitt hervorgehen, exakt.
-   */
-  function tensorSurface(fit, cross, pole) {
-    const nu = fit.zPoles().length, nv = cross.w.length;
-    const P = new oc.NCollection_Array2_gp_Pnt(1, nu, 1, nv), W = new oc.NCollection_Array2_double(1, nu, 1, nv);
-    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { P.SetValue(i + 1, j + 1, P3(pole(i, j))); W.SetValue(i + 1, j + 1, cross.w[j]); }
-    const arr = (vals, T) => { const a = new T(1, vals.length); vals.forEach((v, i) => a.SetValue(i + 1, v)); return a; };
-    const uk = arr(fit.knots, oc.NCollection_Array1_double), um = arr(fit.mults, oc.NCollection_Array1_int);
-    const vk = arr(cross.knots ?? [0, 1], oc.NCollection_Array1_double), vm = arr(cross.mults ?? [nv, nv], oc.NCollection_Array1_int);
-    return new oc.Geom_BSplineSurface(P, W, uk, vk, um, vm, fit.degree, cross.degree ?? nv - 1, false, false);
-  }
 
   /**
    * B-Spline-Kurve durch Punkte zu vorgegebenen Parametern (Interpolation, keine Tangenten). Sind alle Punkte gleich (entartete Kante,
@@ -255,5 +189,5 @@ export function createSurfaces(kit) {
     return solid;
   }
 
-  return { profileFit, tensorSurface, tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, faceOfSurface, fourQuarters, capOf, isoEdgeU, solidOf };
+  return { tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, faceOfSurface, fourQuarters, capOf, isoEdgeU, solidOf };
 }

@@ -5,13 +5,14 @@
  *
  * Querschnitt (von der Bauform, quer.js: ovalSection / boxSection(F, d)):
  *   { L, fns: [[f, df], …] Profilfunktionen über z (vor 0 und hinter L mit der Tangente verlängert), breaks: Knicke in (0, L),
- *     patches: [{ name, P(u, v), N(u, v), surface(fit) }], innerReach(): halber kleinster Krümmungsradius des Mundquerschnitts }
+ *     patches: [{ name, P(u, v), N(u, v) }], innerReach(): halber kleinster Krümmungsradius des Mundquerschnitts }
  *   Stücke im ersten Viertel von der +x- zur +y-Achse; Stück k bei v = 1 ist Stück k + 1 bei v = 0, das erste beginnt in der Ebene y = 0,
- *   das letzte endet in x = 0. P: Punkt der Innenwand bei z = u, N: Einheitsnormale nach außen, surface(fit): exakte Innenfläche aus den
- *   Profil-Splines (profileFit der fns).
+ *   das letzte endet in x = 0. P: Punkt der Innenwand bei z = u, N: Einheitsnormale nach außen.
  *
  * Aufbau:
- *  - Innenwand: surface(fit) je Stück, u von 0 bis zum Ende des Bandes.
+ *  - Innenwand: aus der Formel P angepasst (fitPatches, nicht rational, C2 innerhalb jeder Fläche), Abschnitte zwischen den Profilknicken
+ *    und am Mund, u von 0 bis zum Ende des Bandes. Bis 2026-12-16 exakt als rationale Tensorfläche (Kegelschnitt quer, Hermite-Profile längs,
+ *    C1): an ihr scheiterte in OpenCascade der Schnitt mit Bohrzylindern (entscheidungen.md).
  *  - Außenwand O = P + t·N (Wandstärke senkrecht zur Fläche), aus der Formel interpoliert (fitPatches), Abschnitte zwischen den Knicken
  *    des Versatzes (Profilknicke, Mund). Der erste Abschnitt beginnt genau in der Ebene z = 0 (je v die Stelle u₀ mit O_z = 0), beim
  *    Abschluss in einer Ebene endet der letzte genau dort: Throat und Mund werden ebene Deckel, kein Schnitt nötig.
@@ -84,6 +85,15 @@ export function wallOf(sec, d) {
   return { patches, side, mode, delta, L, t };
 }
 
+/**
+ * Innenwand [Stück][Abschnitt]: Abschnitt m von cuts[m] bis cuts[m + 1] in u, angepasst auf EPS_FORM. Alle Stücke teilen die Abschnitte,
+ * alle Abschnitte eines Stücks das v-Gitter (fitPatches): gemeinsame Ränder sind dieselbe Kurve.
+ */
+function innerOf(F, patches, cuts) {
+  const Fs = patches.map(pt => cuts.slice(1).map((b, m) => (ww, v) => pt.P(cuts[m] + ww * (b - cuts[m]), v)));
+  return F.fitPatches(Fs, cuts.slice(1).map(() => grid(0, 1, 6)), patches.map(() => grid(0, 1, 8)));
+}
+
 /** Deckel und Kanten aus kit, F. */
 function capTools({ oc }, F) {
   const { capOf, fourQuarters } = F;
@@ -98,19 +108,19 @@ function capTools({ oc }, F) {
   const edges = [...innerEdges, ...outerEdges, ...(Math.hypot(o0[0] - i0[0], o0[1] - i0[1]) > 1e-9 ? [line(i0, o0)] : []), ...(Math.hypot(o1[0] - i1[0], o1[1] - i1[1]) > 1e-9 ? [line(i1, o1)] : [])];
     return fourQuarters(capOf(edges));
   };
-  /** Luft: Innenflächen gespiegelt und ebene Deckel bei u (Throat, Mund). */
-  const airOf = (inner, us) => F.solidOf([...inner.flatMap(S => F.fourQuarters(F.faceOfSurface(S))), ...us.map(u => capOf(inner.map(S => F.isoEdgeU(S, u)).filter(nonDegenerate).flatMap(fourQuarters)))]);
+  /** Luft: Innenflächen [Stück][Abschnitt] gespiegelt, ebene Deckel am Anfang des ersten und am Ende des letzten Abschnitts. */
+  const airOf = rows => F.solidOf([...rows.flat().flatMap(S => F.fourQuarters(F.faceOfSurface(S))),
+    ...[[0, 0], [-1, 1]].map(([m, w]) => capOf(rows.map(row => F.isoEdgeU(row.at(m), w)).filter(nonDegenerate).flatMap(fourQuarters)))]);
   return { line, nonDegenerate, quarterCaps, airOf };
 }
 
 /**
- * Luftvolumen ohne Wand: Innenwand aus den Profil-Splines von 0 bis L, ebene Deckel am Throat und in der Mundebene (wie oval-mesh.js).
+ * Luftvolumen ohne Wand: Innenwand von 0 bis L, ebene Deckel am Throat und in der Mundebene (wie oval-mesh.js).
  * @returns {{ body, log }}
  */
 export function buildHullAir(kit, F, sec) {
-  const L = sec.L, fit = F.profileFit(sec.fns, 0, L, { breaks: sec.breaks });
-  const inner = sec.patches.map(pt => pt.surface(fit));
-  return { body: capTools(kit, F).airOf(inner, [0, L]), log: { profile: { stuetzpunkte: fit.stuetzpunkte, abweichung: fit.maxDev, zAbweichung: fit.zDev } } };
+  const fi = innerOf(F, sec.patches, [0, ...sec.breaks, sec.L]);
+  return { body: capTools(kit, F).airOf(fi.surfaces), log: { innenwand: { abweichung: fi.maxDev, gitter: fi.gitter } } };
 }
 
 /**
@@ -119,7 +129,7 @@ export function buildHullAir(kit, F, sec) {
  */
 export function buildHull(kit, F, sec, d) {
   const { oc, cut, fuse, mouthPlate, mouthHoles } = kit;
-  const { profileFit, faceOfSurface, fourQuarters, isoEdgeU, solidOf, fitPatches, ruledFace } = F;
+  const { faceOfSurface, fourQuarters, isoEdgeU, solidOf, fitPatches, ruledFace } = F;
   const { nonDegenerate, quarterCaps, airOf } = capTools(kit, F);
   const { wall: t, mouthFlange: mf } = d, L = sec.L, log = {};
   const w = wallOf(sec, d), P = w.patches;
@@ -128,9 +138,9 @@ export function buildHull(kit, F, sec, d) {
   const B = 4 * size;
   // Band: bei "angle" über den Mund hinaus (der Versatz überschreitet die Mundebene sicher: Außenpunkt z ≥ u − t), sonst bis zum Mund
   const ext = w.mode === "angle" ? 2 * t + 2 : 0, uEnd = L + ext;
-  const fit = profileFit(sec.fns, 0, uEnd, { breaks: [...sec.breaks, L] });
-  log.profile = { stuetzpunkte: fit.stuetzpunkte, abweichung: fit.maxDev, zAbweichung: fit.zDev };
-  const inner = P.map(pt => pt.surface(fit));
+  // Innenwand bis L (Mundebene, Deckel dort), beim Abschluss unter einem Winkel ein Abschnitt darüber hinaus bis zum Bandende
+  const fi = innerOf(F, P, [0, ...sec.breaks, L, ...(ext > 0 ? [uEnd] : [])]), inner = fi.surfaces, iL = sec.breaks.length;
+  log.innenwand = { abweichung: fi.maxDev, gitter: fi.gitter };
 
   // Abschnitte der Außenwand: [u₀(v), Knick 1], …, [L, …]; der erste beginnt in z = 0, bei Abschluss in einer Ebene endet der letzte in z = L
   const cuts = [0, ...sec.breaks, L];
@@ -153,15 +163,15 @@ export function buildHull(kit, F, sec, d) {
 
   // Throat-Deckel in z = 0 und Mund je nach Abschluss; Wand und Stirnflächen sind Viertel (gespiegelt), die Deckel schon ganz
   const capAt = (innerIso, outerIso, u, ww, m) => quarterCaps(
-    inner.map(S => innerIso(S)).filter(nonDegenerate), outer.map(row => outerIso(row[m])).filter(nonDegenerate),
+    inner.map(row => innerIso(row)).filter(nonDegenerate), outer.map(row => outerIso(row[m])).filter(nonDegenerate),
     P[0].P(u, 0), P[0].O(sections[m](P[0], ww, 0), 0), P.at(-1).P(u, 1), P.at(-1).O(sections[m](P.at(-1), ww, 1), 1));
   const last = sections.length - 1;
-  const quarterFaces = [...inner.map(faceOfSurface), ...outer.flat().map(faceOfSurface)];
-  if (!planeEnd) quarterFaces.push(...P.map((pt, k) => ruledFace(isoEdgeU(inner[k], uEnd), isoEdgeU(outer[k][last], 1))));
-  const caps = [...capAt(S => isoEdgeU(S, 0), S => isoEdgeU(S, 0), 0, 0, 0), ...(planeEnd ? capAt(S => isoEdgeU(S, L), S => isoEdgeU(S, 1), L, 1, last) : [])];
+  const quarterFaces = [...inner.flat().map(faceOfSurface), ...outer.flat().map(faceOfSurface)];
+  if (!planeEnd) quarterFaces.push(...P.map((pt, k) => ruledFace(isoEdgeU(inner[k].at(-1), 1), isoEdgeU(outer[k][last], 1))));
+  const caps = [...capAt(row => isoEdgeU(row[0], 0), S => isoEdgeU(S, 0), 0, 0, 0), ...(planeEnd ? capAt(row => isoEdgeU(row[iL], 1), S => isoEdgeU(S, 1), L, 1, last) : [])];
   let body = solidOf([...quarterFaces.flatMap(fourQuarters), ...caps]);
   if (mf) {
-    const air = airOf(inner, [0, L]);
+    const air = airOf(inner);   // Abschluss in der Ebene: die Innenwand endet bei L
     // Die Wand endet eben an der Rückseite der Platte (wie die App), die Öffnung wird aus der Platte allein geschnitten; beide Schnitte gehen
     // quer durch die Flächen. Wand bis in die Platte und dann vereinen (Mund-Deckel in der Ebene der Plattenvorderseite) lieferte beim
     // Rechteck still nur die Platte: Volumen nach dem Vereinen = Platte (2 187 090 mm³), „gültig“ [gemessen 2026-12-11]

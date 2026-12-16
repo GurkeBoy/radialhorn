@@ -2,23 +2,21 @@
  * Querschnitte für huelle.js (STEP-Export „Formel statt Netz“; erprobt in validation/prototyp/form-oval.mjs, form-rechteck.mjs). Je
  * Bauform nur ihr Querschnitt als Stücke im ersten Viertel; Hülle, Throat, Mund, Mundflansch, Luftvolumen: huelle.js.
  *
- * - oval: Ellipse a(z)·cos ψ, b(z)·sin ψ aus den beiden Profilen (src/oval.js); ein Stück je Viertel, Innenwand als Tensorfläche – längs die
- *   Profile als Hermite-Splines über z, quer der rationale Viertelkreis (der Querschnitt ist exakt eine Ellipse, die Fläche so genau wie die
- *   Profile).
+ * - oval: Ellipse a(z)·cos ψ, b(z)·sin ψ aus den beiden Profilen (src/oval.js); ein Stück je Viertel. ψ nach dem Parameter v des
+ *   rationalen Viertelkreises (quarterCs) – nur die Parametrisierung; die Fläche passt huelle.js an (fitPatches).
  * - rechteckig: Rechteck 2a × 2b mit gerundeten Ecken (boxRadius), drei Stücke je Viertel:
  *   Seite x = a: (a, v·(b − r), z) – Auszugsfläche über dem Profil a(z), ihr Versatz ist der 2D-Versatz des Profils;
  *   Ecke: Mittelpunkt (a − r, b − r), Radius r, rationaler Viertelkreis; Seite y = b: ((1 − v)·(a − r), b, z).
- *   Alle drei aus denselben Profil-Splines (a, b, r): gemeinsame Kanten sind dieselbe Kurve. Am Throat (a = b = r) haben die Seiten die
+ *   Gemeinsame Kanten: huelle.js passt alle Stücke zusammen an (dieselbe Kurve). Am Throat (a = b = r) haben die Seiten die
  *   Breite null; eine Seite, die überall die Breite null hat (Eckradius = kleinere Halbachse), entfällt.
  *
- * F: flaeche.js (createSurfaces) – nur für die Innenflächen (surface(fit)); alles andere ist reine Rechnung.
+ * Reine Rechnung (ohne OpenCascade); F bleibt Teil der Schnittstelle.
  */
 import { curvesOf, boxRadius } from "../oval.js";
-import { QUARTER, quarterCs as cs } from "./flaeche.js";
+import { quarterCs as cs } from "./flaeche.js";
 import { extendedCurve, profileBreaks } from "./huelle.js";
 
 const unit = n => { const l = Math.hypot(...n); return n.map(c => c / l); };
-const LINEAR = { x: [0, 1], w: [1, 1], degree: 1 };
 
 /** Querschnitt oval. */
 export function ovalSection(F, d) {
@@ -32,7 +30,6 @@ export function ovalSection(F, d) {
       P: (u, w) => { const [c, sn] = cs(w); return [a(u) * c, b(u) * sn, u]; },
       // Normale der Fläche (a·cos ψ, b·sin ψ, z): (b·cos ψ, a·sin ψ, −(a·b′·sin²ψ + b·a′·cos²ψ)), wie die App
       N: (u, w) => { const [c, sn] = cs(w), A = a(u), B = b(u); return unit([B * c, A * sn, -(A * db(u) * sn * sn + B * da(u) * c * c)]); },
-      surface: fit => { const A = fit.poles(0), B = fit.poles(1), Z = fit.zPoles(); return F.tensorSurface(fit, { ...QUARTER, degree: 2 }, (i, j) => [A[i] * QUARTER.x[j], B[i] * QUARTER.y[j], Z[i]]); },
     }],
     // halber kleinster Krümmungsradius der Mundellipse (b²/a bzw. a²/b an den Achsenenden)
     innerReach: () => 0.5 * Math.min(b(L) ** 2 / a(L), a(L) ** 2 / b(L)),
@@ -96,22 +93,16 @@ export function boxSection(F, d) {
     name: "seite-x",
     P: (u, w) => [a(u), w * (b(u) - r(u)), u],
     N: u => unit([1, 0, -da(u)]),
-    surface: fit => { const A = fit.poles(0), B = fit.poles(1), Rr = fit.poles(2), Z = fit.zPoles(); return F.tensorSurface(fit, LINEAR, (i, j) => [A[i], j * (B[i] - Rr[i]), Z[i]]); },
   });
   patches.push({
     name: "ecke",
     P: (u, w) => { const [c, sn] = cs(w), rr = r(u); return [a(u) - rr + rr * c, b(u) - rr + rr * sn, u]; },
     N: (u, w) => { const [c, sn] = cs(w); return unit([c, sn, -(c * da(u) + sn * db(u) + dr(u) * (1 - c - sn))]); },
-    surface: fit => {
-      const A = fit.poles(0), B = fit.poles(1), Rr = fit.poles(2), Z = fit.zPoles();
-      return F.tensorSurface(fit, { ...QUARTER, degree: 2 }, (i, j) => [A[i] - Rr[i] + Rr[i] * QUARTER.x[j], B[i] - Rr[i] + Rr[i] * QUARTER.y[j], Z[i]]);
-    },
   });
   if (sideY) patches.push({
     name: "seite-y",
     P: (u, w) => [(1 - w) * (a(u) - r(u)), b(u), u],
     N: u => unit([0, 1, -db(u)]),
-    surface: fit => { const A = fit.poles(0), B = fit.poles(1), Rr = fit.poles(2), Z = fit.zPoles(); return F.tensorSurface(fit, LINEAR, (i, j) => [(1 - j) * (A[i] - Rr[i]), B[i], Z[i]]); },
   });
   return {
     L, breaks, patches,

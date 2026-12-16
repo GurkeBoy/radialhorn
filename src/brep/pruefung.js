@@ -254,7 +254,7 @@ export function hullFormulaCheck(F, d, body, w, dense = true) {
  * laufen; die Deckel am Throat und am Mund sind eben und exakt. u mit Abstand zu den Deckeln (der Strahl kippt um höchstens 2 mm in z).
  * Weniger Strahlen als bei der Schale, je Strahl reihum ein Viertel: ein Strahl kostet gegen die großen Spline-Flächen ≈ 0,45 s (gemessen
  * 2026-12-11, rechteckig, Common wie Section, linear in der Zahl), und die Innenflächen kommen aus derselben Rechnung wie bei der Schale
- * (surface(fit)), die hullFormulaCheck dicht prüft; neu am Luftkörper sind Deckel und Nähen. Deckel: Strahlen entlang der Achse durch
+ * (huelle.js innerOf), die hullFormulaCheck dicht prüft; neu am Luftkörper sind Deckel und Nähen. Deckel: Strahlen entlang der Achse durch
  * Throat (z = 0) und Mund (z = L) an Punkten innerhalb des Querschnitts (Randpunkt zur Achse gezogen; die Querschnitte sind konvex).
  */
 export function hullAirCheck(F, sec, body, dense = true) {
@@ -1013,6 +1013,136 @@ export function sewnShellCheck(kit, d, body, dense = true) {
     const dev = Math.abs(A.volume - R.volume - ref), bound = 3 * refErr + A.volumeError * A.volume + R.volumeError * R.volume;
     r.bohrungMax = Math.max(r.bohrungMax, dev);
     if (dev > bound) r.bohrungUeber++;
+  }
+  return r;
+}
+
+// ── Bohrungen in die Schale oval/rechteckig (huelle.js) gegen die Formel ──
+
+/**
+ * Wanddicke der Schale oval/rechteckig entlang der Senkrechten (Höhe y) durch (x, z), x ≥ 0, aus der Formel: Innenwand P(z, v) mit
+ * P_x = x (P_z = u genau), Außenwand O = P + t·N mit O_x = x, O_z = z (Newton in u, v). Beide Wände oben und unten: 2·(y_O − y_P).
+ * null, wo die Senkrechte die Innenwand nicht trifft.
+ */
+function hullThickness(w) {
+  const P = w.patches;
+  const inner = (x, z) => {
+    for (const pt of P) {
+      const f = v => pt.P(z, v)[0] - x;
+      let v0 = 0, v1 = 1, f0 = f(v0), f1 = f(v1);
+      if (f0 * f1 > 0) continue;
+      for (let i = 0; i < 80; i++) { const m = (v0 + v1) / 2, fm = f(m); if (f0 * fm <= 0) { v1 = m; f1 = fm; } else { v0 = m; f0 = fm; } }
+      const v = (v0 + v1) / 2;
+      return { pt, v, y: pt.P(z, v)[1] };
+    }
+    return null;
+  };
+  const outer = (x, z, start) => {
+    const order = [start.pt, ...P.filter(pt => pt !== start.pt)];
+    for (const pt of order) {
+      let u = z, v = pt === start.pt ? start.v : 0.5;
+      for (let it = 0; it < 50; it++) {
+        const o = pt.O(u, v), e = [o[0] - x, o[2] - z];
+        if (Math.hypot(...e) < 1e-11) break;
+        const h = 1e-6, ou = pt.O(u + h, v), ov = pt.O(u, v + h);
+        const J = [[(ou[0] - o[0]) / h, (ov[0] - o[0]) / h], [(ou[2] - o[2]) / h, (ov[2] - o[2]) / h]], det = J[0][0] * J[1][1] - J[0][1] * J[1][0];
+        u -= (J[1][1] * e[0] - J[0][1] * e[1]) / det; v -= (J[0][0] * e[1] - J[1][0] * e[0]) / det;
+      }
+      const o = pt.O(u, v);
+      if (v >= -1e-9 && v <= 1 + 1e-9 && Math.hypot(o[0] - x, o[2] - z) < 1e-9) return o[1];
+    }
+    throw new Error(`Bohrprüfung: Außenwand über (${x}, ${z}) nicht gefunden`);
+  };
+  return (xa, z) => { const x = Math.abs(xa), i = inner(x, z); return i ? 2 * (outer(x, z, i) - i.y) : null; };
+}
+
+/**
+ * Volumen eines Boolean-Ergebnisses mit Fehlerschranke aus seinen eigenen Toleranzen. OpenCascade rechnet V = ⅓·∮ p·n dA über die
+ * Randflächen; liegt ein Flächenrand um bis zu τ (Toleranz der Kante) neben seiner Kurve, ändert sich die Fläche um ≤ Länge·τ und ihr Beitrag
+ * um ≤ ⅓·|p|·Länge·τ – je Kante für beide Flächen. Jedes Stück wird in seiner Mitte gemessen (|p| ≤ halbe Diagonale statt des Abstands vom
+ * Ursprung: dort gingen die Schnittkurven der Bohrungen mit 60–90 mm Abstand ein, gemessen 2026-12-16). Dazu die Fehlerschätzung der Integration.
+ */
+function measuredPieces(kit, shape) {
+  const { oc } = kit;
+  let volume = 0, error = 0, rand = 0;
+  for (const so of kit.parts(shape, "TopAbs_SOLID")) {
+    const bb = new oc.Bnd_Box(); oc.BRepBndLib.Add(so, bb, false);
+    const c = bb.CornerMin(), e = bb.CornerMax(), tr = new oc.gp_Trsf();
+    tr.SetTranslation(new oc.gp_Vec(-(c.X() + e.X()) / 2, -(c.Y() + e.Y()) / 2, -(c.Z() + e.Z()) / 2));
+    const moved = new oc.BRepBuilderAPI_Transform(so, tr, true, false).Shape(), rep = kit.report(moved);
+    const half = Math.hypot(e.X() - c.X(), e.Y() - c.Y(), e.Z() - c.Z()) / 2;
+    for (const ed of kit.parts(moved, "TopAbs_EDGE")) {
+      const edge = oc.TopoDS.Edge(ed), g = new oc.GProp_GProps();
+      oc.BRepGProp.LinearProperties(edge, g, false, false);
+      rand += 2 / 3 * half * g.Mass() * oc.BRep_Tool.Tolerance(edge);
+    }
+    volume += rep.volume; error += rep.volumeError * Math.abs(rep.volume);
+  }
+  return { volume, error: error + rand, rand };
+}
+
+/** Gauß-Legendre-Stützstellen und Gewichte auf [−1, 1] (Newton auf P_n). */
+function gaussLegendre(n) {
+  const xs = [], ws = [];
+  for (let i = 1; i <= n; i++) {
+    let x = Math.cos(Math.PI * (i - 0.25) / (n + 0.5)), dp = 0;
+    for (let it = 0; it < 100; it++) {
+      let p0 = 1, p1 = x;
+      for (let k = 2; k <= n; k++) { const p2 = ((2 * k - 1) * x * p1 - (k - 1) * p0) / k; p0 = p1; p1 = p2; }
+      dp = n * (x * p1 - p0) / (x * x - 1);
+      const dx = p1 / dp; x -= dx;
+      if (Math.abs(dx) < 1e-15) break;
+    }
+    xs.push(x); ws.push(2 / ((1 - x * x) * dp * dp));
+  }
+  return [xs, ws];
+}
+
+/**
+ * Senkrechte Bohrungen Ø 5 durch Deckel und Boden der Schale oval/rechteckig (Abschluss in der Mundebene): der Rest A − T ist gültig und ein
+ * Körper, das Schnittstück A ∩ T gültig mit dem Volumen des Integrals der Wanddicke über die Kreisscheibe (hullThickness; Integration
+ * siehe unten). V(A ∩ T) statt V(A) − V(A − T): das kleine Stück rechnet OpenCascade genau, die Differenz zweier großer Volumen nicht
+ * (gemessen 2026-12-16 in FreeCAD: Tausende mm³). Grenze: dreifacher Unterschied der Integrationsstufen, Anpassung der vier getroffenen Wandflächen
+ * (4·EPS_FORM·Kreisfläche) und die Schranke der Volumenrechnung aus den Kantentoleranzen des Schnittstücks (measuredPieces). Stellen im Inneren des Querschnitts (Senkrechte trifft die Innenwand auf der
+ * ganzen Scheibe), darunter die, an denen die frühere rationale Innenwand in FreeCAD scheiterte (entscheidungen.md, 2026-12-16).
+ * Integration: die Wanddicke ist auf der Scheibe glatt (keine Seitenwand darin) – Gauß-Legendre im Radius, gleich verteilte Winkel (für
+ * periodische Funktionen spektral genau), zwei Stufen; die Mittelpunktregel auf einem Gitter konvergierte am Kreisrand unregelmäßig, ihr
+ * Gitterunterschied unterschätzte den Fehler (gemessen 2026-12-16: Abweichung 1–6·10⁻³ mm³ bei 8·10⁻⁴ geschätzt, wo die Dicke variiert).
+ */
+export function hullBoreCheck(kit, d, b, dense = true) {
+  const { oc } = kit, w = b.w, L = w.L, RB = 2.5, thick = hullThickness(w), ng = pick(dense, 24, 12), area = Math.PI * RB * RB;
+  if (w.mode !== "plane") throw new Error("Bohrprüfung: nur Abschluss in der Mundebene");
+  const disk = (x0, z0, nr) => {
+    const [xs, ws] = gaussLegendre(nr), nt = 4 * nr;
+    let s = 0;
+    for (let i = 0; i < nr; i++) {
+      const rho = RB * (xs[i] + 1) / 2;
+      for (let k = 0; k < nt; k++) {
+        const ph = 2 * Math.PI * k / nt, t = thick(x0 + rho * Math.cos(ph), z0 + rho * Math.sin(ph));
+        if (t === null) return null;
+        s += ws[i] * rho * t;
+      }
+    }
+    return s * (RB / 2) * (2 * Math.PI / nt);
+  };
+  const half = z => w.patches[0].P(z, 0)[0];   // halbe Breite innen
+  const spots = [[12.5, 184.3], [37.6, 272.5], [137.7, 272.5], [162.7, 282.3], [187.8, 272.5], [12.5, 262.7]];
+  for (const fz of pick(dense, [0.3, 0.55, 0.8, 0.93], [0.55, 0.93])) for (const fx of pick(dense, [0.05, 0.45, 0.8], [0.45])) spots.push([fx * half(fz * L), fz * L]);
+  const r = { bohrungen: 0, bohrungHart: 0, bohrungUeber: 0, bohrungMax: 0, liste: [] }, H = 4 * Math.max(...w.patches.map(pt => pt.O(L, 1)[1])) + 10;
+  for (const [x, z] of spots) {
+    if (!(z - RB > 0.1 * L && z + RB < L - 1 && x + RB < half(z + RB) - 1)) continue;
+    const ref = disk(x, z, 2 * ng), ref1 = disk(x, z, ng);
+    if (ref === null || ref1 === null) continue;
+    r.bohrungen++;
+    const T = new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(x, -H / 2, z), new oc.gp_Dir(0, 1, 0)), RB, H).Shape();
+    let R, C;
+    try { R = kit.report(kit.cut(b.body, T)); C = kit.report(kit.common(b.body, T)); } catch { r.bohrungHart++; r.liste.push({ x, z, ref, hart: "wirft" }); continue; }
+    if (!R.valid || R.solids !== 1 || !C.valid) { r.bohrungHart++; r.liste.push({ x, z, ref, hart: `Rest ${R.valid ? "gültig" : "ungültig"}, ${R.solids} Körper, Schnittstück ${C.valid ? "gültig" : "ungültig"}` }); continue; }
+    const m = measuredPieces(kit, kit.common(b.body, T));
+    const dev = Math.abs(m.volume - ref), bound = 3 * Math.abs(ref - ref1) + 4 * EPS_FORM * area + m.error;
+    r.liste.push({ x, z, ref, V: m.volume, dev, bound, rand: m.rand });
+    if (dev > bound) r.bohrungUeber++;
+    r.bohrungMax = Math.max(r.bohrungMax, dev);
   }
   return r;
 }
