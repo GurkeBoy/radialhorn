@@ -40,7 +40,8 @@ export function itCases(names) {
     it(name, async () => {
       const d = design(CASES[name]);
       expect(brepUncovered(d)).toEqual([]);
-      const f = await check(await build(d), d, true);
+      const built = await build(d), f = await check(built, d, true);
+      expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
       expect(f.over).toEqual([]);
       expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s

@@ -45,7 +45,8 @@ export function filletClothoidForm(d) {
 /**
  * Körper des Radialhorns in App-Koordinaten: mit Wand (d.wall > 0) die Schale, sonst das Luftvolumen.
  * @param d     brepInput(exportDesign(…)): s, rt, wall, hMouth, curve, hypexT, fillet
- * @param opts  { airOnly }: nur die Luft (für die gerundeten Kanten, kanten.js: der Außenkörper kommt von dort)
+ * @param opts  { airOnly }: nur die Luft (für die gerundeten Kanten, kanten.js: der Außenkörper kommt von dort); { deckOnly }: nur deck,
+ *   ohne Luft und Körper (für die Wandrippen auf der genähten Schale, morph.js)
  * @returns {{ body, log, air, deck? }}  deck mit Wand: Bausteine für die Wandrippen (wandrippen.js)
  */
 export function buildRadial(kit, d, opts = {}) {
@@ -141,10 +142,10 @@ export function buildRadial(kit, d, opts = {}) {
   }).reduce((x, y) => fuse(x, y)));
   // hinter dem Mundbogen steigt die Verlängerung des Seitenprofils weiter an; die Luft endet dort auf Mundhöhe, sonst schneidet sie den
   // Deckel über dem Stück Seitenwand an, das an den Ecken über den Mundbogen hinausreicht. Im Horn ist die Höhe ohnehin ≤ hMouth/2.
-  const air = common(common(upright(planAir), heightBody([sideAir])), box(-B, -hMouth / 2, -B, B, hMouth / 2, B));
+  const air = opts.deckOnly ? null : common(common(upright(planAir), heightBody([sideAir])), box(-B, -hMouth / 2, -B, B, hMouth / 2, B));
   if (!(t > 0)) return { body: common(air, upright(planToArc)), log };
   // Lamellen: aus der Luft genommen (auch für die Öffnung des Throat-Flanschs, durch die sie laufen)
-  const channel = d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
+  const channel = !air ? null : d.vanes?.ok ? vanePlanFaces(kit, d, log).reduce((a, face) => cut(a, upright(face)), air) : air;
   if (opts.airOnly) return { log, air: () => channel };
 
   // ── Außenkörper. Wandbänder einseitig nach außen (ein zweiseitiges Band ragte mit seiner Innenhälfte zwischen Mundbogen und Wandende als
@@ -177,13 +178,15 @@ export function buildRadial(kit, d, opts = {}) {
   const outer2d = offsetSmooth(top, t, log.versatz, fillet ? new Set() : new Set([0]), top.map(e => e === rise.edge ? sideForm : bendFit && e === bendFit.edge ? fc : null));
   const [e0, e1] = [outer2d.start, outer2d.end];
   const sideOuter = [toSide(faceOfAny([segment([-e0[0], e0[1]], e0), ...outer2d.edges, segment(e1, [-e1[0], e1[1]]), ...outer2d.edges.map(mir)]))];
+  // deck: für die Wandrippen (wandrippen.js) – Draufsicht außen, Höhenkörper außen und Höhenkörper zu einem Zug im Seitenriss (u, z) von a0
+  // nach a1 (rechte Hälfte, gespiegelt geschlossen)
+  const deck = {
+    plan: planFace, outerHeight: () => heightBody(sideOuter),
+    heightOf: (edges, a0, a1) => heightBody([toSide(faceOfAny([segment([-a0[0], a0[1]], a0), ...edges, segment(a1, [-a1[0], a1[1]]), ...edges.map(mir)]))]),
+  };
+  if (opts.deckOnly) return { log, deck };
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));
   log.mundabschluss = { aufS: Er.isS ?? false };
   // air: Luft auch hinter dem Throat (Öffnung des Throat-Flanschs, flansch.js)
-  // deck: für die Wandrippen (wandrippen.js) – Draufsicht außen, Höhenkörper außen und Höhenkörper zu einem Zug im Seitenriss (u, z) von a0
-  // nach a1 (rechte Hälfte, gespiegelt geschlossen)
-  return { body: cut(outer, channel), log, air: () => channel, deck: {
-    plan: planFace, outerHeight: () => heightBody(sideOuter),
-    heightOf: (edges, a0, a1) => heightBody([toSide(faceOfAny([segment([-a0[0], a0[1]], a0), ...edges, segment(a1, [-a1[0], a1[1]]), ...edges.map(mir)]))]),
-  } };
+  return { body: cut(outer, channel), log, air: () => channel, deck };
 }

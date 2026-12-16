@@ -25,7 +25,7 @@
  */
 import { hasTraktrix, hasClothoid, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
 import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
-import { sideProfile } from "./radial.js";
+import { sideProfile, buildRadial } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 
 function bisect(g, lo, hi, what) {
@@ -364,5 +364,8 @@ export function buildRadialSewnShell(kit, d) {
       S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
     return S.solidOf(af.flatMap(f => S.fourQuarters(f)));
   };
-  return { body, air: () => (air ??= airOf()), log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: sp.outSecs.length }, w: sp.w } } };
+  // deck für die Wandrippen: Draufsicht und Höhenkörper außen aus radial.js (ohne dessen Schale) – die Rippen kreuzen den Deckel quer oder
+  // liegen mit ihrer Unterseite in der Wand (wandrippen.js), keine Fläche fällt mit der genähten Außenwand zusammen
+  let deck = null;
+  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= buildRadial(kit, d, { deckOnly: true }).deck); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: sp.outSecs.length }, w: sp.w } } };
 }
