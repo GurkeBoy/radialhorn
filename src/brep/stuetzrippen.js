@@ -12,7 +12,9 @@
  * auch seitlich, wo die Wand an gerundeten Ecken zurückweicht (dort um weniger als die halbe Rippendicke, solange die Ecke nicht spitzer
  * als 90° ist; die Wandstärke ist mehr). Einbettung, seitliche Wandmessung und Überlapp der App entfallen. Innerhalb der Außenwand liegt
  * unterhalb der Spitze und bis zur Höhe des Vielecks nur Wand oder Luft, solange die Wand mit der Höhe nach außen läuft (alle Bauformen).
- * Bis zur Achse verlängert, endete die Schräge bei steiler Wand über dem Mund (rechteckig: z 354 bei 300 Länge, ein zweiter Körper).
+ * Bis zur Achse verlängert, endete die Schräge bei steiler Wand über dem Mund (rechteckig: z 354 bei 300 Länge, ein zweiter Körper). Die
+ * Wandstärke zählt entlang der Schräge (bis 2026-12-16 waagerecht: bei fast achsparalleler Schräge – Radialhorn, Länge 200 – endete das
+ * Vieleck bei z 1243 hinter dem Mund; nur die weit über das Horn reichende Luft aus radial.js schnitt das weg, die genähte nicht).
  *
  * Verjüngung (ribs.end): Dicke affin in (ρ, z) wie die App (taperOf), voll an der Ecke Wand ↔ Platte R, Endbreiten an E und an der
  * Spitze T – die Seiten sind Ebenen, die Rippe entsteht als voller Strang, von dem außerhalb der Seitenebenen abgeschnitten wird.
@@ -99,7 +101,9 @@ export function ribPlan(kit, shell, fl, wall) {
       lo = z;
     }
     const T = [reach(zT), zT], E = [rEnd, th], R = [r0, th];
-    out.push({ phi, E, T, R, zb, w, inner: Math.max(0, T[0] - wall), taper: tapered ? taperOf(R, E, T, w, wRim, wTip) : null });
+    // um die Wandstärke entlang der Schräge über T hinaus (waagerechter Anteil)
+    const inner = Math.max(0, T[0] - wall * (E[0] - T[0]) / Math.hypot(E[0] - T[0], T[1] - E[1]));
+    out.push({ phi, E, T, R, zb, w, inner, taper: tapered ? taperOf(R, E, T, w, wRim, wTip) : null });
   }
   return out;
 }

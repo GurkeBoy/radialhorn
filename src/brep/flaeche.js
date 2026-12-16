@@ -120,7 +120,7 @@ export function createSurfaces(kit) {
   /**
    * Strahlen A → B durch den Körper, alle in einem Boolean (je Strahl einer hielte jedes Mal Zwischendaten im wasm-Speicher fest:
    * gemessen ≈ 40 MB je Strahl). Ergebnis je Strahl: Abschnitte im Körper als [s0, s1] in mm ab A. Zuordnung der Ergebniskanten über
-   * den Abstand ihrer Mitte zur Geraden (die Strahlen liegen auf verschiedenen Geraden; 1·10⁻⁶ mm ist Rundung).
+   * den Abstand ihrer Mitte zur Strecke des Strahls (1·10⁻⁶ mm ist Rundung).
    */
   function rayHitsMany(body, all) {
     // gleiche Strahlen (Symmetrieebenen: zwei Viertel liefern dieselbe Gerade) nur einmal schneiden
@@ -139,7 +139,9 @@ export function createSurfaces(kit) {
     for (const x of parts(op.Shape(), "TopAbs_EDGE")) {
       const ad = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(x)), ends = [ad.FirstParameter(), ad.LastParameter()].map(u => xyz(ad.Value(u)));
       const mid = [0, 1, 2].map(k => (ends[0][k] + ends[1][k]) / 2);
-      const off = l => { const v = [0, 1, 2].map(k => mid[k] - l.A[k]), s = v[0] * l.d[0] + v[1] * l.d[1] + v[2] * l.d[2]; return Math.hypot(v[0] - s * l.d[0], v[1] - s * l.d[1], v[2] - s * l.d[2]); };
+      // Abstand der Mitte zur Strecke (nicht zur Geraden: Strahlen auf derselben Geraden, z. B. zu gegenüberliegenden Rippen, bekämen sonst je
+      // nach Rundung die Stücke des anderen – gemessen 2026-12-16, Stützrippen unter 45° und 225°)
+      const off = l => { const v = [0, 1, 2].map(k => mid[k] - l.A[k]), s = Math.max(0, Math.min(l.len, v[0] * l.d[0] + v[1] * l.d[1] + v[2] * l.d[2])); return Math.hypot(v[0] - s * l.d[0], v[1] - s * l.d[1], v[2] - s * l.d[2]); };
       let k = -1;
       lines.forEach((l, i) => { const o = off(l); if (o < 1e-6 && (k < 0 || o < off(lines[k]))) k = i; });
       if (k < 0) throw new Error("Strahlprüfung: Ergebniskante gehört zu keinem Strahl");

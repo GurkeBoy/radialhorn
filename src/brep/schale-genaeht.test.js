@@ -22,8 +22,8 @@ describe("Schale genäht", () => {
 
   // dicke Wand: Höhenlinien der Außenseite reichen hinter den Fokus (25) bzw. die Höhenkoordinate wächst entlang der Wand nicht mehr (30, 40);
   // der Export nimmt dann radial.js (sewnShellCovered)
-  it("nicht abgedeckt: Throat-Flansch, Lamellen, gerundete Kanten, runder Throat, Mund unter einem Winkel, Wand 25 und 40", () => {
-    for (const p of [{ flangeOn: true }, { vanesOn: true, vaneStart: 0 }, { edgeOn: true, edgeR: 15 }, { morphOn: true }, { rimMode: "angle", rimAngle: 30 }, { wandstaerke: 25 }, { wandstaerke: 40 }])
+  it("nicht abgedeckt: Lamellen, gerundete Kanten, runder Throat, Mund unter einem Winkel, Wand 25 und 40", () => {
+    for (const p of [{ vanesOn: true, vaneStart: 0 }, { edgeOn: true, edgeR: 15 }, { morphOn: true }, { rimMode: "angle", rimAngle: 30 }, { wandstaerke: 25 }, { wandstaerke: 40 }])
       expect(() => shellPlan(design(p))).toThrow();
   });
 });

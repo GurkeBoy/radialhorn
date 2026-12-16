@@ -20,6 +20,10 @@ const CASES = {
   "Verrundung im Seitenriss": { filletOn: true },
   "Klothoide 150": { clothoidOn: true, clothoidLength: 150 },
   "Wand 20": { wandstaerke: 20 },
+  // mit Throat-Flansch: Volumen und Bohrungen gegen die Schale allein entfallen (die Platte ist kein Teil der Integrale); Flansch und Rippen
+  // prüft formCheck (flangeCheck, ribCheck)
+  "Throat-Flansch, Randrundung 4": { flangeOn: true, roundOn: true, roundR: 4 },
+  "Throat-Flansch mit Stützrippen": { flangeOn: true, ribsOn: true },
 };
 
 /** Ein it je genanntem Fall (je Fall eine frische OpenCascade-Instanz, quer-helfer.js). */
@@ -38,6 +42,7 @@ export function itCases(names) {
       expect(back.solids).toBe(1);
       expect(kit.sameVolume(r, back)).toBe(true);
       expect(formCheck(kit, d, b, true).over).toEqual([]);
+      if (d.flange) return;
       const c = sewnShellCheck(kit, d, b.body, true);
       expect(c.volumen).toBeLessThanOrEqual(c.volumenGrenze);
       expect(c.bohrungen).toBeGreaterThan(0);

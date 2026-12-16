@@ -225,7 +225,6 @@ export function shellPlan(d) {
   if (!(t > 0)) throw new Error("Schale genäht: ohne Wand");
   if (d.morph?.r > 0) throw new Error("Schale genäht: runder Throat noch nicht abgedeckt");
   if (d.vanes?.ok) throw new Error("Schale genäht: Lamellen nicht abgedeckt");
-  if (d.flange) throw new Error("Schale genäht: Throat-Flansch nicht abgedeckt");
   if (d.edgeR > 0) throw new Error("Schale genäht: gerundete Längskanten nicht abgedeckt");
   const p = morphPlan(d, { shell: true }), { s, rt, hMouth, fillet } = d, { pieces, zF, kStraight, hp, flatEnd } = p;
   const cap = hMouth / 2 + t, z1 = s.zApex, arcR = s.arcR, K = pieces.length;
@@ -350,5 +349,20 @@ export function buildRadialSewnShell(kit, d) {
   faces.push(S.ruledFace(isoU(I.DK[lastI], 1), capArc));
   faces.push(S.capOf([isoU(I.SD[lastI], 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
   const body = S.solidOf(faces.flatMap(f => S.fourQuarters(f)));
-  return { body, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: sp.outSecs.length }, w: sp.w } } };
+  // Luft aus denselben Innenflächen (Öffnung des Throat-Flanschs, Stützrippen): Seitenwand, Deckelstreifen, ebener Deckel wie die Schale;
+  // vor dem Throat um 1 mm gerade verlängert (die Wand beginnt dort parallel zur Achse: Traktrix), damit sie die Platte ganz durchsetzt; am
+  // Mund die senkrechte Fläche über dem Mundbogen (Deckel dort auf hMouth/2)
+  let air = null;
+  const airOf = () => {
+    const Pt = sp.P0, z0 = -1;
+    const arc0 = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, 0, zF + sp.arcR]),
+      P3([sp.arcR * Math.sin(phiM / 2), 0, zF + sp.arcR * Math.cos(phiM / 2)]), P3([sp.M[0], 0, sp.M[1]])).Value()).Edge();
+    const af = [...[...I.SD, ...I.DK, ...I.FL].map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]),
+      S.capOf([seg([Pt[0], 0, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], 0, 0])]),
+      S.capOf([seg([0, rt, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, rt, 0])]),
+      S.capOf([seg([0, 0, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, 0, z0])]),
+      S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
+    return S.solidOf(af.flatMap(f => S.fourQuarters(f)));
+  };
+  return { body, air: () => (air ??= airOf()), log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: sp.outSecs.length }, w: sp.w } } };
 }
