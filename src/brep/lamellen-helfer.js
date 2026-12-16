@@ -53,6 +53,9 @@ export function itCases(names) {
       expect(f.over).toEqual([]);
       expect(f.r.lamellenStrahlen).toBeGreaterThan(0);
       expect(f.r.durchgehend).toBeGreaterThan(0);
-    }, 600000);
+      // Mund senkrecht zur Wand: genähte Schale (export.js, sewnShellCovered; Mund unter Winkel deckt shellPlan nicht ab → radial.js)
+      expect(b.log.schaleGenaeht !== undefined).toBe(CASES[name].rimMode !== "angle");
+      // Zeitgrenze nur gegen Hängen: gestaffelt allein 324 s, mit allen OCC-Dateien parallel 613 s (2026-12-16)
+    }, 1800000);
   }
 }

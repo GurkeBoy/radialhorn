@@ -54,14 +54,14 @@ function morphCovered(d) {
 
 /**
  * Schale des Radialhorns genäht statt mit Booleans (morph.js, buildRadialSewnShell): scharf, mit Throat-Flansch und Stützrippen (Luft aus
- * denselben Innenflächen) und Wandrippen (Draufsicht und Höhenkörper außen aus radial.js, ohne dessen Schale), ohne Lamellen und gerundete
+ * denselben Innenflächen), Wandrippen (Draufsicht und Höhenkörper außen aus radial.js, ohne dessen Schale) und Lamellen, ohne gerundete
  * Kanten (die bauen auf Außenkörper und Luft aus radial.js auf). Grund: an der Kante Seitenwand/Deckel der mit Booleans gebauten Schale
  * scheitern in OpenCascade Bohrungen, und ihr Volumen weicht um 5·10⁻⁶ von der Formel ab (entscheidungen.md, 2026-12-15). Was
  * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung, …), wirft dort – dann radial.js.
  */
 function sewnShellCovered(d) {
   const s = d.s;
-  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.morph?.r > 0 || d.vanes?.ok || d.edgeR > 0) return false;
+  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.morph?.r > 0 || d.edgeR > 0) return false;
   try { shellPlan(d); return true; } catch { return false; }
 }
 

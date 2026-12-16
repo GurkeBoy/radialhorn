@@ -122,6 +122,20 @@ export function createSurfaces(kit) {
    * gemessen ≈ 40 MB je Strahl). Ergebnis je Strahl: Abschnitte im Körper als [s0, s1] in mm ab A. Zuordnung der Ergebniskanten über
    * den Abstand ihrer Mitte zur Strecke des Strahls (1·10⁻⁶ mm ist Rundung).
    */
+  /**
+   * Kreuzen sich zwei Strecken so, dass eine die andere teilt (nicht parallel, kürzester Abstand < 1·10⁻⁶ mm, der Punkt auf beiden und im
+   * Inneren mindestens einer)? Fächer aus einem gemeinsamen Anfangspunkt (Morph-, Kantenprüfung) teilen einander nicht; Parallele nicht.
+   */
+  function crosses(a, b) {
+    const n = [a.d[1] * b.d[2] - a.d[2] * b.d[1], a.d[2] * b.d[0] - a.d[0] * b.d[2], a.d[0] * b.d[1] - a.d[1] * b.d[0]], nn = Math.hypot(...n);
+    if (nn < 1e-12) return false;
+    const w = [0, 1, 2].map(k => b.A[k] - a.A[k]), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    if (Math.abs(dot(w, n)) / nn > 1e-6) return false;
+    // Parameter des Schnittpunkts auf beiden Geraden (in der gemeinsamen Ebene)
+    const c = dot(a.d, b.d), wa = dot(w, a.d), wb = dot(w, b.d), den = 1 - c * c, sa = (wa - c * wb) / den, sb = (c * wa - wb) / den;
+    const on = (t, l) => t > -1e-9 * l && t < l * (1 + 1e-9), inner = (t, l) => t > 1e-9 * l && t < l * (1 - 1e-9);
+    return on(sa, a.len) && on(sb, b.len) && (inner(sa, a.len) || inner(sb, b.len));
+  }
   function rayHitsMany(body, all) {
     // gleiche Strahlen (Symmetrieebenen: zwei Viertel liefern dieselbe Gerade) nur einmal schneiden
     const key = ([A, B]) => [...A, ...B].map(x => Math.round(x * 1e9) + 0).join(","), index = new Map(), rays = [];
@@ -131,6 +145,9 @@ export function createSurfaces(kit) {
   }
   function rayHitsDistinct(body, rays) {
     const lines = rays.map(([A, B]) => { const len = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]); return { A, d: [0, 1, 2].map(k => (B[k] - A[k]) / len), len }; });
+    // Strahlen dürfen sich nicht kreuzen: im Boolean teilen sie einander, die Stücke landen beim falschen Strahl (gemessen 2026-12-16,
+    // Lamellenprüfung: senkrechter und Querstrahl durch denselben Punkt der Mittellinie – alle Strahlen „trafen 0 Stücke“)
+    lines.forEach((a, i) => { for (let j = i + 1; j < lines.length; j++) if (crosses(a, lines[j])) throw new Error(`Strahlprüfung: Strahlen ${i} und ${j} kreuzen sich`); });
     const builder = new oc.TopoDS_Builder(), comp = new oc.TopoDS_Compound();
     builder.MakeCompound(comp);
     for (const [A, B] of rays) builder.Add(comp, new oc.BRepBuilderAPI_MakeEdge(P3(A), P3(B)).Edge());

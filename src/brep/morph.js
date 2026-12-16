@@ -27,6 +27,7 @@ import { hasTraktrix, hasClothoid, flareStart, cornerRadius, makeProfile } from 
 import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
 import { sideProfile, buildRadial } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
+import { vanePlanFaces } from "./lamellen.js";
 
 function bisect(g, lo, hi, what) {
   let glo = g(lo);
@@ -224,7 +225,6 @@ export function shellPlan(d) {
   const t = d.wall;
   if (!(t > 0)) throw new Error("Schale genäht: ohne Wand");
   if (d.morph?.r > 0) throw new Error("Schale genäht: runder Throat noch nicht abgedeckt");
-  if (d.vanes?.ok) throw new Error("Schale genäht: Lamellen nicht abgedeckt");
   if (d.edgeR > 0) throw new Error("Schale genäht: gerundete Längskanten nicht abgedeckt");
   const p = morphPlan(d, { shell: true }), { s, rt, hMouth, fillet } = d, { pieces, zF, kStraight, hp, flatEnd } = p;
   const cap = hMouth / 2 + t, z1 = s.zApex, arcR = s.arcR, K = pieces.length;
@@ -348,7 +348,7 @@ export function buildRadialSewnShell(kit, d) {
   // Mund: Stirn auf dem Mundbogen (innen hMouth/2 → cap), Stirn der Seitenwand (eben durch M und E)
   faces.push(S.ruledFace(isoU(I.DK[lastI], 1), capArc));
   faces.push(S.capOf([isoU(I.SD[lastI], 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
-  const body = S.solidOf(faces.flatMap(f => S.fourQuarters(f)));
+  let body = S.solidOf(faces.flatMap(f => S.fourQuarters(f)));
   // Luft aus denselben Innenflächen (Öffnung des Throat-Flanschs, Stützrippen): Seitenwand, Deckelstreifen, ebener Deckel wie die Schale;
   // vor dem Throat um 1 mm gerade verlängert (die Wand beginnt dort parallel zur Achse: Traktrix), damit sie die Platte ganz durchsetzt; am
   // Mund die senkrechte Fläche über dem Mundbogen (Deckel dort auf hMouth/2)
@@ -364,6 +364,19 @@ export function buildRadialSewnShell(kit, d) {
       S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
     return S.solidOf(af.flatMap(f => S.fourQuarters(f)));
   };
+  // Lamellen (lamellen.js): Grundriss senkrecht hochgezogen, mit der Luft geschnitten – Ober- und Unterseite sind so die Innenflächen
+  // selbst, die Seiten kreuzen den Deckel nicht; ab der Throat-Ebene an die Schale. Die Luft für Flansch und Wandrippen ist dann der Kanal
+  // ohne die Lamellen (wie radial.js), damit die Lamellen durch die Öffnung des Throat-Flanschs laufen.
+  if (d.vanes?.ok) {
+    const B = 1e5, upright = face => {
+      const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, -B, 0));
+      return new oc.BRepPrimAPI_MakePrism(new oc.BRepBuilderAPI_Transform(face, tr, true, false).Shape(), new oc.gp_Vec(0, 2 * B, 0), false, true).Shape();
+    };
+    const tools = vanePlanFaces(kit, d, log).map(upright), raw = airOf();
+    const front = new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-B, -B, 0), new oc.gp_Pnt(B, B, B)).Shape();
+    for (const tool of tools) body = kit.fuse(body, kit.common(kit.common(tool, raw), front));
+    air = tools.reduce((a, tool) => kit.cut(a, tool), raw);
+  }
   // deck für die Wandrippen: Draufsicht und Höhenkörper außen aus radial.js (ohne dessen Schale) – die Rippen kreuzen den Deckel quer oder
   // liegen mit ihrer Unterseite in der Wand (wandrippen.js), keine Fläche fällt mit der genähten Außenwand zusammen
   let deck = null;

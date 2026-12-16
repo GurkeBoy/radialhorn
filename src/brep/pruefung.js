@@ -587,6 +587,10 @@ export function vaneCheck(kit, d, body, dense = true) {
   const one = (segs, what) => { if (segs.length !== 1) throw new Error(`Lamellenprüfung: ${what} trifft ${segs.length} Stücke`); return segs[0]; };
   const hIn = ([x, z]) => { const rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x); return Math.min(hp(zF + rr), hMouth / 2); };
   const gap = MIN_CHANNEL * 0.4;   // so weit reicht der Strahl über die Seitenflächen hinaus: kleiner als der halbe engste Kanal
+  // Strahlen gebündelt (shoot): je Strahl ein eigener Boolean ließ im wasm-Speicher Zwischendaten liegen – an der genähten Schale mit
+  // Lamellen (133 Flächen) nach 163 Strahlen Absturz (memory access out of bounds, gemessen 2026-12-16). Drei Bündel: Quer- und senkrechter
+  // Strahl kreuzen sich auf der Mittellinie, in einem Boolean teilten sie einander (rayHitsMany lehnt das ab)
+  const quer = [], senk = [], stirn = [];
   vanes.forEach((q, i) => {
     // Stellen entlang der Lamelle (Bogenlänge), dazu die Mitte jeder Spitze
     const fr = pick(dense, [0.05, 0.2, 0.4, 0.6, 0.8, 0.95], [0.15, 0.5]);   // dünn: eine Stelle im Eingang (gekrümmt), eine in der Mitte
@@ -596,22 +600,29 @@ export function vaneCheck(kit, d, body, dense = true) {
       if (P[1] < 1) continue;
       for (const hf of pick(dense, [0, 0.45, -0.45], [0])) {
         const h = hf * h0, A = [P[0] - (w / 2 + gap) * n[0], h, P[1] - (w / 2 + gap) * n[1]], Bq = [P[0] + (w / 2 + gap) * n[0], h, P[1] + (w / 2 + gap) * n[1]];
-        const [s0, s1] = one(along3(kit, body, A, Bq), `Querstrahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}, h ${h.toFixed(1)}`);
-        const dev = Math.max(Math.abs(s0 - gap), Math.abs(s1 - gap - w));
-        r.lamellenStrahlen++; r.dicke = Math.max(r.dicke, dev);
+        quer.push({ ray: [A, Bq], take: segs => {
+          const [s0, s1] = one(segs, `Querstrahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}, h ${h.toFixed(1)}`);
+          r.lamellenStrahlen++; r.dicke = Math.max(r.dicke, Math.abs(s0 - gap), Math.abs(s1 - gap - w));
+        } });
       }
-      const [lo, hi] = one(hits(kit, body, [P[0], -B, P[1]], [P[0], B, P[1]], 1), `senkrechter Strahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}`);
-      if (!(lo < -h0 && hi > h0)) throw new Error(`Lamellenprüfung: Lamelle ${i + 1} bei σ ${sg.toFixed(1)} reicht nicht von Boden bis Deckel`);
-      r.lamellenStrahlen++; r.durchgehend++;
+      const ray = [[P[0], -B, P[1]], [P[0], B, P[1]]];
+      senk.push({ ray, take: segs => {
+        const [lo, hi] = one(onAxis(ray, 1, segs), `senkrechter Strahl Lamelle ${i + 1}, σ ${sg.toFixed(1)}`);
+        if (!(lo < -h0 && hi > h0)) throw new Error(`Lamellenprüfung: Lamelle ${i + 1} bei σ ${sg.toFixed(1)} reicht nicht von Boden bis Deckel`);
+        r.lamellenStrahlen++; r.durchgehend++;
+      } });
     }
     // Stirnen: von 1 mm innen entlang der Tangente nach außen (h = 0)
     const ends = [[q.start, q.ext > 0 ? q.t0 : q.tg(q.zS), -1], [q.C(q.zE), q.tg(q.zE), 1]];
     for (const [E, t, sd] of ends) {
       const A = [E[0] - sd * t[0], 0, E[1] - sd * t[1]], Bq = [E[0] + sd * 5 * t[0], 0, E[1] + sd * 5 * t[1]];
-      const [, s1] = one(along3(kit, body, A, Bq), `Stirnstrahl Lamelle ${i + 1} ${sd < 0 ? "Beginn" : "Ende"}`);
-      r.lamellenStrahlen++; r.stirn = Math.max(r.stirn, Math.abs(s1 - 1));
+      stirn.push({ ray: [A, Bq], take: segs => {
+        const [, s1] = one(segs, `Stirnstrahl Lamelle ${i + 1} ${sd < 0 ? "Beginn" : "Ende"}`);
+        r.lamellenStrahlen++; r.stirn = Math.max(r.stirn, Math.abs(s1 - 1));
+      } });
     }
   });
+  for (const rays of [quer, senk, stirn]) shoot(kit, body, rays);
   return r;
 }
 
