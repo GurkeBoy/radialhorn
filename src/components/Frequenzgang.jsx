@@ -22,8 +22,9 @@ const fmtHz = f => f >= 1000 ? `${+(f / 1000).toFixed(f >= 10000 ? 1 : 2)}k` : f
  * @param showPhase  Phase des Schalldrucks einblenden
  * @param placeholder  Treiberdaten sind der Platzhalter
  * @param band       Unsicherheitsband um den SPL zeigen (uncertainty.js)
+ * @param reference  { label: "A"|"B", result } der inaktiven A/B-Variante als gestrichelte Vergleichskurve oder null
  */
-export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, computed, pending, showPhase, placeholder, band }) {
+export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, computed, pending, showPhase, placeholder, band, reference = null }) {
   const tr = useT();
   const ref = useRef(null);
   const { w: VW, h: VH } = useSize(ref);
@@ -33,6 +34,8 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
 
   const { f, spl, phase, zel } = result;
   const zMag = zel.map(abs);
+  const refSpl = reference?.result?.f?.length === f.length ? reference.result.spl : null;
+  const refZMag = reference?.result?.zel?.length === f.length ? reference.result.zel.map(abs) : null;
   const ml = 44, mr = showPhase ? 40 : 14, mt = 34, mb = 22, gap = 26;
   const pw = VW - ml - mr, plotH = VH - mt - mb - gap;
   const hSpl = plotH * 0.6, hImp = plotH - hSpl;
@@ -43,10 +46,10 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
 
   const spread = band ? uncertaintyBand(computed, f) : null;
   const upper = spread ? spl.map((v, i) => v + (spread[i]?.worst ?? 0)) : spl;   // das Band soll oben nicht abgeschnitten werden
-  const splTop = Math.ceil(Math.max(...upper) / 5) * 5, splBot = splTop - SPL_SPAN;
+  const splTop = Math.ceil(Math.max(...upper, ...(refSpl ?? [])) / 5) * 5, splBot = splTop - SPL_SPAN;
   const gySpl = v => ySpl0 + (splTop - Math.max(splBot, Math.min(splTop, v))) / SPL_SPAN * hSpl;
-  const zTicks = niceTicks(0, Math.max(...zMag), 4);
-  const zTop = Math.max(zTicks.at(-1) ?? 1, ...zMag);
+  const zTicks = niceTicks(0, Math.max(...zMag, ...(refZMag ?? [])), 4);
+  const zTop = Math.max(zTicks.at(-1) ?? 1, ...zMag, ...(refZMag ?? []));
   const gyImp = v => yImp0 + (1 - v / zTop) * hImp;
   const gyPh = v => ySpl0 + (180 - v) / 360 * hSpl;
 
@@ -105,6 +108,12 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <path d={svgPath(f.map((v, i) => [gx(v), gyPh(phase[i])]), 1)} fill="none" stroke={COLOR.phase} strokeWidth="0.9" strokeDasharray="3 2" />
           {[-180, -90, 0, 90, 180].map(v => <text key={v} x={ml + pw + 5} y={gyPh(v)} dominantBaseline="central" {...tickText} fill={COLOR.phase}>{v}°</text>)}
         </>}
+        {refSpl && <>
+          <path d={svgPath(f.map((v, i) => [gx(v), gySpl(refSpl[i])]), 1)} fill="none" stroke={COLOR.spl} strokeWidth="1.1" strokeDasharray="4 3" opacity="0.45" />
+          <text x={ml + pw - 6} y={ySpl0 + 12} textAnchor="end" {...tickText} fill={UI.muted}>
+            {tr("fr.refCurve", { slot: reference.label })}
+          </text>
+        </>}
         <path d={svgPath(f.map((v, i) => [gx(v), gySpl(spl[i])]), 1)} fill="none" stroke={COLOR.spl} strokeWidth="1.4" strokeLinejoin="round" />
         {frame(ySpl0, hSpl)}
 
@@ -116,6 +125,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <text x={ml - 5} y={gyImp(v)} textAnchor="end" dominantBaseline="central" {...tickText}>{v}</text>
         </g>)}
         <text x={ml - 5} y={yImp0 - 6} textAnchor="end" {...tickText} fill={COLOR.imp}>Ω</text>
+        {refZMag && <path d={svgPath(f.map((v, i) => [gx(v), gyImp(refZMag[i])]), 1)} fill="none" stroke={COLOR.imp} strokeWidth="1.0" strokeDasharray="4 3" opacity="0.45" />}
         <path d={svgPath(f.map((v, i) => [gx(v), gyImp(zMag[i])]), 1)} fill="none" stroke={COLOR.imp} strokeWidth="1.4" strokeLinejoin="round" />
         {frame(yImp0, hImp)}
 
@@ -133,6 +143,10 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <circle cx={gx(f[hover])} cy={gyImp(zMag[hover])} r="2.5" fill={COLOR.imp} />
           <text x={ml + pw} y={26} textAnchor="end" {...S.label} fill={UI.label}>
             {fmtHz(f[hover])} Hz · <tspan fill={COLOR.spl}>{spl[hover].toFixed(1)} dB</tspan>
+            {refSpl && (() => {
+              const d = spl[hover] - refSpl[hover];
+              return <tspan fill={UI.muted}> ({d >= 0 ? "+" : ""}{d.toFixed(1)} vs {reference.label})</tspan>;
+            })()}
             {spread?.[hover] && <tspan> (±{spread[hover].most.toFixed(1)} | ±{spread[hover].worst.toFixed(1)})</tspan>}
             {showPhase && <tspan fill={COLOR.phase}> · {phase[hover].toFixed(0)}°</tspan>}
             {" · "}<tspan fill={COLOR.imp}>{zMag[hover].toFixed(1)} Ω</tspan>

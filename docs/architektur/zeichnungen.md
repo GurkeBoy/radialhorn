@@ -4,7 +4,7 @@ Ausgelagert aus CLAUDE.md am 2026-12-10. Verlauf und Messungen: `docs/entscheidu
 
 ## Farbschema
 
-Alle Werte in `theme.js`: `UI` (Oberfläche, neutrales Grau ohne Blau-/Lila-Tint, Akzent Sandbeige `#d6cbb8`; Textstufen text/label/faint/muted mit Kontrast ≥ 4,3:1 auf `UI.card`, Texte ≥ 4,5:1) und `COLOR` (Zeichnungen, bewusst gedeckte Töne mit wenig Sättigung – grelle Farben waren unangenehm zu lesen: Traktrix Rosa, gerade Wand Grün, Mundbogen Sandbeige, Raumecke Orange, Übergänge Koralle, Wandstärke Gelb, Flansch Violett, Lamellen Fuchsia, Bemaßung Grau-Violett). Das PDF hat ein eigenes helles Schema in `export/pdf.js`.
+Alle Werte in `theme.js` über CSS-Custom-Properties (umschaltbar **Hell** = Braun/Technisches Zeichenbrett `#f6f5f1` / `#ebe9e3` mit Millimeter-Raster und **Dunkel** = warmes Graphit `#141413` / `#1a1917` mit Sandbeige `#d6cbb8` für aktive Controls) sowie 5 wählbare Industrie-Akzentfarben (`ACCENTS`: RAL 2002 `#c83e2b`, Petrol `#1a6b73`, Tannengrün, Stahlblau, Messing). `THEME_HEX` liefert die zugehörigen Hex-Werte für WebGL/three.js (3D-Ansicht mit **Material | Zonen**-Umschalter, zusammengeführten Schalen-Kantenlinien und 50-mm-Bodenraster). Das PDF-Datenblatt (`export/pdf.js`) übernimmt die gewählte Akzentfarbe.
 
 ## Bemaßungsregeln
 

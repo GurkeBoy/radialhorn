@@ -6,7 +6,7 @@ import { COLOR, DOT, FONT, S, raumDash, raumDashCenter } from "../theme.js";
 import { linspace } from "../utils.js";
 import { sideViewDims, dimsOverflow } from "../dim-layout.js";
 import { useSize, useZoomPan } from "../hooks.js";
-import { ZoomControls, ArrowMarker, ViewTitle } from "./ui.jsx";
+import { ZoomControls, ArrowMarker, ViewTitle, MillimeterGrid } from "./ui.jsx";
 import { Dim } from "./Dim.jsx";
 import { FlanschSchnitt } from "./FlanschSchnitt.jsx";
 import { WandSchnitt } from "./WandSchnitt.jsx";
@@ -74,6 +74,7 @@ export const Seitenriss = memo(function Seitenriss({ s, rt, dw, dh, L, hMouth, p
       <ZoomControls k={k} onReset={zoom.reset} />
       <svg width="100%" height="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block" }}>
         <defs><ArrowMarker id="arrV" /></defs>
+        <MillimeterGrid id="gridSide" scale={scale} originX={toX(0)} originY={toY(0)} />
 
         <line x1={toX(zLStart)} y1={toY(0)} x2={toX(s.zApex)} y2={toY(0)} stroke={COLOR.axis} strokeWidth="0.6" strokeDasharray="5 4" />
 

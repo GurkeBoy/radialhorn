@@ -8,7 +8,7 @@ import { vaneOutline } from "../vanes.js";
 import { wallRibOutlines } from "../wall-ribs.js";
 import { topViewDims, dimsOverflow, raumeckeEndX as cornerEndX, DIM_FIRST, DIM_STEP } from "../dim-layout.js";
 import { useSize, useZoomPan } from "../hooks.js";
-import { ZoomControls, ArrowMarker, ViewTitle } from "./ui.jsx";
+import { ZoomControls, ArrowMarker, ViewTitle, MillimeterGrid } from "./ui.jsx";
 import { Dim, DimAligned } from "./Dim.jsx";
 import { FlanschSchnitt } from "./FlanschSchnitt.jsx";
 import { WandSchnitt } from "./WandSchnitt.jsx";
@@ -128,6 +128,7 @@ export const Draufsicht = memo(function Draufsicht({ s, rt, dw, dh, L, showRaume
       <ZoomControls k={k} onReset={zoom.reset} />
       <svg width="100%" height="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block" }}>
         <defs><ArrowMarker id="arrH" /></defs>
+        <MillimeterGrid id="gridPlan" scale={scale} originX={toX(0)} originY={toY(0)} />
 
         <line x1={cx} y1={toY((showRaumecke ? s.hatTipZ : -dh) - 6)} x2={cx} y2={toY(zEnd) + 6} stroke={COLOR.axis} strokeWidth="0.6" strokeDasharray="5 4" />
 
