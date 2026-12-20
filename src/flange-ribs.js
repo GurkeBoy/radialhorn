@@ -349,9 +349,20 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     // eingebettete Innenkante (Tin, in der Wand: darüber läuft die Wand nach außen). Bis 2026-12 zielte die Schräge auf inner[K]
     // und traf die Außenwand 4–6 mm unter der eingestellten Länge (entscheidungen.md); so wie hier baut auch der STEP (stuetzrippen.js)
     const E = [rEnd, th], W = [reach[K], levels[K]];
-    const Tin = [inner[K][0], E[1] + (W[1] - E[1]) * (E[0] - inner[K][0]) / (E[0] - W[0])];
+    // Über der obersten Stufe folgt die Innenkante weiter der Außenwand in der Tiefe embed[K], bis die Schräge sie trifft (Tin). Bis
+    // 2026-12-18 ging sie dort senkrecht (ρ fest) bis zur Schräge – öffnet sich die Wand (Radialhorn, Seitenwand) und ist die Schräge fast
+    // achsparallel (Flanschrand nahe der Wand), lag dieses Stück weit oben im Luftkanal (Länge 150: bis z 187). Weicht die Wand nicht
+    // nach außen, trifft die Schräge die Tiefe embed[K] schon bei ρ = inner[K]: wie bisher.
+    const slopeAt = z => E[0] + (W[0] - E[0]) * (z - E[1]) / (W[1] - E[1]);
+    const zFix = E[1] + (W[1] - E[1]) * (E[0] - inner[K][0]) / (E[0] - W[0]);
+    const deepAt = z => { const rho = rayReach(sliceSegments(tris, z), c, s); return rho === null ? null : rho - embed[K]; };
+    const gap = z => { const r = deepAt(z); return r === null ? -1 : slopeAt(z) - Math.max(r, inner[K][0]); };
+    let zT = zFix;
+    if (gap(zFix) < 0) { let lo = W[1], hi = zFix; for (let it = 0; it < 50; it++) { const m = (lo + hi) / 2; gap(m) > 0 ? (lo = m) : (hi = m); } zT = lo; }
+    const Tin = [slopeAt(zT), zT];
+    const above = Array.from({ length: 3 }, (_, j) => W[1] + (zT - W[1]) * (j + 1) / 4).map(z => [Math.max(deepAt(z) ?? inner[K][0], inner[K][0]), z]).filter(p => p[0] < slopeAt(p[1]));
     // gegen den Uhrzeigersinn: Ende unten, Ende oben (= Plattenfläche), Schräge bis Tin, Innenkante nach unten, Boden
-    const poly = [[rEnd, zb], E, Tin, ...inner.slice().reverse(), [inner[0][0], zb]];
+    const poly = [[rEnd, zb], E, Tin, ...above.slice().reverse(), ...inner.slice().reverse(), [inner[0][0], zb]];
     // Verjüngung: Dicke affin in (ρ, z) – voll an der Ecke Wand ↔ Platte (R), eigene Endbreiten am
     // Flanschrand (E) und an der Spitze auf der Wand (W); dazwischen linear
     const taper = tapered ? taperOf([reach[0], th], E, W, w, wRim, wTip) : null;
@@ -378,8 +389,10 @@ export function flangeRibs(surfaces, layout, nRim, wall, rimRound = 0) {
     const across = k => scale(k) * hw / 2 * (widthAt(k, 0) / 2 + widthAt(k, 1) + widthAt(k, 2) + widthAt(k, 3) + widthAt(k, 4) / 2);
     let wallOverlap = 0;
     for (let k = 0; k < K; k++) wallOverlap += (inner[k + 1][1] - inner[k][1]) * (across(k) + across(k + 1)) / 2;
-    // Dreieck über der obersten Stufe, ganz in der Wand: inner[K], W, Tin
-    wallOverlap += (ribWidth({ taper }, W, w) + ribWidth({ taper }, Tin, w)) / 2 * (W[0] - Tin[0]) * (Tin[1] - W[1]) / 2;
+    // Stück über der obersten Stufe, ganz in der Wand (Schräge außerhalb der Innenkante, beide in der Wand): inner[K], W, Tin, above
+    const cap = [inner[K], W, Tin, ...above.slice().reverse()];
+    const capArea = Math.abs(cap.reduce((a, p, j) => { const q = cap[(j + 1) % cap.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+    wallOverlap += (ribWidth({ taper }, W, w) + ribWidth({ taper }, Tin, w)) / 2 * capArea;
     const plateWidth = taper ? (ribWidth({ taper }, [inner[0][0], th], w) + ribWidth({ taper }, [rEnd, th], w)) / 2 : w;   // Dicke linear in ρ
     overlap += wallOverlap + plateWidth * (rEnd - inner[0][0]) * dPlate;
     shortest = Math.min(shortest, levels[K] - th);

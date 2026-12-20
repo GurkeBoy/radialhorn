@@ -19,6 +19,23 @@ export const signedVolume = meshVolume;
 export const openEdges = tris => edgeCheck(tris).open;
 
 /**
+ * Punkte eines Körpers im Luftkanal: jedes Dreieck auf einem Raster (n Teilungen je Seite) abgetastet, Punkt im Schnitt des Luftkörpers
+ * bei seiner Höhe z (gerade Strahl-Kreuzungen in x). Für Rippen, die nur in der Wand verankert sein dürfen.
+ * @returns {{ count, worst }}  worst: der Punkt mit dem größten z
+ */
+export function pointsInAir(surfaces, airSurfaces, n = 6) {
+  const air = surfaceTriangles(airSurfaces), slices = new Map();
+  const slice = z => { const k = z.toFixed(2); if (!slices.has(k)) slices.set(k, sliceSegments(air, +k)); return slices.get(k); };
+  const inside = (p, segs) => { let m = 0; for (const [a, b] of segs) if ((a[1] > p[1]) !== (b[1] > p[1]) && a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) > p[0]) m++; return m % 2 === 1; };
+  let count = 0, worst = null;
+  for (const [A, B, C] of surfaceTriangles(surfaces)) for (let i = 0; i <= n; i++) for (let j = 0; i + j <= n; j++) {
+    const a = i / n, b = j / n, p = [0, 1, 2].map(k => A[k] * (1 - a - b) + B[k] * a + C[k] * b);
+    if (inside(p, slice(p[2]))) { count++; if (!worst || p[2] > worst[2]) worst = p; }
+  }
+  return { count, worst };
+}
+
+/**
  * Punkte einer Stützrippe über der Höhe zMax (Plattendicke + Länge), die nicht in der Außenwand liegen: über der Spitze auf der Wand
  * läuft die Schräge noch ein Stück in die Wand (flange-ribs.js), sichtbar darf dort nichts sein. Wand je Höhe aus dem Schnitt der
  * Außenflächen, gemessen in der Rippenebene φ im seitlichen Abstand des Punkts.
