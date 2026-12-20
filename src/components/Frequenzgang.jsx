@@ -101,7 +101,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
           <path d={bandPath("most")} fill={COLOR.splMost} />
           <text x={ml + 5} y={ySpl0 + 11} {...tickText}>
             <title>{tr("fr.bandTitle", { n: UNCERTAINTY_HORNS })}</title>
-            {tr("fr.band")}
+            {tr("fr.bandLead")} <tspan fill={COLOR.splMost} stroke={COLOR.spl} strokeWidth="0.4" fontSize="11">■</tspan> {tr("fr.bandMost")}  <tspan fill={COLOR.splWorst} stroke={COLOR.spl} strokeWidth="0.4" fontSize="11">■</tspan> {tr("fr.bandWorst")}
           </text>
         </g>}
         {showPhase && <>
@@ -147,7 +147,7 @@ export const Frequenzgang = memo(function Frequenzgang({ result, fLimit, mouth, 
               const d = spl[hover] - refSpl[hover];
               return <tspan fill={UI.muted}> ({d >= 0 ? "+" : ""}{d.toFixed(1)} vs {reference.label})</tspan>;
             })()}
-            {spread?.[hover] && <tspan> (±{spread[hover].most.toFixed(1)} | ±{spread[hover].worst.toFixed(1)})</tspan>}
+            {spread?.[hover] && <tspan> ({tr("fr.bandHover", { most: spread[hover].most.toFixed(1), worst: spread[hover].worst.toFixed(1) })})</tspan>}
             {showPhase && <tspan fill={COLOR.phase}> · {phase[hover].toFixed(0)}°</tspan>}
             {" · "}<tspan fill={COLOR.imp}>{zMag[hover].toFixed(1)} Ω</tspan>
           </text>
