@@ -5,7 +5,7 @@
  * Je Fall wie der Export (brepStep): Bau und STEP in einer Instanz (buildStep), in einer frischen zurückgelesen gültig, ein Körper, Volumen
  * gleich, Prüfung gegen die Formel dicht am zurückgelesenen Körper (checkStep → formCheck mit wallRibCheck: Höhe über der Wand bzw. entlang
  * der Normalen, Breite bzw. Lage der Seitenflächen, Zylinder – Oberseite, Bohrungsboden, Radien –, nichts verloren; Grenzen EPS_FORM,
- * gekippte Seitenflächen 2·EPS_FORM).
+ * gekippte Seitenflächen 2·EPS_FORM; Seitenrippen mit flankRibCheck, Grenzen EPS_FORM).
  */
 import { it, expect } from "vitest";
 import initOC from "replicad-opencascadejs";
@@ -31,6 +31,29 @@ export const CASES = {
   "gekippt, Zylinder, Bauhöhe 120": { wallRibNormal: true, wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 120 },
   "gekippt, Verrundung im Seitenriss": { wallRibNormal: true, filletOn: true },
   "gekippt, Throat-Flansch mit Stützrippen": { wallRibNormal: true, flangeOn: true, ribsOn: true },
+  // Seitenrippen (seitenrippen.js)
+  "Seite: drei Längsrippen, eigene Querrippen, ohne Deckelrippen": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankCrossCount: 3 },
+  "Seite: Querrippen wie auf dem Deckel, eckig, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibCornerR: 0 },
+  "Ring: Querrippen über die Kante, Seitenlängsrippe": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
+  "Ring: nur oben": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibSide: "top" },
+  "Ring: mit Zylindern, drei Seitenlängsrippen": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankBossOn: true },
+  "Ring: eckig, mit Längsrippen auf dem Deckel": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibCornerR: 0, wallRibLongOn: true },
+  "Ring: nur Querrippen": { wallRibCrossOn: true, wallRibConnectOn: true },
+  "Seite: Zylinder an allen Kreuzungen": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankBossOn: true },
+  "Seite: Zylinder ohne Bohrung, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankBossOn: true, wallRibFlankBoreD: 0 },
+  "Seite: Rampen gerade an allen freien Enden": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true, wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true },
+  "Seite: Rampen Ellipse mit Zylindern, Querrampen gekürzt": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankBossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true, wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankLongRampShape: "ellipse", wallRibFlankCrossRampShape: "ellipse", wallRibFlankCrossRampStart: 60, wallRibFlankCrossRampEnd: 60 },
+  "Seite: Rampen Bogen kurz und lang, Längsrippe mitten": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 60, wallRibFlankLongEndMode: "z", wallRibFlankLongEnd: 250, wallRibFlankCrossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true, wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankLongRampShape: "round", wallRibFlankCrossRampShape: "round", wallRibFlankLongRampStart: 6, wallRibFlankLongRampEnd: 30, wallRibFlankCrossRampStart: 6, wallRibFlankCrossRampEnd: 30 },
+  // Rampen auf Deckel und Boden (wandrippen-rampen.js)
+  "Rampe: gerade an allen freien Enden, nur unten": { wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampEndOn: true, wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true },
+  "Rampe: Ellipse längs, Bogen quer kurz und lang, nur unten": { wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampEndOn: true, wallRibLongRampShape: "ellipse", wallRibCrossRampStartOn: true, wallRibCrossRampStart: 30, wallRibCrossRampEndOn: true, wallRibCrossRampEnd: 10, wallRibCrossRampShape: "round" },
+  "Rampe: Bogen am Mund, beide Seiten": { wallRibCrossOn: false, wallRibLongRampEndOn: true, wallRibLongRampEnd: 40, wallRibLongRampShape: "round" },
+  // Rampen bis in den Zylinder bzw. über eine Kreuzung mit Stoß zur Oberseite (wandrippen-rampen-zylinder.test.js): die Längsrampen am Ende
+  // reichen über das ganze Stück bis in die Zylinder der Querrippe; vorn über die Fokuslinie, L2 auf der Achse (Grat längs der Mitte)
+  "Rampe (Zylinder): senkrecht gerade": { wallRibSide: "bottom", wallRibCrossBossOn: true, wallRibLongRampEndOn: true, wallRibLongRampEnd: 879 },
+  "Rampe (Zylinder): gekippt Ellipse": { wallRibNormal: true, wallRibSide: "bottom", wallRibCrossBossOn: true, wallRibLongRampEndOn: true, wallRibLongRampEnd: 879, wallRibLongRampShape: "ellipse" },
+  "Rampe (Zylinder): senkrecht Ellipse über die Kreuzung, Verrundung": { filletOn: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 200, wallRibLongRampShape: "ellipse" },
+  "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
 
 /** Ein it je genanntem Fall: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
@@ -42,8 +65,9 @@ export function itCases(names) {
       expect(brepUncovered(d)).toEqual([]);
       const built = await build(d), f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
-      expect(f.over).toEqual([]);
-      expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
+      expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
+      if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
+      if (d.wallRibs.flank) expect(f.r.seiteStrahlen).toBeGreaterThan(0);
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
     }, 3600000);
   }

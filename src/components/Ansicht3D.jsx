@@ -5,11 +5,12 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { COLOR, FONT, UI } from "../theme.js";
+import { ACCENTS, COLOR, FONT, FONT_UI, THEME_HEX, UI, useAccent, useTheme } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
 import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
-const SECTION_COLOR = { traktrix: COLOR.trak, klothoide: COLOR.klo, linear: COLOR.horn, rim: COLOR.wand, flansch: COLOR.flansch, lamellen: COLOR.lamelle, wandrippen: COLOR.wandrippe };
+const SECTION_KEYS = ["traktrix", "klothoide", "linear", "rim", "flansch", "lamellen", "wandrippen"];
+const isAccentSection = section => section === "flansch" || section === "wandrippen" || section === "lamellen";
 
 /** Dreiecke bzw. Strecken [p, …] als BufferGeometry (Punkte [x, h, z]). */
 function bufferGeometry(items) {
@@ -20,38 +21,63 @@ function bufferGeometry(items) {
 
 /**
  * Alle Materialien der Szene: Horn je Sektion (Flächen, Gitter), Treiber, Raumecke, Konflikt-
- * Bohrungen. Einmal angelegt und für jedes neue Netz wiederverwendet – mit dem letzten Material
- * eines Typs gibt three.js auch dessen Shader frei, ein neues müsste ihn bei jedem Netz (beim
- * Ziehen also laufend) neu übersetzen. Freigegeben werden sie erst mit der Ansicht.
+ * Bohrungen. Einmal angelegt und für jedes neue Netz wiederverwendet; Farben werden bei Theme-
+ * oder Moduswechsel (Material | Zonen) direkt aktualisiert.
  */
-function sceneMaterials() {
+function sceneMaterials(pal, mode, accentHex) {
   return {
-    sections: Object.fromEntries(Object.entries(SECTION_COLOR).map(([section, color]) => [section, {
-      faces: new THREE.MeshStandardMaterial({
-        color, side: THREE.DoubleSide, roughness: 0.75, metalness: 0,
-        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
-      }),
-      grid: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }),
-    }])),
-    driver: new THREE.MeshStandardMaterial({ color: COLOR.driv, side: THREE.DoubleSide }),   // angeschnitten sieht man hinein
+    sections: Object.fromEntries(SECTION_KEYS.map(section => {
+      const col = mode === "material" ? (isAccentSection(section) ? accentHex : pal.hornMaterial) : pal.sections[section];
+      return [section, {
+        faces: new THREE.MeshStandardMaterial({
+          color: col, side: THREE.DoubleSide, roughness: mode === "material" ? 0.56 : 0.72, metalness: mode === "material" ? 0.08 : 0,
+          polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        }),
+        grid: new THREE.LineBasicMaterial({ color: pal.sections[section], transparent: true, opacity: 0.85 }),
+      }];
+    })),
+    driver: new THREE.MeshStandardMaterial({ color: pal.driver, roughness: 0.65, metalness: 0.1, side: THREE.DoubleSide }),
+    edge: new THREE.LineBasicMaterial({ color: pal.edge, transparent: true, opacity: 0.34 }),
     corner: new THREE.MeshStandardMaterial({
-      color: COLOR.raum, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false,
+      color: pal.corner, transparent: true, opacity: 0.10, side: THREE.DoubleSide, depthWrite: false,
     }),
-    conflict: new THREE.MeshBasicMaterial({ color: COLOR.konflikt, side: THREE.DoubleSide }),
-    conflictLine: new THREE.LineBasicMaterial({ color: COLOR.konflikt }),
+    conflict: new THREE.MeshBasicMaterial({ color: pal.konflikt, side: THREE.DoubleSide }),
+    conflictLine: new THREE.LineBasicMaterial({ color: pal.konflikt }),
   };
+}
+
+/** Materialfarben bei Wechsel zwischen Hell/Dunkel, Akzentfarbe oder Studio-Material/Zonen ohne Shader-Neubau aktualisieren. */
+function applyMaterialTheme(materials, pal, mode, accentHex) {
+  const matMode = mode === "material";
+  for (const section of SECTION_KEYS) {
+    const m = materials.sections[section];
+    m.faces.color.set(matMode ? (isAccentSection(section) ? accentHex : pal.hornMaterial) : pal.sections[section]);
+    m.faces.roughness = matMode ? 0.56 : 0.72;
+    m.faces.metalness = matMode ? 0.08 : 0;
+    m.grid.color.set(pal.sections[section]);
+  }
+  materials.driver.color.set(pal.driver);
+  materials.edge.color.set(pal.edge);
+  materials.corner.color.set(pal.corner);
+  materials.conflict.color.set(pal.konflikt);
+  materials.conflictLine.color.set(pal.konflikt);
 }
 
 function disposeMaterials({ sections, ...rest }) {
   for (const m of [...Object.values(sections).flatMap(Object.values), ...Object.values(rest)]) m.dispose();
 }
 
+const SHELL_SECTIONS = new Set(["traktrix", "klothoide", "linear", "rim"]);
+
 /**
  * Horn als Gruppe aus den Puffern des Workers: je Sektion Flächen und Gitterlinien (Kappen des
- * Luftvolumens werden nicht angefordert). materials: sceneMaterials.
+ * Luftvolumens werden nicht angefordert). Kantenlinien (EdgesGeometry) für die zusammenhängenden
+ * Horn-Sektionen gemeinsam bilden, damit an glatten Übergängen (Traktrix/Klothoide/Gerade) keine
+ * künstlichen Trennlinien entstehen.
  */
 function hornGroup(sections, materials) {
   const group = new THREE.Group();
+  const shellChunks = [];
   for (const { section, positions, normals, lines } of sections) {
     const faces = new THREE.BufferGeometry();
     faces.setAttribute("position", new THREE.BufferAttribute(positions, 3));
@@ -63,6 +89,25 @@ function hornGroup(sections, materials) {
     const gridMesh = new THREE.LineSegments(grid, materials.sections[section].grid);
     gridMesh.userData.kind = "grid";
     group.add(mesh, gridMesh);
+    if (SHELL_SECTIONS.has(section)) {
+      shellChunks.push(positions);
+    } else {
+      const edgeMesh = new THREE.LineSegments(new THREE.EdgesGeometry(faces, 28), materials.edge);
+      edgeMesh.userData.kind = "edges";
+      group.add(edgeMesh);
+    }
+  }
+  if (shellChunks.length) {
+    const total = shellChunks.reduce((n, a) => n + a.length, 0);
+    const merged = new Float32Array(total);
+    let offset = 0;
+    for (const a of shellChunks) { merged.set(a, offset); offset += a.length; }
+    const shellGeo = new THREE.BufferGeometry();
+    shellGeo.setAttribute("position", new THREE.BufferAttribute(merged, 3));
+    const shellEdges = new THREE.LineSegments(new THREE.EdgesGeometry(shellGeo, 28), materials.edge);
+    shellGeo.dispose();
+    shellEdges.userData.kind = "edges";
+    group.add(shellEdges);
   }
   return group;
 }
@@ -71,7 +116,7 @@ const GIZMO_SIZE = 96;   // Kantenlänge des Koordinatenkreuzes unten links [px]
 
 // Achsen wie in STL und STEP (export/stl.js: toCad): X = Breite, Y = Hornachse (zum Mund), Z = Höhe. Die Szene rechnet in [x, h, z],
 // CAD-X ist deshalb die Gegenrichtung der Szenen-x-Achse.
-const GIZMO_AXES = [["X", [-1, 0, 0], COLOR.achseX], ["Y", [0, 0, 1], COLOR.achseY], ["Z", [0, 1, 0], COLOR.achseZ]];
+const GIZMO_AXES = [["X", [-1, 0, 0], THEME_HEX.dark.axes.X], ["Y", [0, 0, 1], THEME_HEX.dark.axes.Y], ["Z", [0, 1, 0], THEME_HEX.dark.axes.Z]];
 
 /** Buchstabe als Bild, das immer zur Kamera zeigt. */
 function letterSprite(letter, color) {
@@ -166,6 +211,23 @@ function useMeshWorker(input) {
     st.timer = setTimeout(() => st.request({ input, quality: "fine" }), FINE_DELAY);
   }, [input]);
   return input ? sections : null;
+}
+
+/**
+ * Dezentes Bodenraster (50-mm-Teilung) unterhalb der tiefsten Stelle des Horns als räumlicher Maßstab.
+ */
+function floorGridGroup(s, top, pal) {
+  const zMin = Math.min(s.hatTipZ, 0), zMax = s.zApex;
+  const span = Math.max(zMax - zMin, 2 * (s.xMouth ?? 200), 2 * top, 300);
+  const size = Math.ceil((span * 2.2) / 100) * 100;
+  const divisions = Math.max(8, Math.round(size / 50));
+  const helper = new THREE.GridHelper(size, divisions, pal.gridCenter, pal.gridLine);
+  const mats = Array.isArray(helper.material) ? helper.material : [helper.material];
+  for (const m of mats) { m.transparent = true; m.opacity = 0.45; m.depthWrite = false; }
+  helper.position.set(0, -top - 0.5, (zMin + zMax) / 2);
+  const group = new THREE.Group();
+  group.add(helper);
+  return group;
 }
 
 /**
@@ -371,13 +433,18 @@ function setProjection(t, parallel) {
  */
 export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve, hypexT, fillet, wall, edgeR = 0, flange, morph = null, showRaumecke, centroid = null, vanes = null, wallRibs = null }) {
   const tr = useT();
+  const theme = useTheme();
+  const accent = useAccent();
+  const accentHex = (ACCENTS[accent] ?? ACCENTS.ral2002)[theme] ?? THEME_HEX.light.flangeMaterial;
   const containerRef = useRef(null);
   const { w, h } = useSize(containerRef);
   const three = useRef(null);
   // Ansichtsschalter werden gespeichert: nach Strg+R oder Neustart gilt der letzte Zustand
+  const [materialMode, setMaterialMode] = usePersistentState("view3d.materialMode", "material");
   const [wireframe, setWireframe] = usePersistentState("view3d.wireframe", false);
   const [showDriver, setShowDriver] = usePersistentState("view3d.driver", true);
   const [showCorner, setShowCorner] = usePersistentState("view3d.corner", true);
+  const [showFloor, setShowFloor] = usePersistentState("view3d.floorGrid", true);
   const [showCentroid, setShowCentroid] = usePersistentState("view3d.centroid", true);
   const [parallel, setParallel] = usePersistentState("view3d.parallel", false);   // technische Ansicht ohne Fluchtpunkte
   const [cutPanel, setCutPanel] = usePersistentState("view3d.cutPanel", false);
@@ -385,7 +452,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
 
   const meshInput = useMemo(() => s ? {
     s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, morph,
-    flange: wall > 0 ? flange : null, vanes, wallRibs: wall > 0 ? wallRibs : null, sections: Object.keys(SECTION_COLOR),
+    flange: wall > 0 ? flange : null, vanes, wallRibs: wall > 0 ? wallRibs : null, sections: SECTION_KEYS,
   } : null, [s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, flange, morph, vanes, wallRibs]);
   const sections = useMeshWorker(meshInput);
   const bounds = useMemo(() => cutBounds(sections), [sections]);
@@ -393,16 +460,20 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
 
   // Szene, Kamera, Renderer und Steuerung einmalig anlegen
   useEffect(() => {
+    const pal = THEME_HEX[theme] ?? THEME_HEX.light;
     const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });   // Stencil: Schnittflächen
     renderer.localClippingEnabled = true;
     renderer.setPixelRatio(window.devicePixelRatio);
     containerRef.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(UI.panel);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x303030, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(1, 2, 1.5);
+    scene.background = new THREE.Color(pal.sceneBg);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3b3935, 1.55));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+    sun.position.set(1.2, 2.2, 1.5);
     scene.add(sun);
+    const rimLight = new THREE.DirectionalLight(0xfff5eb, 0.45);
+    rimLight.position.set(-1.5, -0.5, -1.2);
+    scene.add(rimLight);
     const cameras = { perspective: new THREE.PerspectiveCamera(FOV, 1, 1, 10000), parallel: new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000) };
     const controls = new OrbitControls(cameras.perspective, renderer.domElement);
     // Zeichnen nur bei Bedarf (Kamerabewegung, Geometrie, Größe, Darstellung) statt Dauerschleife
@@ -413,16 +484,16 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
       if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; const { camera, gizmoLift } = three.current; renderer.render(scene, camera); gizmo.draw(renderer, camera, gizmoLift); });
     };
     controls.addEventListener("change", render);
-    const materials = sceneMaterials();
-    const clipped = [...Object.values(materials.sections).flatMap(Object.values), materials.driver, materials.corner, materials.conflict, materials.conflictLine];
-    const cut = createSectionCut(COLOR.wand, clipped);
+    const materials = sceneMaterials(pal, materialMode, accentHex);
+    const clipped = [...Object.values(materials.sections).flatMap(Object.values), materials.driver, materials.edge, materials.corner, materials.conflict, materials.conflictLine];
+    const cut = createSectionCut(pal.cut, clipped);
     scene.add(cut.group);
-    three.current = { cut, gizmoLift: 0, renderer, scene, cameras, camera: cameras.perspective, controls, render, materials, aspect: 1, radius: 1, horn: null, reference: null, conflicts: null, framed: false };
+    three.current = { cut, gizmoLift: 0, renderer, scene, cameras, camera: cameras.perspective, controls, render, materials, aspect: 1, radius: 1, horn: null, reference: null, floor: null, conflicts: null, framed: false };
     return () => {
       cancelAnimationFrame(frameId);
       controls.removeEventListener("change", render);
       controls.dispose();
-      for (const g of [three.current.horn, three.current.reference, three.current.conflicts]) if (g) disposeGroup(g);
+      for (const g of [three.current.horn, three.current.reference, three.current.floor, three.current.conflicts]) if (g) disposeGroup(g);
       cut.dispose();
       disposeMaterials(materials);
       gizmo.dispose();
@@ -430,7 +501,17 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
       renderer.domElement.remove();
       three.current = null;
     };
-  }, []);
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps -- Theme & Material werden im separaten Effect nachgezogen
+
+  // Theme (Hell/Dunkel), Akzentfarbe und Material-Modus (Studio-Material | Zonen) live aktualisieren
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    const pal = THEME_HEX[theme] ?? THEME_HEX.light;
+    t.scene.background.set(pal.sceneBg);
+    applyMaterialTheme(t.materials, pal, materialMode, accentHex);
+    t.render();
+  }, [theme, accentHex, materialMode]);
 
   // Größe
   useEffect(() => {
@@ -498,6 +579,18 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     t.render();
   }, [centroidKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- centroidKey fasst die Werte zusammen
 
+  // Bodenraster (50 mm) unter dem Horn, folgt Geometrie und Hell/Dunkel
+  const floorKey = s ? JSON.stringify([Math.round(s.hatTipZ), Math.round(s.zApex), Math.round(s.xMouth ?? 0), Math.round(top), theme]) : "";
+  useEffect(() => {
+    const t = three.current;
+    if (!t) return;
+    if (t.floor) t.floor.traverse(o => { (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m?.dispose()); });
+    const pal = THEME_HEX[theme] ?? THEME_HEX.light;
+    replace(t, "floor", floorKey && floorGridGroup(s, top, pal));
+    if (t.floor) t.floor.visible = showFloor;
+    t.render();
+  }, [floorKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- floorKey fasst Maße & Theme zusammen
+
   // Darstellung umschalten
   useEffect(() => {
     const t = three.current;
@@ -505,11 +598,13 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     t.horn?.traverse(o => {
       if (o.userData.kind === "faces") o.visible = !wireframe;
       if (o.userData.kind === "grid") o.visible = wireframe;
+      if (o.userData.kind === "edges") o.visible = !wireframe && materialMode === "material";
     });
     t.reference?.children.forEach(o => { o.visible = o.userData.kind === "driver" ? showDriver : showCorner; });
+    if (t.floor) t.floor.visible = showFloor;
     if (t.centroid) t.centroid.visible = showCentroid;
     t.render();
-  }, [sections, referenceKey, centroidKey, wireframe, showDriver, showCorner, showCentroid]);
+  }, [sections, referenceKey, floorKey, centroidKey, wireframe, materialMode, showDriver, showCorner, showFloor, showCentroid]);
 
   // Schnittebenen; gefüllte Schnittflächen nur bei der Schale (ein geschlossener Körper) und nicht im Gitterbild
   useEffect(() => {
@@ -530,13 +625,17 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
   return (
     <div ref={containerRef} style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
       {/* Kopfzeile: Titel links (kürzt mit …), Knöpfe rechts neben dem Vollbild-Knopf */}
-      <div style={{ position: "absolute", top: 6, left: 12, right: 36, zIndex: 10, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
-        <span style={{ flex: 1, minWidth: 0, lineHeight: "24px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 9, color: COLOR.text, fontFamily: FONT, letterSpacing: "0.12em" }}>
+      <div style={{ position: "absolute", top: 6, left: 12, right: 34, zIndex: 10, display: "flex", alignItems: "flex-start", gap: 8, pointerEvents: "none" }}>
+        <span style={{ flex: 1, minWidth: 0, lineHeight: "22px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 10, fontWeight: 600, color: UI.label, fontFamily: FONT_UI, letterSpacing: "0.1em" }}>
           {wall > 0 ? tr("view.3dShell", { mm: wall }) : tr("view.3dAir")}
         </span>
         {/* in schmalen Fenstern brechen die Knöpfe um, statt unter den Vollbild-Knopf zu laufen */}
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0, pointerEvents: "auto" }}>
+        <div style={{ display: "flex", gap: 3, flexWrap: "wrap", justifyContent: "flex-end", minWidth: 0, pointerEvents: "auto" }}>
+          <ViewButton active={materialMode === "material"} onClick={() => setMaterialMode(m => m === "material" ? "zones" : "material")} title={tr("view.materialModeTitle")}>
+            {materialMode === "material" ? tr("view.material") : tr("view.zones")}
+          </ViewButton>
           <ViewButton active={wireframe} onClick={() => setWireframe(v => !v)} title={tr("view.gridTitle")}>{tr("view.grid")}</ViewButton>
+          <ViewButton active={showFloor} onClick={() => setShowFloor(v => !v)} title={tr("view.floorGridTitle")}>{tr("view.floorGrid")}</ViewButton>
           <ViewButton active={showDriver} onClick={() => setShowDriver(v => !v)} title={tr("view.showDriverTitle")}>{tr("view.showDriver")}</ViewButton>
           {/* ohne Wandstärke gibt es keinen Schwerpunkt: Knopf ausgegraut statt ausgeblendet */}
           <ViewButton active={!!centroid && showCentroid} disabled={!centroid} onClick={() => setShowCentroid(v => !v)}
@@ -548,7 +647,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
         </div>
       </div>
       {cutPanel && s && <SectionPanel cuts={cuts} bounds={bounds} tr={tr} />}
-      {!s && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: COLOR.trans, fontSize: 12, fontFamily: FONT }}>{tr("view.invalid")}</div>}
+      {!s && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: COLOR.trans, fontSize: 12, fontFamily: FONT_UI }}>{tr("view.invalid")}</div>}
     </div>
   );
 });
@@ -556,8 +655,8 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
 function ViewButton({ active, onClick, title, children, disabled = false }) {
   return (
     <button type="button" onClick={onClick} title={title} aria-pressed={active} disabled={disabled} style={{
-      background: UI.overlay, border: `1px solid ${active ? UI.accent : UI.borderControl}`, borderRadius: 4,
-      color: active ? UI.accent : UI.muted, fontFamily: FONT, fontSize: 10, height: 24, padding: "0 7px",
+      background: active ? UI.activeBg : UI.input, border: `1px solid ${active ? UI.activeBorder : UI.border}`, borderRadius: 2,
+      color: active ? UI.activeText : UI.label, fontFamily: FONT_UI, fontSize: 10, fontWeight: active ? 500 : 400, height: 22, padding: "0 7px",
       cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1,
     }}>{children}</button>
   );

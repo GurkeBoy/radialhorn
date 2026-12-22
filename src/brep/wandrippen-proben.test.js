@@ -19,12 +19,12 @@ describe("Wandrippen", () => {
     expect((await check(built, d, false)).over.some(x => x.startsWith("zylinderRadius"))).toBe(true);
   }, 1200000);
 
-  it("nicht abgedeckt: Rampen, gerundete Rippenkanten, gerundete Längskanten, Seitenrippen, Zylinder senkrecht zur Wand", () => {
+  // Rampen gekippter Rippen mit Stoß zur Oberseite sind abgedeckt, brechen aber beim Bau ab (wandrippen-rampen.js; der Export nimmt dann das Netz)
+  it("nicht abgedeckt: Rampen durch Zylinder, gerundete Rippenkanten, gerundete Längskanten, Zylinder senkrecht zur Wand", () => {
     for (const p of [
-      { wallRibLongRampStartOn: true, wallRibLongRampStart: 20 },
+      { wallRibCrossBossOn: true, wallRibLongRampStartOn: true, wallRibLongRampThrough: true },
       { wallRibLongHeadR: 1 },
       { edgeOn: true, edgeR: 15 },
-      { wallRibFlankLongOn: true },
       { wallRibNormal: true, wallRibBossNormal: true, wallRibCrossBossOn: true },
     ]) expect(brepUncovered(design(p))).toContain("ribs");
   });

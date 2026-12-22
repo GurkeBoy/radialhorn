@@ -258,6 +258,12 @@ export function shellPlan(d) {
   const at = tau => { const k = Math.min(K - 1, Math.max(0, Math.floor(tau))); return [k, tau - k]; };
   const wallAt = tau => { const [k, u] = at(tau); return pieces[k].P(u); };
   const offAt = tau => { const [k, u] = at(tau), P = pieces[k].P(u), D = pieces[k].D(u), n = Math.hypot(D[0], D[1]); return [P[0] + t * D[1] / n, P[1] - t * D[0] / n]; };
+  // Richtung der Wand (Innenwand und Parallele haben dieselbe Tangente), aus der Ableitung der Formel
+  const tanAt = tau => { const [k, u] = at(tau), D = pieces[k].D(u), n = Math.hypot(D[0], D[1]); return [D[0] / n, D[1] / n]; };
+  // Krümmung der Innenwand in Richtung der Außennormalen N = (D₁, −D₀)/|D| (> 0: Mittelpunkt außen, von außen gesehen hohl), aus der zweiten
+  // Ableitung der Formel; die Gerade hat keine
+  // kk: Stück erzwingen (an der Stückgrenze der Grenzwert von links)
+  const curvAt = (tau, kk) => { const [k0] = at(tau), k = kk ?? k0, u = tau - k, pc = pieces[k]; if (!pc.D2) return 0; const D = pc.D(u), D2 = pc.D2(u), n = Math.hypot(D[0], D[1]); return (D2[0] * D[1] - D2[1] * D[0]) / (n * n * n); };
   const rhoOf = X => Math.hypot(X[0], X[1] - zF);
   const tauQ0 = bisect(tau => offAt(tau)[1], 0, K, "Parallele bei z = 0");
   const wAt = X => p.wOf(X[0], X[1]);
@@ -306,7 +312,7 @@ export function shellPlan(d) {
   const rCap = wCap - zF, Ocap = offAt(tauAt(offAt, tauQ0, rCap));
   if (rCap < rhoOf(offAt(kStraight))) throw new Error("Schale genäht: Deckelbegrenzung beginnt vor der geraden Wand (nicht abgedeckt)");
   if (Math.abs(rhoOf(M) - arcR) > 1e-9 * arcR) throw new Error("Schale genäht: Mundkante nicht auf dem Mundbogen");
-  return { inner, outer, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tauQ0, K, wOf: p.wOf, dir: p.dir, w: { innen: innerW, aussen: outerW } };
+  return { inner, outer, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, K, wOf: p.wOf, dir: p.dir, w: { innen: innerW, aussen: outerW } };
 }
 
 /**

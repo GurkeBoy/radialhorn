@@ -7,7 +7,10 @@ import { createHornMath, makeProfile, computeFillet, throatMorph } from "./horn-
 import { buildShellGeometry, flangeLayout, triangulate, boltHoleCenters } from "./horn-mesh.js";
 import { meshVolume, computeVolumes } from "./volume.js";
 import { surfaceTriangles, sliceSegments, rayReach, ribWidth } from "./flange-ribs.js";
-import { edgeCheck, ribAboveOutside } from "./test-helpers.js";
+import { edgeCheck, ribAboveOutside, pointsInAir } from "./test-helpers.js";
+import { DESIGN_DEFAULTS } from "./project.js";
+import { createGeometryEngine, exportDesign } from "./geometry.js";
+import { buildAir, buildShell } from "./bodies.js";
 
 const RT = 25.4, WALL = 10, TH = 10;
 const math = createHornMath(140, { clothoid: 30 });
@@ -219,5 +222,18 @@ describe("verjüngte Stützrippen (spitz zulaufend)", () => {
     const same = build({ ...RIBS, end: { rim: RIBS.thickness, tip: RIBS.thickness } }).geo;
     expect(same.ribs.shapes.every(sh => sh.taper === null)).toBe(true);
     expect(same.ribs.overlap).toBeCloseTo(full.ribs.overlap, 9);
+  });
+});
+
+// Regression 2026-12-18: über der obersten Stufe lief die Innenkante senkrecht bis zur Schräge. Bei sich öffnender Wand (Radialhorn) und
+// fast achsparalleler Schräge (Flansch Ø 120 nahe der Wand, Länge 150) stand dieses Stück im Luftkanal (alle vier Rippen, bis z ≈ 190).
+describe("Stützrippen bleiben aus dem Luftkanal", () => {
+  it("Radialhorn, Flansch Ø 120, Rippenlänge 150: kein Punkt einer Rippe im Luftkanal", () => {
+    const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, flangeOn: true, ribsOn: true, flangeD: 120, ribLength: 150 };
+    const d = exportDesign(q, createGeometryEngine()(q).values), prof = makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet);
+    const shell = buildShell(d.s, d.rt, prof, d.fillet, d.wall, d.flange, d.edgeR ?? 0, d.morph ?? null);
+    const ribs = shell.surfaces.filter(f => f.name.startsWith("flangeRib"));
+    expect(ribs.length).toBe(4);
+    expect(pointsInAir(ribs, buildAir(d.s, d.rt, prof, d.fillet, d.morph ?? null).surfaces).count).toBe(0);
   });
 });

@@ -14,8 +14,10 @@
  *   Fußlinie einer Seite = Draufsicht von P ± Dicke/2 · B auf der Bezugsfläche (B quer zur Rippe in der Tangentialebene): die Breite am Fuß
  *   ist genau die Dicke, auf halber Höhe weicht sie mit der Wölbung der Wand ab (gemessen ≤ 0,03 mm).
  * Zylinder: Prisma über der Kreisscheibe bis Fläche(Mitte) + h, Bohrung von oben; Bauhöhe: Schnitt mit h ≤ cap. Mit der Schale vereint,
- * die Luft danach abgezogen. Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seiten- und Mantelrippen,
- * Rampen, Kopf- und Kehlradien, Zylinder senkrecht zur Wand.
+ * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
+ * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
+ * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien,
+ * Zylinder senkrecht zur Wand.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { flareStart } from "../horn-math.js";
@@ -23,6 +25,9 @@ import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
+import { flankRibsCovered, flankRibSolids, ringGeometry } from "./seitenrippen.js";
+import { withDeckRamps } from "./wandrippen-rampen.js";
+import { step } from "./fortschritt.js";
 
 /** Rippen-Enden auf dem Rand des Deckels: gerade in Richtung der Tangente so weit über den Rand hinaus [mm]; der Umriss schneidet dort. */
 const RIM_EXT = 4;
@@ -36,8 +41,11 @@ const B = 10000;
 export function wallRibsCovered(d) {
   const w = d.wallRibs, s = d.s;
   if (!w || w.mantle || !s || s.round || s.oval || s.ellipse || !(d.wall > 0)) return false;
-  if (d.edgeR > 0 || w.flank) return false;   // Stufe 2: Ring über die gerundete Kante, Seitenrippen
-  if (["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) return false;   // Stufe 3: Rampen
+  if (d.edgeR > 0) return false;   // Stufe 2: Ring über die gerundete Kante
+  if (w.flank && !flankRibsCovered(d)) return false;   // Seitenrippen: seitenrippen.js
+  // Rampen (wandrippen-rampen.js): senkrecht und gekippt; durch Zylinder hindurch nicht (die Lage auf der ganzen Rippe fehlt)
+  const ramps = ["long", "cross"].filter(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
+  if (ramps.length && ramps.some(k => w.ramps[k].through) && w.bosses.length) return false;
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
   if (w.normal && w.bossNormal) return false;   // Zylinder mit Achse entlang der Wandnormalen
   return true;
@@ -68,10 +76,11 @@ export function deckGeometry(d) {
   const log = {};
 
   /** Weg des Rippenstücks; Parameter ist t der Formel selbst (am Knick einer Teilung muss t = 0 genau getroffen werden). ext: Randenden verlängert. */
-  function curveOf(rib, ext = true) {
-    const c0 = ribCurve(s, rib.form), [a0, b0] = rib.range, rim = ext ? rib.rim ?? [false, false] : [false, false];
+  function curveOf(rib, ext = true, len = RIM_EXT, ends = null) {
+    // ends: Enden auf der Außenkontur (Ring über die Kante): dort geradeaus weiter, auch ohne rim
+    const c0 = ribCurve(s, rib.form), [a0, b0] = ends ?? rib.range, rim = ends ? [true, true] : ext ? rib.rim ?? [false, false] : [false, false];
     const Da = c0.D(a0), Db = c0.D(b0), Pa = c0.P(a0), Pb = c0.P(b0);
-    const a = rim[0] ? a0 - RIM_EXT / Math.hypot(...Da) : a0, b = rim[1] ? b0 + RIM_EXT / Math.hypot(...Db) : b0;
+    const a = rim[0] ? a0 - len / Math.hypot(...Da) : a0, b = rim[1] ? b0 + len / Math.hypot(...Db) : b0;
     const c = {
       P: t => t < a0 ? [Pa[0] + (t - a0) * Da[0], Pa[1] + (t - a0) * Da[1]] : t > b0 ? [Pb[0] + (t - b0) * Db[0], Pb[1] + (t - b0) * Db[1]] : c0.P(t),
       D: t => t < a0 ? Da : t > b0 ? Db : c0.D(t),
@@ -91,55 +100,61 @@ export function deckGeometry(d) {
     };
   }
 
-  const g = { tilt, log, curveOf, nearest };
+  // Außenfläche als Formel (senkrecht nur für die Rampen gebraucht, darum erst auf Abruf: g.outer())
+  function outerForm() {
+    // ── Außenfläche als Formel. Seitenriss außen = Hüllkurve des Profils im Abstand t (radial.js: offsetSmooth): je glattem Stück des Profils
+    // der Versatz – Punkt z* mit z* − t·sin α(z*) = w, Höhe hp(z*) + t·cos α, Steigung hp′(z*) –, außen das Maximum der Stücke. Stücke: Throat
+    // (eben, h = rt) bis flareStart, ohne Verrundung mit Knick dort (Kehllinie w_c, die Normale springt), Aufweitung bis zum Mund, dahinter
+    // gerade verlängert (wie radial.js). Deckel höchstens hMouth/2 + t. Höhenregel: w = zF + r, r = |(x, z − zF)| am und hinter dem Fokus,
+    // (z − zF) + |x| davor. ──
+    const hp0 = sideProfile(d), tW = d.wall, zFoc = s.zFocus, capH = d.hMouth / 2 + tW, rT = d.rt;
+    const z0F = flareStart(s), z1F = s.zApex, kinked = !d.fillet;
+    const dhp0 = z => (hp0(z + 1e-5) - hp0(z - 1e-5)) / 2e-5;
+    const m1F = (hp0(z1F - 1e-5) - hp0(z1F - 3e-5)) / 2e-5, h1F = hp0(z1F);   // Steigung am Mund (einseitig)
+    const hp = z => z > z1F ? h1F + m1F * (z - z1F) : hp0(z);
+    // Ableitung: am Mund einseitig rückwärts (dahinter die Gerade), am Knick flareStart einseitig vorwärts (die zentrale Differenz griffe
+    // über den Knick und gäbe die halbe Steigung)
+    const dhp = z => {
+      if (z > z1F) return m1F;
+      if (kinked && z > z0F && z - z0F < 1e-4) { const e = 1e-5; return (-3 * hp0(z) + 4 * hp0(z + e) - hp0(z + 2 * e)) / (2 * e); }
+      return dhp0(z);
+    };
+    /** Versatz des Stücks [za, zb] (ohne Knick darin) bei w: [h, Steigung] oder null. */
+    function branchAt(wv, za, zb) {
+      const f = z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m) - wv; };
+      if (!(f(za) <= 0 && f(zb) >= 0)) return null;
+      const z = bisect(f, za, zb), m = dhp(z);
+      return [hp(z) + tW / Math.hypot(1, m), m];
+    }
+    const flatW = rT + tW, riseAt = wv => branchAt(wv, kinked ? z0F + 1e-9 : -1e4, 1e5);
+    const solveW = (f, lo, hi, what) => {
+      if (!(f(lo) < 0 && f(hi) > 0)) throw new Error(`Wandrippen: ${what} nicht gefunden`);
+      return bisect(f, lo, hi);
+    };
+    const hRise = wv => { const r = riseAt(wv); return r ? r[0] : -Infinity; };
+    const wCrease = kinked ? solveW(wv => hRise(wv) - flatW, z0F - 2 * tW, z0F, "Kehllinie") : null;
+    const wCap = hRise(1e4) > capH ? solveW(wv => hRise(wv) - capH, wCrease ?? 0, 1e4, "Begrenzungslinie") : null;
+    const creases = [wCrease, wCap].filter(v => v !== null);
+    const kinds = [...(kinked ? ["throat"] : []), "rise", ...(wCap !== null ? ["cap"] : [])];
+    function outerW(wv) {
+      const kind = kinds[creases.filter(c => wv > c).length];
+      if (kind === "throat") return [flatW, 0];
+      if (kind === "cap") return [capH, 0];
+      const r = riseAt(wv);
+      if (!r) throw new Error(`Wandrippen: Außenfläche ohne Profilpunkt zu w = ${wv}`);
+      return r;
+    }
+    const wOf = (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x));
+    return { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
+  }
+  let outerMemo = null;
+  const g = { tilt, log, curveOf, nearest, outer: () => (outerMemo ??= outerForm()) };
   if (!tilt) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
   }
+  const { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, outerW, wOf } = g.outer();
 
-  // ── Außenfläche als Formel. Seitenriss außen = Hüllkurve des Profils im Abstand t (radial.js: offsetSmooth): je glattem Stück des Profils
-  // der Versatz – Punkt z* mit z* − t·sin α(z*) = w, Höhe hp(z*) + t·cos α, Steigung hp′(z*) –, außen das Maximum der Stücke. Stücke: Throat
-  // (eben, h = rt) bis flareStart, ohne Verrundung mit Knick dort (Kehllinie w_c, die Normale springt), Aufweitung bis zum Mund, dahinter
-  // gerade verlängert (wie radial.js). Deckel höchstens hMouth/2 + t. Höhenregel: w = zF + r, r = |(x, z − zF)| am und hinter dem Fokus,
-  // (z − zF) + |x| davor. ──
-  const hp0 = sideProfile(d), tW = d.wall, zFoc = s.zFocus, capH = d.hMouth / 2 + tW, rT = d.rt;
-  const z0F = flareStart(s), z1F = s.zApex, kinked = !d.fillet;
-  const dhp0 = z => (hp0(z + 1e-5) - hp0(z - 1e-5)) / 2e-5;
-  const m1F = (hp0(z1F - 1e-5) - hp0(z1F - 3e-5)) / 2e-5, h1F = hp0(z1F);   // Steigung am Mund (einseitig)
-  const hp = z => z > z1F ? h1F + m1F * (z - z1F) : hp0(z);
-  // Ableitung: am Mund einseitig rückwärts (dahinter die Gerade), am Knick flareStart einseitig vorwärts (die zentrale Differenz griffe
-  // über den Knick und gäbe die halbe Steigung)
-  const dhp = z => {
-    if (z > z1F) return m1F;
-    if (kinked && z > z0F && z - z0F < 1e-4) { const e = 1e-5; return (-3 * hp0(z) + 4 * hp0(z + e) - hp0(z + 2 * e)) / (2 * e); }
-    return dhp0(z);
-  };
-  /** Versatz des Stücks [za, zb] (ohne Knick darin) bei w: [h, Steigung] oder null. */
-  function branchAt(wv, za, zb) {
-    const f = z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m) - wv; };
-    if (!(f(za) <= 0 && f(zb) >= 0)) return null;
-    const z = bisect(f, za, zb), m = dhp(z);
-    return [hp(z) + tW / Math.hypot(1, m), m];
-  }
-  const flatW = rT + tW, riseAt = wv => branchAt(wv, kinked ? z0F + 1e-9 : -1e4, 1e5);
-  const solveW = (f, lo, hi, what) => {
-    if (!(f(lo) < 0 && f(hi) > 0)) throw new Error(`Wandrippen: ${what} nicht gefunden`);
-    return bisect(f, lo, hi);
-  };
-  const hRise = wv => { const r = riseAt(wv); return r ? r[0] : -Infinity; };
-  const wCrease = kinked ? solveW(wv => hRise(wv) - flatW, z0F - 2 * tW, z0F, "Kehllinie") : null;
-  const wCap = hRise(1e4) > capH ? solveW(wv => hRise(wv) - capH, wCrease ?? 0, 1e4, "Begrenzungslinie") : null;
-  const creases = [wCrease, wCap].filter(v => v !== null);
-  const kinds = [...(kinked ? ["throat"] : []), "rise", ...(wCap !== null ? ["cap"] : [])];
-  function outerW(wv) {
-    const kind = kinds[creases.filter(c => wv > c).length];
-    if (kind === "throat") return [flatW, 0];
-    if (kind === "cap") return [capH, 0];
-    const r = riseAt(wv);
-    if (!r) throw new Error(`Wandrippen: Außenfläche ohne Profilpunkt zu w = ${wv}`);
-    return r;
-  }
-  const wOf = (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x));
 
   // ── Bezugsfläche: Kreisbogen je Knicklinie, tangential an beide Seiten, Radius R = TILT_TURN / Knickwinkel. Das Werkzeug reicht entlang
   // der Normalen von LAM_LO bis LAM_HI (1 mm über die Schicht −δ … +H hinaus); eine Rundung darf es nicht falten: Kehle (nach innen)
@@ -204,7 +219,7 @@ export function deckGeometry(d) {
   };
   /** Punkt (x, z) der Draufsicht entlang der Normalen um λ gehoben. */
   const lift = (x, z, lam) => { const { h, N } = normalAt(x, z); return [x + lam * N[0], h + lam * N[1], z + lam * N[2]]; };
-  Object.assign(g, { sideOf, frame, lift, refSurf, wOf, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap });
+  Object.assign(g, { sideOf, frame, lift, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap });
   return g;
 }
 
@@ -223,6 +238,7 @@ export function withWallRibs(kit, d, body, deck, air) {
   const log = { gekippt: tilt, rippen: w.ribs.length, zylinder: w.bosses.length, ...G.log };
   const memMB = () => +(oc.wasmMemory.buffer.byteLength / 1e6).toFixed(0);
   log.speicher = { beginn: memMB() };
+  step("Wandrippen: Grundriss");
   const box = (x0, y0, z0, x1, y1, z1) => new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(x0, y0, z0), new oc.gp_Pnt(x1, y1, z1)).Shape();
   const trsf = set => { const tr = new oc.gp_Trsf(); set(tr); return tr; };
   const apply = (shape, tr) => new oc.BRepBuilderAPI_Transform(shape, tr, true, false).Shape();
@@ -250,8 +266,11 @@ export function withWallRibs(kit, d, body, deck, air) {
     const ts = [a, ...cuts, b], ps = [p0, ...cuts.map(form.P), p1];
     return ts.slice(0, -1).map((t, k) => fitOne(form, t, ts[k + 1], ps[k], ps[k + 1]));
   };
+  // Ring über die Kante: Lage je Ende (ringGeometry); der Grundriss der Rippe geht an der Außenkontur geradeaus weiter
+  const rings = w.flank?.cross.some(c => c.connect?.top || c.connect?.bottom) ? ringGeometry(d) : [];
+  const ringEnds = new Map(rings.map(R => [R.rib, R.us]));
   function footprint(rib) {
-    const sp = curveOf(rib), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
+    const ends = ringEnds.get(rib) ?? null, sp = curveOf(rib, true, ends ? rib.corner.side + 2 : RIM_EXT, ends), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
     const l0 = fl.P(sp.a), l1 = fl.P(sp.b), r0 = fr.P(sp.a), r1 = fr.P(sp.b);
     return faceOfAny([...fitSplit(fl, sp.a, sp.b, l0, l1), segment(l1, r1), ...fitSplit(fr, sp.a, sp.b, r0, r1), segment(r0, l0)]);
   }
@@ -323,19 +342,46 @@ export function withWallRibs(kit, d, body, deck, air) {
   }
   log.teilungen = forks.map(([tr, brs]) => `${tr.id}:${brs.map(b => b.id).join("+")}`);
   let plan = null;
-  for (const [tr, brs] of forks) { const f = forkFace(tr, brs); plan = plan ? fuse(plan, f) : f; }
-  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); plan = plan ? fuse(plan, f) : f; }
+  const footOf = new Map();   // Grundriss je Rippenstück (Teilung: der gemeinsame Umriss) – für die Rampen (wandrippen-rampen.js)
+  for (const [tr, brs] of forks) { const f = forkFace(tr, brs); [tr, ...brs].forEach(r => footOf.set(r, f)); plan = plan ? fuse(plan, f) : f; }
+  const feet = [];   // Grundrisse der Rippen mit Ring (über die Kante verbunden)
+  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); footOf.set(rib, f); if (rib.corner) feet.push(f); plan = plan ? fuse(plan, f) : f; }
+  // ── Ring über die Kante (ringGeometry): die Deckelrippe endet wie im Netz Wand + 2 mm vor dem Ende (cRing) an einer Geraden quer zu dir,
+  // dort beginnt der Ring – Deckelrippe und Ring aus demselben Grundriss, sie stoßen in einer ebenen Fläche. Grundriss des Rings: der Rippe
+  // jenseits der Geraden (die Rippe ist um Hs + 2 geradeaus über den Rand verlängert), je Ende rechts und gespiegelt links ──
+  const cRing = d.wall + 2, ringFeet = [];
+  const beyond = (R, sg) => {
+    const o = R.P0, dr = R.dir, n = R.n, wq = half + 2, a = -cRing, b = w.flank.height + 20;
+    const q = (s0, l) => [sg * (o[0] + s0 * dr[0] + l * n[0]), o[1] + s0 * dr[1] + l * n[1]];
+    const pts = [q(a, -wq), q(b, -wq), q(b, wq), q(a, wq)];
+    return faceOfAny(pts.map((p, i) => segment(p, pts[(i + 1) % 4])));
+  };
+  for (const R of rings) for (const sg of [1, -1]) {
+    const rect = beyond(R, sg), mine = feet.map(f => common(f, rect)).find(f => kit.areaOf(f) > 1e-6);
+    if (!mine) throw new Error(`Ring ${R.id}: Grundriss der Rippe jenseits der Trennlinie fehlt`);
+    ringFeet.push({ R, sg, foot: mine });
+    plan = cut(plan, rect);
+  }
   log.speicher.grundriss = memMB();
+  step(`Wandrippen: Rippen (${tilt ? "gekippt" : "senkrecht"})`);
 
-  let ribs;
-  if (!tilt) {
+  let ribs = null;
+  if (!plan) { /* nur Seitenrippen */ } else if (!tilt) {
     // ── senkrecht: Höhenkörper außen um H nach oben, oberhalb h = 0, über dem beschnittenen Grundriss ──
     plan = unify(common(plan, planOuter));
-    ribs = common(common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B)), upright(plan));
+    const top = common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B));
+    if (["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {   // Rampen: wandrippen-rampen.js
+      const r = withDeckRamps(kit, S, d, G, { top, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+      ribs = r.ribs; Object.assign(log, r.log);
+    } else ribs = common(top, upright(plan));
+  } else if (["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
+    const r = withDeckRamps(kit, S, d, G, { tilt: true, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+    ribs = r.ribs; Object.assign(log, r.log);
   } else {
     ribs = common(tiltLayer(), tiltTool());
   }
   log.speicher.rippen = memMB();
+  step("Wandrippen: Zylinder, an die Schale vereinen");
 
   // ── Schicht von −δ bis +H entlang der Normalen der Außenfläche. Seitenriss: Versatz des Profils um t + H (oben) bzw. t − δ (unten), am
   // Knick flareStart (ohne Verrundung) die Gerade des Throats bis zum Schnitt mit dem Versatz der Aufweitung; oben an der Begrenzung
@@ -383,10 +429,10 @@ export function withWallRibs(kit, d, body, deck, air) {
 
   // ── Gekippt: Werkzeug aus den Umrisskanten des Grundrisses (Fußlinien), je Kante gehoben und entlang der Normalen der Bezugsfläche
   // ausgezogen; stoßen zwei Kanten zusammen, teilen ihre Flächen dieselbe Gerade (gleicher Fußpunkt) ──
-  function tiltTool() {
+  function tiltTool(pl = plan) {
     // nur der Umriss: Kanten, die genau eine Teilfläche des Grundrisses begrenzen (innere Kanten zwischen Teilflächen würden die Rippe
     // zerschneiden); ohne Verketten von B-Splines (verkettete Stücke verschiedener Anpassungen hätten an der Naht einen Knick)
-    const pu = unify(plan, false), cnt = [];
+    const pu = unify(pl, false), cnt = [];
     for (const fc of kit.parts(pu, "TopAbs_FACE")) {
       const own = [];
       for (const e of kit.parts(fc, "TopAbs_EDGE")) if (!own.some(o => o.IsSame(e))) own.push(e);
@@ -410,13 +456,22 @@ export function withWallRibs(kit, d, body, deck, air) {
       }
       loops.push(loop);
     }
-    // Loch = Schleife, deren Kasten in dem einer anderen liegt (Felder zwischen sich kreuzenden Rippen)
-    const boxOf = loop => {
-      const ps = loop.flatMap(r => { const ac = adaptor(r.e), f0 = ac.FirstParameter(), f1 = ac.LastParameter(); return Array.from({ length: 21 }, (_, i) => { const p = ac.Value(f0 + (f1 - f0) * i / 20); return [p.X(), p.Z()]; }); });
-      return [Math.min(...ps.map(p => p[0])), Math.min(...ps.map(p => p[1])), Math.max(...ps.map(p => p[0])), Math.max(...ps.map(p => p[1]))];
+    // Loch = Schleife in ungerader Tiefe: ein Punkt von ihr liegt in einer ungeraden Zahl anderer Schleifen (Punkt im Vieleck aus den Kanten,
+    // je Kante 41 Punkte; die Schleifen schneiden sich nicht und liegen mindestens eine Rippendicke auseinander). Früher: Kasten in Kasten –
+    // erklärte ein von einer Rampe abgetrenntes Rippenstück im Kasten des übrigen Netzes zum Loch; dann (2026-12-21) innere Ränder einer
+    // Fläche – die Felder einer Teilung umschließen erst mehrere Teilflächen gemeinsam, keines wurde Loch, alle gefüllt (gemessen 2026-12-22)
+    // Kanten in der Laufrichtung der Schleife (beim Verketten wird jede in der Richtung genommen, die an die Spitze passt)
+    const polyOf = loop => {
+      let tip = loop[0].ends[0];
+      return loop.flatMap(r => {
+        const ac = adaptor(r.e), f0 = ac.FirstParameter(), f1 = ac.LastParameter(), fwd = same(r.ends[0], tip);
+        tip = fwd ? r.ends[1] : r.ends[0];
+        return Array.from({ length: 41 }, (_, i) => { const p = ac.Value(fwd ? f0 + (f1 - f0) * i / 40 : f1 - (f1 - f0) * i / 40); return [p.X(), p.Z()]; });
+      });
     };
-    const boxes = loops.map(boxOf), inside = (a, b) => a[0] > b[0] && a[1] > b[1] && a[2] < b[2] && a[3] < b[3];
-    const isHole = loops.map((_, i) => boxes.some((b, j) => j !== i && inside(boxes[i], b)));
+    const polys = loops.map(polyOf);
+    const inPoly = ([x, z], poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
+    const isHole = polys.map((pi, i) => polys.filter((pj, j) => j !== i && inPoly(pi[0], pj)).length % 2 === 1);
     Object.assign(log, { fusslinien: edgesP.length, schleifen: loops.length, loecher: isHole.filter(Boolean).length });
 
     // Werkzeug je Schleife: jede Kante unten senkrecht von yLo bis zum Fuß bei λ = LAM_LO, entlang der Normalen bis λ = LAM_HI, oben
@@ -439,7 +494,7 @@ export function withWallRibs(kit, d, body, deck, air) {
           }).sort((x, y) => x.dev - y.dev)[0];
           // die Kante ist die Anpassung einer Formel (≤ EPS_FORM) oder ein Stück davon nach dem Beschneiden: 10·EPS_FORM trennt das von
           // einer fremden Formel (die liegt mindestens eine Rippendicke entfernt)
-          if (!src || src.dev > 10 * EPS_FORM) throw new Error(`Wandrippen: Umrisskante ohne Formel (Abstand ${src?.dev})`);
+          if (!src || src.dev > 10 * EPS_FORM) throw new Error(`Wandrippen: Umrisskante ohne Formel (Abstand ${src?.dev}, von x ${A[0].toFixed(2)}, z ${A[1].toFixed(2)} nach x ${Bp[0].toFixed(2)}, z ${Bp[1].toFixed(2)}, ${ac.GetType()?.constructor?.name ?? ""} ${JSON.stringify(ac.GetType())})`);
           log.kanteFormel = Math.max(log.kanteFormel ?? 0, src.dev);
           const F = src.sf.form, Pa = F.P(src.ua), Pb = F.P(src.ub), dA = [A[0] - Pa[0], A[1] - Pa[1]], dB = [Bp[0] - Pb[0], Bp[1] - Pb[1]];
           Q = u => { const p = F.P(src.ua + (src.ub - src.ua) * u); return [p[0] + (1 - u) * dA[0] + u * dB[0], p[1] + (1 - u) * dA[1] + u * dB[1]]; };
@@ -484,11 +539,47 @@ export function withWallRibs(kit, d, body, deck, air) {
     ribs = fuse(ribs, common(upright(disk(b.center[0], b.center[1], b.d / 2)), box(-B, 0, -B, B, topB, B)));
     if (b.bore > 0) bores.push(common(upright(disk(b.center[0], b.center[1], b.bore / 2)), box(-B, topB - b.depth, -B, B, B, B)));
   }
-  if (w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
+  if (ribs && w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
-  for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
+  if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
+  // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)
+  let flankBores = [];
+  if (w.flank) {
+    step("Wandrippen: Seitenrippen");
+    const fr = flankRibSolids(kit, d), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
+    body = kit.fuseMany(body, fr.solids.flatMap(so => [so, mirrorX(so)]));   // eine Operation statt zwei je Rippe (Speicher, kern.js)
+    log.seitenrippen = fr.log;
+    flankBores = fr.bores;
+  }
+  // Ring: Grundriss ∩ (Profil in der Ebene durch dir: von −cRing − 1 bis Hs, oben T = ref + H mit dem Eckbogen Ro außen, unten bis −T bzw.
+  // low; quer weit ausgezogen) ∪ Deckel + H über der Draufsicht – oben wie das Netz max(Deckel, ref) + H. Was im Horn liegt, nimmt die Luft.
+  if (ringFeet.length) {
+    const Hs = w.flank.height, top = common(common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B)), upright(planOuter));
+    for (const { R, sg, foot } of ringFeet) {
+      const { T, Ro } = R, q = Math.SQRT1_2, x0 = -cRing - 1, edges = [];
+      if (R.low === null) {
+        edges.push(segment([x0, -T], [Hs - Ro, -T]));
+        if (Ro > 0) edges.push(kit.arcEdge([Hs - Ro, -T], [Hs - Ro + Ro * q, -T + Ro - Ro * q], [Hs, -T + Ro]));
+      } else edges.push(segment([x0, R.low], [Hs, R.low]));
+      edges.push(segment([Hs, R.low === null ? -T + Ro : R.low], [Hs, T - Ro]));
+      if (Ro > 0) edges.push(kit.arcEdge([Hs, T - Ro], [Hs - Ro + Ro * q, T - Ro + Ro * q], [Hs - Ro, T]));
+      edges.push(segment([Hs - Ro, T], [x0, T]), segment([x0, T], [x0, R.low ?? -T]));
+      const wide = half + 5, plate = prism(moveY(faceOfAny(edges), -wide), [0, 2 * wide, 0]);
+      const tr = new oc.gp_Trsf();
+      tr.SetDisplacement(new oc.gp_Ax3(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(0, 0, 1), new oc.gp_Dir(1, 0, 0)),
+        new oc.gp_Ax3(new oc.gp_Pnt(sg * R.P0[0], 0, R.P0[1]), new oc.gp_Dir(0, 1, 0), new oc.gp_Dir(sg * R.dir[0], 0, R.dir[1])));
+      let tool = fuse(apply(plate, tr), top);
+      if (R.low === null) tool = fuse(tool, mirrorY(top));
+      let ring = common(upright(foot), tool);
+      if (w.cap !== null) ring = common(ring, box(-B, -w.cap, -B, B, w.cap, B));
+      body = fuse(body, ring);
+    }
+    log.ringe = ringFeet.length;
+  }
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
+  for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
   log.speicher.ende = memMB();
+  step("Wandrippen: fertig");
   return { body, log };
 }

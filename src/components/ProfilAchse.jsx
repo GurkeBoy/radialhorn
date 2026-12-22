@@ -6,7 +6,7 @@ import { curvesOf } from "../oval.js";
 import { COLOR, DOT, FONT } from "../theme.js";
 import { linspace } from "../utils.js";
 import { useSize, useZoomPan } from "../hooks.js";
-import { ArrowMarker, ViewTitle, ZoomControls } from "./ui.jsx";
+import { ArrowMarker, MillimeterGrid, ViewTitle, ZoomControls } from "./ui.jsx";
 import { Dim } from "./Dim.jsx";
 import { FlanschSchnitt } from "./FlanschSchnitt.jsx";
 
@@ -59,6 +59,7 @@ export const ProfilAchse = memo(function ProfilAchse({ s, axis, title, color, sh
       <ZoomControls k={k} onReset={zoom.reset} />
       <svg width="100%" height="100%" viewBox={`0 0 ${VW} ${VH}`} style={{ display: "block" }}>
         <defs><ArrowMarker id="arrO" /></defs>
+        <MillimeterGrid id={`gridOval_${axis}`} scale={scale} originX={toX(0)} originY={toY(0)} />
         <line x1={toX(0) - 14} y1={yAxis} x2={toX(L) + 14} y2={yAxis} stroke={COLOR.axis} strokeWidth="0.6" strokeDasharray="5 4" />
         <path d={body} fill={COLOR.fillHorn} />
         {flange && <FlanschSchnitt flange={flange} inner={zs.map(z => [curve.r(z), z])} map={(r, z) => [toX(z), toY(r)]} />}

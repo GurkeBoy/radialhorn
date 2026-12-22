@@ -229,7 +229,7 @@ export function buildDatasheet(design, opts, date = new Date(), lang = "de") {
         <div class="drawing">${dsSVG}</div>` : ""}
         ${opts.seitenprofil && !round ? `<div class="section-label">${tr("pdf.sideView")}</div>
         <div class="drawing">${spSVG}</div>` : ""}`;
-  return sheetHtml({ tr, lang, date, massstab, kvRows, body });
+  return sheetHtml({ tr, lang, date, massstab, kvRows, body, accent: opts.accent });
 }
 
 
@@ -306,11 +306,11 @@ function buildOvalDatasheet(design, opts, date, lang) {
         <div class="drawing">${section(ch, "h", s.xMouth)}</div>` : ""}
         ${opts.seitenprofil ? `<div class="section-label">${tr("oval.vertical")}</div>
         <div class="drawing">${section(cv, "v", s.yMouth)}</div>` : ""}`;
-  return sheetHtml({ tr, lang, date, massstab, kvRows, body });
+  return sheetHtml({ tr, lang, date, massstab, kvRows, body, accent: opts.accent });
 }
 
 /** Seitengerüst des Datenblatts: Kopf mit Maßstab und Datum, links die Kennwerte (kvRows), rechts die Zeichnungen (body). */
-function sheetHtml({ tr, lang, date, massstab, kvRows, body }) {
+function sheetHtml({ tr, lang, date, massstab, kvRows, body, accent = "#c83e2b" }) {
   return `<!DOCTYPE html>
 <html lang="${lang}"><head><meta charset="utf-8"><title>${tr("pdf.docTitle")}</title>
 <style>
@@ -321,19 +321,19 @@ function sheetHtml({ tr, lang, date, massstab, kvRows, body }) {
   .page { padding: 16mm 18mm; }
   .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid ${C.line}; padding-bottom: 5mm; margin-bottom: 7mm; }
   .title { font-size: 22pt; font-weight: 500; letter-spacing: 0.08em; color: ${C.line}; line-height: 1; }
-  .subtitle { font-size: 8pt; letter-spacing: 0.25em; color: ${C.dim}; margin-top: 2mm; }
-  .docmeta { text-align: right; font-size: 8pt; color: #888; line-height: 1.7; }
+  .subtitle { font-size: 8pt; letter-spacing: 0.25em; color: ${accent}; margin-top: 2mm; }
+  .docmeta { text-align: right; font-size: 8pt; color: #78746c; line-height: 1.7; }
   .docmeta b { color: ${C.line}; }
-  .scale-badge { display: inline-block; background: ${C.dim}; color: #fff; font-size: 11pt; font-weight: 500; padding: 1.5mm 4mm; border-radius: 2mm; letter-spacing: 0.05em; }
+  .scale-badge { display: inline-block; background: ${accent}; color: #fff; font-size: 11pt; font-weight: 500; padding: 1.5mm 4mm; border-radius: 1.5mm; letter-spacing: 0.05em; }
   .grid { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8mm; }
   table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
-  td { padding: 1.6mm 2mm; border-bottom: 1px solid #ececf2; }
-  td:first-child { color: #888; }
+  td { padding: 1.6mm 2mm; border-bottom: 1px solid #e6e3dc; }
+  td:first-child { color: #78746c; }
   td:last-child { text-align: right; font-weight: 500; }
-  .section-label { font-size: 8pt; letter-spacing: 0.2em; color: ${C.dim}; margin: 0 0 3mm; font-weight: 500; }
-  .drawing { border: 1px solid #ececf2; border-radius: 3mm; padding: 6mm; background: #fafafb; text-align: center; margin-bottom: 6mm; }
-  .footer { margin-top: 8mm; padding-top: 4mm; border-top: 1px solid #ececf2; font-size: 7.5pt; color: #aaa; display: flex; justify-content: space-between; }
-  .hint { background: #f0eeff; color: ${C.dimText}; padding: 3mm 4mm; border-radius: 2mm; font-size: 8.5pt; margin-bottom: 6mm; }
+  .section-label { font-size: 8pt; letter-spacing: 0.2em; color: ${accent}; margin: 0 0 3mm; font-weight: 500; }
+  .drawing { border: 1px solid #e6e3dc; border-radius: 2mm; padding: 6mm; background: #faf9f6; text-align: center; margin-bottom: 6mm; }
+  .footer { margin-top: 8mm; padding-top: 4mm; border-top: 1px solid #e6e3dc; font-size: 7.5pt; color: #9a968e; display: flex; justify-content: space-between; }
+  .hint { background: #f6f5f1; color: ${C.line}; border-left: 3px solid ${accent}; padding: 3mm 4mm; border-radius: 1mm; font-size: 8.5pt; margin-bottom: 6mm; }
   @media print { .hint { display: none; } .page { padding: 14mm 16mm; } }
 </style></head>
 <body>

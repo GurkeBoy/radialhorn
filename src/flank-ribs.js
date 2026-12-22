@@ -206,13 +206,13 @@ function chordDistance(a, b, p) {
   return Math.hypot(a[0] + u * d[0] - p[0], a[1] + u * d[1] - p[1], a[2] + u * d[2] - p[2]);
 }
 
-/** Eingebettetes Volumen einer Platte: je Stück Dicke × (Wand − Unterkante) × Länge, Trapez [mm³]. */
+/** Eingebettetes Volumen einer Platte: je Stück Dicke × (Wand − Unterkante) × Länge, Trapez [mm³]; t: Zahl oder Dicke je Punkt (quer zum Weg). */
 export function embedded(path, rows, t) {
   let v = 0;
-  const width = r => t + (r.root ?? []).reduce((s, x) => s + (x?.a ?? 0), 0);   // mit Kehlen breiter
+  const width = (r, k) => (Array.isArray(t) ? t[k] : t) + (r.root ?? []).reduce((s, x) => s + (x?.a ?? 0), 0);   // mit Kehlen breiter
   for (let k = 0; k + 1 < path.length; k++) {
     const len = Math.hypot(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1]);
-    v += len * (width(rows[k]) * Math.max(0, rows[k].w - rows[k].bottom) + width(rows[k + 1]) * Math.max(0, rows[k + 1].w - rows[k + 1].bottom)) / 2;
+    v += len * (width(rows[k], k) * Math.max(0, rows[k].w - rows[k].bottom) + width(rows[k + 1], k + 1) * Math.max(0, rows[k + 1].w - rows[k + 1].bottom)) / 2;
   }
   return v;
 }
@@ -259,12 +259,12 @@ export function flankRibBodies(flank, probe, wall, o) {
     }
     return null;
   };
-  const push = (name, faces, path, rows, ruled) => {
+  const push = (name, faces, path, rows, ruled, widths = t) => {
     for (const [suffix, f, r] of [["R", faces, ruled], ["L", mirrorFaces(faces), mirrorRuled(ruled)]]) {
       const triangles = f.flat();
       out.surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, triangles, faces: f, ruled: r });
       out.volume += volumeOf(triangles);
-      out.overlap += embedded(path, rows, t);
+      out.overlap += embedded(path, rows, widths);
       out.count++;
     }
   };
@@ -327,9 +327,11 @@ export function flankRibBodies(flank, probe, wall, o) {
       for (const f of body.surfaces) f.flank = true;
       out.surfaces.push(...body.surfaces);
       out.volume += body.volume;
-      // eingebettet: Kreis × (Wand − Boden); Rippenenden im Zylinder (je Kreuzung vier, Dicke × Rest bis zum Mantel × Höhe)
-      const { rc } = cutRadius(b, bore, W);
-      out.overlap += cylinderArea(R) * (W - bottom) + 4 * t * Math.max(0, Math.sqrt(Math.max(0, R * R - t * t / 4)) - rc) * Math.min(Hs, b.h);
+      // eingebettet: Kreis × (Wand − Boden); Rippenenden im Zylinder (je Kreuzung vier: Fläche zwischen der Stirn bei rc und dem Mantel über
+      // die Dicke, ∫ √(R² − a²) da − t·rc für |a| ≤ t/2, × Höhe). Bis 2026-12-16 mit dem Rechteck t·(√(R² − t²/4) − rc): ohne den Bogen
+      // zwischen den Ecken, je Ende ≈ 9 mm³ zu wenig (R 6, t 4, Hs 10; gemessen am STEP aus den Formeln, seitenrippen.js)
+      const { rc } = cutRadius(b, bore, W), h2 = Math.min(t / 2, R), chord = h2 * Math.sqrt(R * R - h2 * h2) + R * R * Math.asin(h2 / R);
+      out.overlap += cylinderArea(R) * (W - bottom) + 4 * Math.max(0, chord - 2 * h2 * rc) * Math.min(Hs, b.h);
       out.bosses++;
     }
     built.push({ ...b, yc, ...cutRadius(b, bore, W) });
@@ -409,8 +411,12 @@ export function flankRibBodies(flank, probe, wall, o) {
         // ausdünnen in Weltkoordinaten: in Wandkoordinaten (Höhe × Lauflänge) ist der Weg fast gerade, die Abbildung auf die
         // gekrümmte Kontur aber nicht – ausgedünnt vor der Abbildung blieb eine Sehne quer durch die Luft
         const kept = simplifyMapped(path, pr, map, curvedLong ? ARC_TOL : SIMPLIFY, t / 2);
-        const { faces, ruled } = plateBody(kept.path, kept.path.map(() => t), kept.rows, { map, flip });
-        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled);
+        // Dicke t senkrecht (in der Höhe), nicht quer zum Weg: der Weg (Höhe, Lauflänge) steigt mit dem Deckel, quer zu ihm gemessen ist die
+        // Breite t·cos φ (Normale (cos φ, −sin φ) des Wegs) – senkrecht gemessen dann t. Bis 2026-12-16 quer zum Weg t: an der steigenden
+        // Wand dicker als eingestellt (Steigung 0,3: 4,19 statt 4 mm) und anders als der STEP-Export aus den Formeln (seitenrippen.js)
+        const widths = pathNormals(kept.path).map(n => t * Math.abs(n[0]));
+        const { faces, ruled } = plateBody(kept.path, widths, kept.rows, { map, flip });
+        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled, widths);
       }
     });
   }
