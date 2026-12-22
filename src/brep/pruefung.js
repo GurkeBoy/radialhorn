@@ -13,7 +13,9 @@ import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
-import { flankGeometry } from "./seitenrippen.js";
+import { deckRamps } from "./wandrippen-rampen.js";
+import { step } from "./fortschritt.js";
+import { flankGeometry, ringGeometry } from "./seitenrippen.js";
 import { morphPlan, rowPoint, shellPlan } from "./morph.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
@@ -743,19 +745,30 @@ export function wallRibCheck(kit, d, b, dense = true) {
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
   // Stützrippen am Flansch reichen bis zur Spitze T auf der Wand (z = T[1]); davor prüft ribCheck
   const zFlangeRibs = b.ribs?.length ? Math.max(...b.ribs.map(x => x.T[1])) + w.thickness : -Infinity;
+  // Rampen (wandrippen-rampen.js): Sollhöhe H · Anteil der Regel an der Lauflänge; dazu je Rampe zwei eigene Stellen
+  const ramps = new Map(deckRamps(d, G).map(R => [R.rib, R]));
   const spots = [];
+  const spot = (rib, sp, t) => {
+    const [x, z] = sp.P(t), D = sp.D(t), l = Math.hypot(D[0], D[1]);
+    if (z < zFlangeRibs) return;
+    if (w.bosses.some(o => Math.hypot(o.center[0] - x, o.center[1] - z) < o.d / 2 + 2)) return;
+    // Kreuzung: ein anderes Rippenstück näher als Dicke + 2 mm (der Querstrahl träfe beide)
+    if (w.ribs.some(o => o !== rib && o.path.some(p => Math.hypot(p[0] - x, p[1] - z) < w.thickness + 2))) return;
+    if (G.tilt && G.fillets.some(fl => G.wOf(x, z) > fl.a - w.thickness && G.wOf(x, z) < fl.b + w.thickness)) return;
+    // dieselbe Stelle nur einmal (eine Stelle der Teilung kann mit einer Rampenstelle zusammenfallen, z. B. ¾ der Rippe = Mitte einer Rampe
+    // über die halbe Rippe): zwei gleiche Strahlen in einem Bündel verschmelzen im Boolean, einer bliebe leer (gemessen 2026-12-21)
+    if (spots.some(o => o.rib === rib && Math.hypot(o.x - x, o.z - z) < 1e-9)) return;
+    const R = ramps.get(rib);
+    spots.push({ rib, sp, t, x, z, n: [D[1] / l, -D[0] / l], f: R ? R.factor(R.m.aOf(t)) : 1 });
+  };
   for (const rib of w.ribs) {
     const sp = G.curveOf(rib, false);
     for (const f of pick(dense, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], [0.25, 0.5, 0.75])) {
       if (f * sp.L < 6 || (1 - f) * sp.L < 6) continue;
-      const t = sp.a + f * (sp.b - sp.a), [x, z] = sp.P(t), D = sp.D(t), l = Math.hypot(D[0], D[1]);
-      if (z < zFlangeRibs) continue;
-      if (w.bosses.some(o => Math.hypot(o.center[0] - x, o.center[1] - z) < o.d / 2 + 2)) continue;
-      // Kreuzung: ein anderes Rippenstück näher als Dicke + 2 mm (der Querstrahl träfe beide)
-      if (w.ribs.some(o => o !== rib && o.path.some(p => Math.hypot(p[0] - x, p[1] - z) < w.thickness + 2))) continue;
-      if (G.tilt && G.fillets.some(fl => G.wOf(x, z) > fl.a - w.thickness && G.wOf(x, z) < fl.b + w.thickness)) continue;
-      spots.push({ rib, sp, t, x, z, n: [D[1] / l, -D[0] / l] });
+      spot(rib, sp, sp.a + f * (sp.b - sp.a));
     }
+    const R = ramps.get(rib);
+    if (R) for (const E of R.ends) for (const s of [E.Lr / 2, 0.9 * E.Lr]) if (s >= 6) spot(rib, R.sp, E.at(s));
   }
   // Strahlen gebündelt (jeder Schnitt ist ein Boolean gegen den ganzen Körper und belegt im wasm-Speicher, der nur wächst, Hunderte MB).
   // Gekippt je Seite drei Schnitte – Normalen, „+“, „−“: der Seitenstrahl kreuzt den Normalenstrahl derselben Stelle in der Rippe (ein
@@ -772,13 +785,16 @@ export function wallRibCheck(kit, d, b, dense = true) {
     const my = p => [p[0], sg * p[1], p[2]];
     spots.forEach((q, i) => {
       if (G.tilt) {
-        if (w.cap !== null && at(fr[i], half, H)[1] >= w.cap - 0.5) return;
-        shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + H))); });
-        // Seitenfläche: Fußpunkt der Seite auf H/2 gehoben, Strahl von 2 mm außen quer durch die Rippe, erster Eintritt bei 2
-        for (const e of [1, -1]) {
-          const [x, z] = G.sideOf(q.sp, e, half, q.rib.range).P(q.t), P = G.lift(x, z, H / 2);
+        // Rampen: Sollhöhe H · Anteil entlang der Normalen (wandrippen-rampen.js)
+        const Hq = H * q.f;
+        if (w.cap !== null && at(fr[i], half, Hq)[1] >= w.cap - 0.5) return;
+        shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
+        // Seitenfläche: Fußpunkt der Seite auf halbe Höhe gehoben, Strahl von 2 mm außen quer durch die Rippe, erster Eintritt bei 2 (unter
+        // 1 mm Rippenhöhe nicht: der Strahl streifte die Wand)
+        if (Hq >= 1) for (const e of [1, -1]) {
+          const [x, z] = G.sideOf(q.sp, e, half, q.rib.range).P(q.t), P = G.lift(x, z, Hq / 2);
           shoot((sg > 0 ? 0 : 3) + (e > 0 ? 1 : 2), [my(P.map((v, k) => v + e * 2 * fr[i].B[k])), my(P.map((v, k) => v - e * (w.thickness + 4) * fr[i].B[k]))], `Seite ${e > 0 ? "+" : "−"} ${where(q)}`,
-            hs => { r.wandrippeSeiten = Math.max(r.wandrippeSeiten, Math.abs(hs[0][0] - 2)); });
+            hs => { const dd = Math.abs(hs[0][0] - 2); if (dd > r.wandrippeSeiten) r.wandrippeSeitenOrt = `Seite ${e > 0 ? "+" : "−"} ${where(q)}, Stücke ${hs.length}`; r.wandrippeSeiten = Math.max(r.wandrippeSeiten, dd); });
         }
       } else if (sg === sides[0]) {
         // senkrecht ein Strahl durch das ganze Horn (Deckel und Boden auf derselben Geraden): Oberkante oben = Ende des letzten Stücks,
@@ -790,8 +806,23 @@ export function wallRibCheck(kit, d, b, dense = true) {
       }
     });
   }
+  // Befund bei einem Fehlschuss: derselbe Strahl einzeln und 0,05 mm versetzt (trifft der versetzte, liegt der Strahl auf einer Kante bzw.
+  // Naht des Körpers – ein Fall für die Strahlzuordnung, kein fehlendes Material)
+  const probe = ray => {
+    const out = { einzeln: S.rayHitsMany(body0, [ray])[0].length };
+    for (const [n, dv] of [["y+", [0, 0.05, 0]], ["y−", [0, -0.05, 0]], ["x+", [0.05, 0, 0]], ["z+", [0, 0, 0.05]]]) out[n] = S.rayHitsMany(body0, [ray.map(p => p.map((v, k) => v + dv[k]))])[0].length;
+    return JSON.stringify(out);
+  };
+  let body0 = null;
   const run = (body, list) => list.length && S.rayHitsMany(body, list.map(x => x.ray)).forEach((hs, k) => {
-    if (!hs.length) throw new Error(`Wandrippenprüfung: ${list[k].what} trifft nichts`);
+    if (!hs.length) {
+      body0 = body;
+      // Nachbarn im selben Bündel: kürzester Abstand der Strecken < 1 mm
+      const seg = (a, b) => { const d = (p, q) => Math.hypot(...p.map((v, i) => v - q[i])); let m = Infinity;
+        for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) m = Math.min(m, d(a[0].map((v, c) => v + (a[1][c] - v) * i / 20), b[0].map((v, c) => v + (b[1][c] - v) * j / 20))); return m; };
+      const near = list.filter((x, j) => j !== k && seg(x.ray, list[k].ray) < 1).map(x => `${x.what} (${seg(x.ray, list[k].ray).toFixed(3)} mm)`);
+      throw new Error(`Wandrippenprüfung: ${list[k].what} trifft nichts (Stücke: ${probe(list[k].ray)}, Strahl ${JSON.stringify(list[k].ray.map(p => p.map(v => +v.toFixed(3))))}, Nachbarn: ${near.join("; ") || "keine"}, Bündel ${list.length})`);
+    }
     list[k].take(hs); r.wandrippeStrahlen++;
   });
   run(b.body, batches[0]);
@@ -800,7 +831,7 @@ export function wallRibCheck(kit, d, b, dense = true) {
   if (!G.tilt) {
     const across = [];
     for (const sg of sides) spots.forEach((q, i) => {
-      const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.min(deck + H, w.cap) : deck + H;
+      const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.min(deck + H * q.f, w.cap) : deck + H * q.f;
       r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(top - want));
       const y = sg * (deck + (want - deck) / 2), e = half + 2;   // kurz: Nachbarrippen und Zylinder bleiben außerhalb
       across.push({ ray: [[q.x - e * q.n[0], y, q.z - e * q.n[1]], [q.x + e * q.n[0], y, q.z + e * q.n[1]]], what: `quer ${where(q)}`, take: hs => {
@@ -824,44 +855,151 @@ export function wallRibCheck(kit, d, b, dense = true) {
  * - senkrecht: Längsrippen bei Abstand Hs/2 auf der Normalen der Stelle τ – je Rippe ein Stück f·Y(τ) ± t/2 (die Senkrechte liegt auf der
  *   Normalen, trifft die Bänder also genau bei τ); Querrippen bei Hs/2 und im Eckbogen (Hs − Ro/2): ein Stück ±min(yTop, Bogen);
  * - quer (entlang T): Querrippen in einer Höhe fern der Längsrippen, ein Stück der Dicke t, mittig;
- * - entlang der Normalen von außen: Eintritt bei Hs (Längsrippen auf Mitte yc, Querrippen in der Höhe des Querstrahls).
+ * - entlang der Normalen von außen: Eintritt bei Hs (Längsrippen auf Mitte yc, Querrippen in der Höhe des Querstrahls);
+ * - Zylinder: Achse (Bohrungsboden bzw. Oberseite), Ring (Oberseite), diagonal durch die Achse (Radien, Bohrung) – eigenes Bündel.
  */
 export function flankRibCheck(kit, d, b, dense = true) {
   const S = createSurfaces(kit), G = flankGeometry(d), { Hs, t, frame, Y } = G, BIG = 10000;
-  const r = { seiteStrahlen: 0, seiteLaengs: 0, seiteAussen: 0, seiteQuerDicke: 0, seiteQuerOben: 0 };
-  const bundles = [[], [], []], at = (P, N, T, a, dd, y) => [P[0] + a * T[0] + dd * N[0], y, P[1] + a * T[1] + dd * N[1]];
+  const r = { seiteStrahlen: 0, seiteLaengs: 0, seiteAussen: 0, seiteQuerDicke: 0, seiteQuerOben: 0, seiteZylinderOben: 0, seiteZylinderRadius: 0, seiteRampe: 0 };
+  const bundles = [[], [], [], [], []], at = (P, N, T, a, dd, y) => [P[0] + a * T[0] + dd * N[0], y, P[1] + a * T[1] + dd * N[1]];
   const mx = p => [-p[0], p[1], p[2]];
   const shoot = (k, ray, what, take) => { for (const m of [false, true]) bundles[k].push({ ray: m ? ray.map(mx) : ray, what: `${what}${m ? " links" : ""}`, take }); };
-  const near = tau => G.cross.some(c => Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) < t + 4);
+  const reach = Math.max(t, ...G.bosses.map(b => 2 * b.R)) + 4;
+  const near = tau => G.cross.some(c => Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) < reach);
+  // voll hoch (nicht in einer Rampe): dort die Höhe Hs
+  const full = tau => G.long.every(l => l.hOf(tau) >= Hs - 1e-9);
   for (const L of G.long.slice(0, 1)) for (const f of pick(dense, [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.97], [0.3, 0.7])) {
     const tau = L.a + (L.b - L.a) * f;
-    if (near(tau)) continue;
-    const { P, N, T } = frame(tau), want = G.long.map(l => l.f * Y(tau)).sort((x, y) => x - y);
+    // in der Schleife einer Faltung (τ1, τ2) endet die Zeile innen – die Außenkante dort prüft der Strahl auf die Kante X
+    if (near(tau) || !full(tau) || G.long.some(l => l.folds.some(F => tau > F.t1 && tau < F.t2))) continue;
+    const { P, N, T } = frame(tau), want = G.long.map(l => l.yc(tau)).sort((x, y) => x - y);
     shoot(0, [at(P, N, T, 0, Hs / 2, -BIG), at(P, N, T, 0, Hs / 2, BIG)], `Längsrippen senkrecht bei τ ${tau.toFixed(3)}`, hs => {
       if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: senkrecht bei τ ${tau.toFixed(3)} ${hs.length} Stücke statt ${want.length}`);
       hs.forEach(([a0, a1], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(a0 - BIG - (want[i] - t / 2)), Math.abs(a1 - BIG - (want[i] + t / 2))); });
     });
     for (const yc of want) shoot(2, [at(P, N, T, 0, Hs + 3, yc), at(P, N, T, 0, 1, yc)], `Längsrippe außen bei τ ${tau.toFixed(3)}`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
   }
+  // Faltung: Kante X (Selbstschnitt der Parallele) – Strahl auf der Winkelhalbierenden der Normalen bei τ1 und τ2, Eintritt genau in X;
+  // daneben je eine Zeile außerhalb der Schleife mit voller Höhe. Eigenes Bündel: der Strahl auf X kreuzt die Nachbarn fast parallel
+  for (const L of G.long) for (const F of L.folds) {
+    const A = frame(F.t1), B = frame(F.t2), m = [A.N[0] + B.N[0], A.N[1] + B.N[1]], lm = Math.hypot(...m), M = [m[0] / lm, m[1] / lm];
+    const y = L.yc((F.t1 + F.t2) / 2), Xp = (dd) => [F.X[0] + dd * M[0], y, F.X[1] + dd * M[1]];
+    shoot(4, [Xp(3), Xp(-1)], `Längsrippe Kante der Faltung τ ${F.t1.toFixed(4)}/${F.t2.toFixed(4)}`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+    // Fächer: senkrecht durch die Mitte der Zeile bei (τ1 + τ2)/2 (von der Einbettung nach X), Band f·Y ± t/2 dieser Stelle
+    if (L === G.long[0]) {
+      const tm = (F.t1 + F.t2) / 2, { P, N } = frame(tm), Q = [(P[0] - G.e * N[0] + F.X[0]) / 2, (P[1] - G.e * N[1] + F.X[1]) / 2];
+      const want = G.long.map(l => l.yc(tm)).sort((x, y) => x - y);
+      shoot(3, [[Q[0], -BIG, Q[1]], [Q[0], BIG, Q[1]]], `Längsrippen senkrecht im Fächer τ ${tm.toFixed(4)}`, hs => {
+        if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Fächer ${hs.length} Stücke statt ${want.length}`);
+        hs.forEach(([a0, a1], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(a0 - BIG - (want[i] - t / 2)), Math.abs(a1 - BIG - (want[i] + t / 2))); });
+      });
+    }
+    for (const tau of [F.t1 - (F.tc - F.t1) / 2, F.t2 + (F.t2 - F.te) * 50]) {
+      const { P, N, T } = frame(tau);
+      shoot(2, [at(P, N, T, 0, Hs + 3, L.yc(tau)), at(P, N, T, 0, 1, L.yc(tau))], `Längsrippe außen neben der Faltung τ ${tau.toFixed(4)}`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+    }
+  }
+  // Rampen der Längsrippen: entlang N von außen bis in die Wand, Eintritt bei der Höhe Hs · rampShape (über die Lauflänge, nicht über den
+  // Parameter des Baus)
+  for (const L of G.long) if (L.ramp) {
+    const R = L.ramp, xs = pick(dense, [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95], [0.3, 0.7]);
+    const taus = [...(R.start > 0 ? xs.map(f => G.tauAtArc(R.sa + f * R.start)) : []), ...(R.end > 0 ? xs.map(f => G.tauAtArc(R.sb - f * R.end)) : [])];
+    for (const tau of taus) {
+      if (near(tau)) continue;
+      const { P, N, T } = frame(tau), yc = L.yc(tau), h = L.hOf(tau), sv = G.arcOf(tau), q = 1e-4;
+      const k = (L.hOf(G.tauAtArc(sv + q)) - L.hOf(G.tauAtArc(sv - q))) / (2 * q);
+      shoot(2, [at(P, N, T, 0, Hs + 3, yc), at(P, N, T, 0, -1, yc)], `Längsrippe Rampe bei τ ${tau.toFixed(3)}`, hs => { r.seiteRampe = Math.max(r.seiteRampe, slanted(hs[0][0] - (Hs + 3 - Math.max(h, 0)), k)); });
+    }
+  }
+  // Abweichung entlang N an einer Stelle mit Steigung k (Höhe über der Lauflänge): senkrecht zur Fläche |Δ| / √(1 + k²) – die Anpassung
+  // hält den Abstand ein, entlang N wächst er an steilen Stellen der Rampe (Ellipse am Ende senkrecht)
+  const slanted = (dev, k) => Math.abs(dev) / Math.hypot(1, k);
+  // Höhe oben bzw. unten, auf der die Außenkante der Querrippe auf dd fällt (d(y) fällt zum Ende hin)
+  const reachY = (c, dd, sign) => {
+    if (c.dOut(0) < dd) return 0;
+    let lo = 0, hi = c.yTop;
+    if (c.dOut(sign * hi) >= dd) return hi;
+    for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; c.dOut(sign * m) >= dd ? (lo = m) : (hi = m); }
+    return lo;
+  };
   for (const c of G.cross) {
-    const { P, N, T, Ro, cy, yTop } = c, bands = G.long.map(l => l.f * Y(c.tau));
-    // Höhe fern der Längsrippen (Mitte der größten Lücke zwischen ihren Bändern und ±0,8·cy)
-    const edges = [-0.8 * Math.min(cy, yTop), ...bands.flatMap(y => [y - t / 2 - 1, y + t / 2 + 1]), 0.8 * Math.min(cy, yTop)].sort((x, y) => x - y);
+    if (c.connect) continue;   // Ring: unten
+    const { P, N, T, Ro, cy, yTop } = c, mine = G.bosses.filter(b => b.P === P);
+    const bands = [...G.long.map(l => [l.yc(c.tau), t / 2 + 1]), ...mine.map(b => [b.yc, b.R + 1])];
+    // Höhe fern der Längsrippen und Zylinder (Mitte der größten Lücke zwischen ihren Bändern und ±0,8·cy)
+    const edges = [-0.8 * Math.min(cy, yTop), ...bands.flatMap(([y, h]) => [y - h, y + h]), 0.8 * Math.min(cy, yTop)].sort((x, y) => x - y);
     let yq = 0, gap = -1;
     for (let i = 0; i + 1 < edges.length; i += 2) if (edges[i + 1] - edges[i] > gap) { gap = edges[i + 1] - edges[i]; yq = (edges[i] + edges[i + 1]) / 2; }
     if (!(gap > 0)) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} ohne freie Höhe`);
-    for (const dd of Ro > 0.5 ? [Hs / 2, Hs - Ro / 2] : [Hs / 2]) {
-      const u = dd - (Hs - Ro), top = Ro > 0 && u > 0 ? Math.min(yTop, cy + Math.sqrt(Ro * Ro - u * u)) : yTop;
+    // senkrecht durch die Mitte der Rippe; nicht durch eine Bohrung (die teilte das Stück)
+    for (const dd of (Ro > 0.5 ? [Hs / 2, Hs - Ro / 2] : [Hs / 2]).filter(x => !mine.some(b => b.r > 0 && x > b.bore - 1e-6))) {
+      // ohne Rampe aus dem Bogen (unabhängig von dOut), mit Rampe aus dOut
+      const u = dd - (Hs - Ro), top = c.ramp ? reachY(c, dd, 1) : Ro > 0 && u > 0 ? Math.min(yTop, cy + Math.sqrt(Ro * Ro - u * u)) : yTop;
+      const bot = c.ramp ? reachY(c, dd, -1) : top;
+      // mit Rampe senkrecht zur Außenkante gemessen (der Strahl läuft in der Höhe, die Kante fällt mit d'(y)): |Δy| · |d'| / √(1 + d'²)
+      const across = (dy, y) => { if (!c.ramp) return Math.abs(dy); const k = (c.dOut(y + 1e-4) - c.dOut(y - 1e-4)) / 2e-4; return Math.abs(dy) * Math.abs(k) / Math.hypot(1, k); };
       shoot(0, [at(P, N, T, 0, dd, -BIG), at(P, N, T, 0, dd, BIG)], `Querrippe ${c.id} senkrecht bei ${dd.toFixed(1)}`, hs => {
         if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} senkrecht ${hs.length} Stücke`);
-        r.seiteQuerOben = Math.max(r.seiteQuerOben, Math.abs(hs[0][0] - BIG + top), Math.abs(hs[0][1] - BIG - top));
+        r.seiteQuerOben = Math.max(r.seiteQuerOben, across(hs[0][0] - BIG + bot, -bot), across(hs[0][1] - BIG - top, top));
       });
     }
     shoot(1, [at(P, N, T, -t / 2 - 3, Hs / 2, yq), at(P, N, T, t / 2 + 3, Hs / 2, yq)], `Querrippe ${c.id} quer`, hs => {
       if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Querrippe ${c.id} quer ${hs.length} Stücke`);
       r.seiteQuerDicke = Math.max(r.seiteQuerDicke, Math.abs(hs[0][0] - 3), Math.abs(hs[0][1] - 3 - t));
     });
-    shoot(2, [at(P, N, T, 0, Hs + 3, yq), at(P, N, T, 0, 1, yq)], `Querrippe ${c.id} außen`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+    shoot(2, [at(P, N, T, 0, Hs + 3, yq), at(P, N, T, 0, -1, yq)], `Querrippe ${c.id} außen`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - (Hs + 3 - c.dOut(yq)))); });
+    // Rampen: entlang N in der Rampe, fern der Längsrippen und Zylinder
+    if (c.ramp) for (const [L0, sign] of [[c.ramp.start, -1], [c.ramp.end, 1]]) if (L0 > 0) for (const f of pick(dense, [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95], [0.3, 0.7])) {
+      const y = sign * (yTop - f * L0);
+      if (bands.some(([yb, hb]) => Math.abs(y - yb) < hb)) continue;
+      const k = (c.dOut(y + 1e-4) - c.dOut(y - 1e-4)) / 2e-4;
+      shoot(2, [at(P, N, T, 0, Hs + 3, y), at(P, N, T, 0, -1, y)], `Querrippe ${c.id} Rampe bei ${y.toFixed(2)}`, hs => { r.seiteRampe = Math.max(r.seiteRampe, slanted(hs[0][0] - (Hs + 3 - c.dOut(y)), k)); });
+    }
+  }
+  // Ring über die Kante: senkrecht in der Mitte (bei Hs/2 und im Eckbogen) von der Unterkante bis T, quer (Dicke), von außen entlang dir
+  // (Eintritt bei Hs) in einer Höhe fern der Längsrippen und Zylinder, diagonal durch die Mitte des Eckbogens (Radius)
+  if (G.cross.some(c => c.connect)) {
+    r.seiteRingOben = 0; r.seiteRingBogen = 0;
+    for (const R of ringGeometry(d)) {
+      const c = G.cross.find(x => x.connect && x.id === R.id), mine = c ? G.bosses.filter(b => b.P === c.P) : [];
+      const Q = (dd, h, a) => [R.P0[0] + dd * R.dir[0] + a * R.n[0], h, R.P0[1] + dd * R.dir[1] + a * R.n[1]];
+      const bottom = R.low ?? -R.T, bands = [...(c ? G.long.map(l => [l.yc(c.tau), t / 2 + 1]) : []), ...mine.map(b => [b.yc, b.R + 1])];
+      const edges = [bottom + 1, ...bands.flatMap(([y, h]) => [y - h, y + h]), 0.8 * R.T].sort((x, y) => x - y);
+      let yq = 0, gap = -1;
+      for (let i = 0; i + 1 < edges.length; i += 2) if (edges[i + 1] - edges[i] > gap) { gap = edges[i + 1] - edges[i]; yq = (edges[i] + edges[i + 1]) / 2; }
+      if (!(gap > 0)) throw new Error(`Seitenrippenprüfung: Ring ${R.id} ohne freie Höhe`);
+      for (const dd of (R.Ro > 0.5 ? [Hs / 2, Hs - R.Ro / 2] : [Hs / 2]).filter(x => !mine.some(b => b.r > 0 && x > b.bore - 1e-6))) {
+        const u = dd - (Hs - R.Ro), top = R.Ro > 0 && u > 0 ? R.T - R.Ro + Math.sqrt(R.Ro * R.Ro - u * u) : R.T;
+        const bot = R.low ?? -top;
+        shoot(0, [Q(dd, -BIG, 0), Q(dd, BIG, 0)], `Ring ${R.id} senkrecht bei ${dd.toFixed(1)}`, hs => {
+          if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Ring ${R.id} senkrecht ${hs.length} Stücke`);
+          r.seiteRingOben = Math.max(r.seiteRingOben, Math.abs(hs[0][0] - BIG - bot), Math.abs(hs[0][1] - BIG - top));
+        });
+      }
+      shoot(1, [Q(Hs / 2, yq, -t / 2 - 3), Q(Hs / 2, yq, t / 2 + 3)], `Ring ${R.id} quer`, hs => {
+        if (hs.length !== 1) throw new Error(`Seitenrippenprüfung: Ring ${R.id} quer ${hs.length} Stücke`);
+        r.seiteQuerDicke = Math.max(r.seiteQuerDicke, Math.abs(hs[0][0] - 3), Math.abs(hs[0][1] - 3 - t));
+      });
+      shoot(2, [Q(Hs + 3, yq, 0), Q(1, yq, 0)], `Ring ${R.id} außen`, hs => { r.seiteAussen = Math.max(r.seiteAussen, Math.abs(hs[0][0] - 3)); });
+      if (R.Ro > 0.5) for (const sg of R.low === null ? [1, -1] : [1]) {
+        const C = [Hs - R.Ro, sg * (R.T - R.Ro)], q = Math.SQRT1_2, E = R.Ro + 3;
+        shoot(3, [Q(C[0] + E * q, C[1] + sg * E * q, 0), Q(C[0], C[1], 0)], `Ring ${R.id} Bogen`, hs => { r.seiteRingBogen = Math.max(r.seiteRingBogen, Math.abs(hs[0][0] - 3)); });
+      }
+    }
+  }
+  // Zylinder: entlang der Achse von außen (Eintritt am Boden der Bohrung bzw. an der Oberseite), entlang N im Ring (Oberseite), diagonal
+  // in der Ebene aus T und Senkrechter durch die Achse (außerhalb des Radius liegt die Diagonale neben beiden Rippen): Radien
+  for (const b of G.bosses) {
+    const P3 = (a, y, dd) => [b.P[0] + a * b.T[0] + dd * b.N[0], b.yc + y, b.P[1] + a * b.T[1] + dd * b.N[1]], q = Math.SQRT1_2;
+    const floor = b.r > 0 ? b.bore : b.top, ring = (b.R + b.r) / 2;
+    shoot(2, [P3(0, 0, b.top + 3), P3(0, 0, 1)], `Zylinder ${b.id} Achse`, hs => { r.seiteZylinderOben = Math.max(r.seiteZylinderOben, Math.abs(hs[0][0] - (b.top + 3 - floor))); });
+    shoot(2, [P3(ring * q, ring * q, b.top + 3), P3(ring * q, ring * q, 1)], `Zylinder ${b.id} Ring`, hs => { r.seiteZylinderOben = Math.max(r.seiteZylinderOben, Math.abs(hs[0][0] - 3)); });
+    const dm = b.r > 0 ? (b.bore + b.top) / 2 : 0.6 * b.top, E = b.R + 3;
+    shoot(3, [P3(-E * q, -E * q, dm), P3(E * q, E * q, dm)], `Zylinder ${b.id} diagonal`, hs => {
+      const want = b.r > 0 ? [[3, 3 + b.R - b.r], [3 + b.R + b.r, 3 + 2 * b.R]] : [[3, 3 + 2 * b.R]];
+      if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Zylinder ${b.id} diagonal ${hs.length} Stücke statt ${want.length}`);
+      hs.forEach((h, i) => { r.seiteZylinderRadius = Math.max(r.seiteZylinderRadius, Math.abs(h[0] - want[i][0]), Math.abs(h[1] - want[i][1])); });
+    });
   }
   for (const list of bundles) if (list.length) S.rayHitsMany(b.body, list.map(x => x.ray)).forEach((hs, k) => {
     if (!hs.length) throw new Error(`Seitenrippenprüfung: ${list[k].what} trifft nichts`);
@@ -946,48 +1084,49 @@ export function formCheck(kit, d, b, dense = false) {
   const body = b.plain ?? b.body;
   let r, lim;
   if (d.s.round) {
-    r = shell ? roundFormulaCheck(kit, d, body, dense) : roundAirCheck(kit, d, body, dense);
+    r = (step("Prüfung: Schale"), shell) ? roundFormulaCheck(kit, d, body, dense) : roundAirCheck(kit, d, body, dense);
     lim = shell ? { innenSenkrecht: EPS_FORM + planErr, aussenSenkrecht: EPS_FORM + planErr, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, kappe: EPS_FORM };
   } else if (d.s.oval) {
-    r = shell ? hullFormulaCheck(b.F, d, body, b.w, dense) : hullAirCheck(b.F, b.sec, body, dense);
+    r = (step("Prüfung: Schale"), shell) ? hullFormulaCheck(b.F, d, body, b.w, dense) : hullAirCheck(b.F, b.sec, body, dense);
     lim = shell ? { innen: EPS_FORM, aussen: EPS_FORM, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, deckel: EPS_FORM };
   } else {
     const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
     if (!shell && d.morph?.r > 0) {
+      step("Prüfung: Luft");
       r = radialMorphAirCheck(kit, d, body, dense);
       lim = { rundung: EPS_FORM, deckel: EPS_FORM, seite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
     } else {
-      r = shell ? radialFormulaCheck(kit, d, body, dense) : radialAirCheck(kit, d, body, dense);
+      r = (step("Prüfung: Schale"), shell) ? radialFormulaCheck(kit, d, body, dense) : radialAirCheck(kit, d, body, dense);
       lim = shell ? { hInnenS: EPS_FORM + sideErr, hAussenS: EPS_FORM + sideErr, xInnenS: EPS_FORM + planErr, xAussenS: EPS_FORM + planErr, mundSenkrecht: EPS_FORM }
         : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
     }
   }
   if (shell) lim.platteAnschluss = EPS_FORM;
   if (shell && !d.s.round && !d.s.oval && d.edgeR > 0) {
-    Object.assign(r, radialEdgeCheck(kit, d, body, dense));
+    Object.assign(r, (step("Prüfung: gerundete Kanten"), radialEdgeCheck)(kit, d, body, dense));
     lim.kante = EPS_FORM;
   }
   if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
-    Object.assign(r, vaneCheck(kit, d, body, dense));
+    Object.assign(r, (step("Prüfung: Lamellen"), vaneCheck)(kit, d, body, dense));
     Object.assign(lim, { dicke: EPS_FORM, stirn: EPS_FORM });
   }
   if (shell && d.flange) {
-    Object.assign(r, flangeCheck(kit, d, body, dense));
+    Object.assign(r, (step("Prüfung: Throat-Flansch"), flangeCheck)(kit, d, body, dense));
     Object.assign(lim, { seiten: EPS_FORM, rand: EPS_FORM, rundung: EPS_FORM, bohrungen: EPS_FORM });
   }
   if (b.ribs) {
-    Object.assign(r, ribCheck(kit, d, b, dense));
+    Object.assign(r, (step("Prüfung: Stützrippen"), ribCheck)(kit, d, b, dense));
     Object.assign(lim, { rippenSeiten: EPS_FORM, rippenSchraege: EPS_FORM, rippenBoden: EPS_FORM, rippenVerloren: 0 });
   }
   if (d.wallRibs) {
-    Object.assign(r, wallRibCheck(kit, d, b, dense));
+    Object.assign(r, (step("Prüfung: Wandrippen"), wallRibCheck)(kit, d, b, dense));
     // gekippt zwei Anpassungen hintereinander: die Ecken des Grundrisses sind Schnitte der angepassten Seitenlinien (≤ EPS_FORM neben der
     // Formel), die Seitenfläche geht an ihren Enden durch diese Ecken (sonst teilten Nachbarflächen keine Kante) und ist selbst auf
     // EPS_FORM angepasst – Schranke 2·EPS_FORM (gemessen 2026-12-14: bis 1,013·10⁻⁵ mm, Verrundung im Seitenriss)
     Object.assign(lim, { wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, wandrippeVerloren: 0, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
     if (d.wallRibs.flank) {
-      Object.assign(r, flankRibCheck(kit, d, b, dense));
-      Object.assign(lim, { seiteLaengs: EPS_FORM, seiteAussen: EPS_FORM, seiteQuerDicke: EPS_FORM, seiteQuerOben: EPS_FORM });
+      Object.assign(r, (step("Prüfung: Seitenrippen"), flankRibCheck)(kit, d, b, dense));
+      Object.assign(lim, { seiteLaengs: EPS_FORM, seiteAussen: EPS_FORM, seiteQuerDicke: EPS_FORM, seiteQuerOben: EPS_FORM, seiteZylinderOben: EPS_FORM, seiteZylinderRadius: EPS_FORM, seiteRampe: EPS_FORM, seiteRingOben: EPS_FORM, seiteRingBogen: EPS_FORM });
     }
   }
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };

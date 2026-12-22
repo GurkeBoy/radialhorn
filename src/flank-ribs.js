@@ -327,9 +327,11 @@ export function flankRibBodies(flank, probe, wall, o) {
       for (const f of body.surfaces) f.flank = true;
       out.surfaces.push(...body.surfaces);
       out.volume += body.volume;
-      // eingebettet: Kreis × (Wand − Boden); Rippenenden im Zylinder (je Kreuzung vier, Dicke × Rest bis zum Mantel × Höhe)
-      const { rc } = cutRadius(b, bore, W);
-      out.overlap += cylinderArea(R) * (W - bottom) + 4 * t * Math.max(0, Math.sqrt(Math.max(0, R * R - t * t / 4)) - rc) * Math.min(Hs, b.h);
+      // eingebettet: Kreis × (Wand − Boden); Rippenenden im Zylinder (je Kreuzung vier: Fläche zwischen der Stirn bei rc und dem Mantel über
+      // die Dicke, ∫ √(R² − a²) da − t·rc für |a| ≤ t/2, × Höhe). Bis 2026-12-16 mit dem Rechteck t·(√(R² − t²/4) − rc): ohne den Bogen
+      // zwischen den Ecken, je Ende ≈ 9 mm³ zu wenig (R 6, t 4, Hs 10; gemessen am STEP aus den Formeln, seitenrippen.js)
+      const { rc } = cutRadius(b, bore, W), h2 = Math.min(t / 2, R), chord = h2 * Math.sqrt(R * R - h2 * h2) + R * R * Math.asin(h2 / R);
+      out.overlap += cylinderArea(R) * (W - bottom) + 4 * Math.max(0, chord - 2 * h2 * rc) * Math.min(Hs, b.h);
       out.bosses++;
     }
     built.push({ ...b, yc, ...cutRadius(b, bore, W) });

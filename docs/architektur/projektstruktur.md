@@ -71,7 +71,8 @@ src/
                              Luftvolumen: Rundung in den Zeilen – morphPlan, rowPoint –, Streifen, Nähen; genähte scharfe Schale nach Höhenlinien – shellPlan,
                              buildRadialSewnShell), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
                              den Wandformeln, Grundriss mit Knick und Spitzen), wandrippen.js (Wandrippen auf Deckel/Boden des
-                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), seitenrippen.js (Seitenrippen auf der
+                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), wandrippen-rampen.js (Rampen der
+                             Deckelrippen: angepasste Flächen, deckRamps ohne OpenCascade, withDeckRamps), seitenrippen.js (Seitenrippen auf der
                              genähten Schale: Längsrippen als angepasste Flächen, Querrippen als exaktes Profil – flankGeometry, flankRibSolids,
                              flankRibsCovered), export.js (brepUncovered, buildBody, brepStep mit
                              Sicherung, buildStep/checkStep: Prüfung am zurückgelesenen STEP in frischer Instanz, brepStl: STL aus dem geprüften STEP vernetzt, brepInput für den Worker), pruefung.js (Strahlprüfung gegen die Formel: dicht in den Tests,

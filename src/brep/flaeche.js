@@ -80,16 +80,19 @@ export function createSurfaces(kit) {
   function fitPatches(Fs, wss, vss, eps = EPS_FORM) {
     wss = wss.map(ws => [...ws]); vss = vss.map(vs => [...vs]);
     const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > eps ? [(xs[i - 1] + x) / 2, x] : [x]);
+    let worstAt = null;
     for (let it = 0; it < 20; it++) {
       const surfs = Fs.map((row, k) => row.map((F, m) => tensorInterp(F, wss[m], vss[k])));
       const dws = wss.map(ws => new Array(ws.length - 1).fill(0)), dvs = vss.map(vs => new Array(vs.length - 1).fill(0));
       let maxDev = 0;
+      worstAt = null;
+      const note = (d, k, m, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, k, m, w, v, P: Fs[k][m](w, v) }; };
       surfs.forEach((row, k) => row.forEach((S, m) => {
         const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k];
         const err = (w, v) => { const p = S.Value(w, v), q = F(w, v); return Math.hypot(p.X() - q[0], p.Y() - q[1], p.Z() - q[2]); };
         for (let i = 0; i + 1 < ws.length; i++) for (let j = 0; j + 1 < vs.length; j++) {
           const wm = (ws[i] + ws[i + 1]) / 2, vm = (vs[j] + vs[j + 1]) / 2, ew = err(wm, vs[j]), ev = err(ws[i], vm);
-          dw[i] = Math.max(dw[i], ew); dv[j] = Math.max(dv[j], ev); maxDev = Math.max(maxDev, ew, ev);
+          dw[i] = Math.max(dw[i], ew); dv[j] = Math.max(dv[j], ev); maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
           if (ew <= eps && ev <= eps) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > eps) { dw[i] = Math.max(dw[i], ec); dv[j] = Math.max(dv[j], ec); } }
         }
       }));
@@ -97,7 +100,8 @@ export function createSurfaces(kit) {
       for (const row of surfs) for (const S of row) S.delete();
       wss = wss.map((ws, m) => refine(ws, dws[m])); vss = vss.map((vs, k) => refine(vs, dvs[k]));
     }
-    throw new Error(`Fläche: Genauigkeit ${eps} mm nach 20 Verfeinerungen nicht erreicht`);
+    const wa = worstAt;   // wo der Fehler blieb (Stück k, Abschnitt m, Parameter, Punkt): ein Knick der Formel zeigt sich so
+    throw new Error(`Fläche: Genauigkeit ${eps} mm nach 20 Verfeinerungen nicht erreicht` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
   }
 
   /** Eine Fläche bzw. Abschnitte mit gemeinsamem v (Sonderfall von fitPatches mit einem Stück). */

@@ -22,6 +22,7 @@ import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
 import { meshDefects } from "../mesh-check.js";
+import { step } from "./fortschritt.js";
 import { meshVolume } from "../volume.js";
 
 /**
@@ -87,6 +88,7 @@ function edgesCovered(d) {
  */
 export function buildBody(kit, d) {
   let b;
+  step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
   else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
   else {
@@ -99,11 +101,13 @@ export function buildBody(kit, d) {
   // für die Formelprüfung der Schale und des Flanschs, shell: Schale ohne Flansch (Wandlage), ribs: Lage der Rippen
   if (d.flange && d.wall > 0) {
     const shell = b.body, air = b.air();
+    step("Bau: Throat-Flansch");
     b.body = withThroatFlange(kit, shell, air, d.flange);
     if (d.flange.ribs) {
       b.shell = shell;
       b.ribs = ribPlan(kit, shell, d.flange, d.wall);
       b.plain = b.body;
+      step("Bau: Stützrippen");
       b.body = withFlangeRibs(kit, b.body, air, b.ribs);
     }
   }
@@ -131,6 +135,7 @@ export const brepInput = d => ({
  */
 export function buildStep(kit, d, fileName) {
   const b = buildBody(kit, d);
+  step("Bau: Bericht und STEP schreiben");
   const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
@@ -146,6 +151,7 @@ export function buildStep(kit, d, fileName) {
  * @returns {{ r, over }}  formCheck
  */
 export function checkStep(kit, d, built, dense = false) {
+  step("Prüfung: STEP zurücklesen");
   const back = kit.readStep(built.step), rb = kit.report(back);
   if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
     throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);

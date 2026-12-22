@@ -72,6 +72,18 @@ export function createKit(oc) {
   const cut = (a, b) => run(new oc.BRepAlgoAPI_Cut(a, b, P));
   const common = (a, b) => run(new oc.BRepAlgoAPI_Common(a, b, P));
   const fuse = (a, b) => run(new oc.BRepAlgoAPI_Fuse(a, b, P));
+  /** Körper a mit vielen Werkzeugen in EINER Operation vereinen (die Werkzeuge dürfen sich gegenseitig durchdringen). Je Einzelvereinigung
+   *  wuchs der wasm-Speicher um die Datenstruktur des ganzen Horns (Ring mit drei Seitenlängsrippen und Zylindern: 42 Schritte, bis an die
+   *  Grenze von 4,3 GB, gemessen 2026-12-20). */
+  const fuseMany = (a, tools) => {
+    if (!tools.length) return a;
+    const args = new oc.NCollection_List_TopoDS_Shape(), tl = new oc.NCollection_List_TopoDS_Shape();
+    args.Append(a); for (const t of tools) tl.Append(t);
+    const op = new oc.BRepAlgoAPI_Fuse();
+    op.SetArguments(args); op.SetTools(tl); op.Build(new oc.Message_ProgressRange());
+    if (!op.IsDone()) { op.delete(); throw new Error("Vereinen mehrerer Körper gescheitert"); }
+    return run(op);
+  };
 
   function parts(shape, type) {
     const out = [], ex = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum[type], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
@@ -433,7 +445,7 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, parts, revolve,
+    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, parts, revolve,
     volumeOf, sameVolume, areaOf, report, meshTriangles, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };
