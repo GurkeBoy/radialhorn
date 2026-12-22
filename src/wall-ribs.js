@@ -1177,8 +1177,12 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         for (let q = 0; q + 1 < piece.length && !rounded; q++) {
           const ra = pieceRows[q], rb = pieceRows[q + 1];
           if (!ra.side || !rb.side) continue;
+          // die Außenkontur (dOut = 0) ist eine Stützstelle, die Schale springt dort von voller Höhe auf nichts: je Abschnitt zählt, auf
+          // welcher Seite er liegt – mit der Höhe am Punkt selbst zählte der erste Abschnitt außen nur halb (≈ 130 mm³ je Ende, 2026-12-22)
+          const outside = ra.dOut + rb.dOut > 0;
           const over = r => {
-            const clip = Math.max(r.surf ?? -Infinity, r.low === -RING_OVERLAP ? 0 : r.low);
+            const surf = outside ? -Infinity : r.surf ?? ra.surf ?? rb.surf ?? -Infinity;
+            const clip = Math.max(surf, r.low === -RING_OVERLAP ? 0 : r.low);
             return r.segs.reduce((v, [lo, hi]) => v + Math.max(0, hi - Math.max(lo, clip)), 0);
           };
           ringAdded += t * dist(piece[q], piece[q + 1]) * (over(ra) + over(rb)) / 2;
