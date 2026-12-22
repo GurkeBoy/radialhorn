@@ -17,7 +17,7 @@ import { deckGeometry } from "./wandrippen.js";
 import { deckRamps } from "./wandrippen-rampen.js";
 import { step } from "./fortschritt.js";
 import { flankGeometry, ringGeometry } from "./seitenrippen.js";
-import { morphPlan, rowPoint, shellPlan } from "./morph.js";
+import { morphPlan, morphInner, outerNormal, rowPoint, shellPlan } from "./morph.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -322,13 +322,15 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   const { plan, T, M, a } = radialPlan(d, 2 * t), xIn = along(plan), xOut = envelope(plan, t);
   const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0, platteAnschluss: 0 };
   const th = d.flange?.thickness ?? 0, vr = d.vanes?.ok ? vaneReference(d) : null;
+  // runder Throat: senkrechte Strahlen nur über dem Deckel, nicht durch die Rundung (die prüft radialMorphShellCheck)
+  const inRound = d.morph?.r > 0 ? morphRoundZone(d) : () => false;
   // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
   // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
   const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4), rays = [];
   for (let i = 1; i < nv; i++) for (const f of [0, 0.45, 0.9]) {
     const z = s.zMouth * i / nv, x = vr ? vr.free(z, f * xIn(z), xIn(z)) : f * xIn(z), rr = z >= zF ? Math.hypot(x, z - zF) : (z - zF) + Math.abs(x);
     const zone = plateZone(th, z);
-    if (z >= zF && rr > s.arcR - t || zone === "aus") continue;
+    if (z >= zF && rr > s.arcR - t || zone === "aus" || inRound(x, z)) continue;
     const expIn = hp(zF + rr), expOut = Math.min(hOut(zF + rr), hMouth / 2 + t), end = zone === "platte" ? expOut + 1 : B;
     const ray = [[x, zone === "platte" ? 0 : -B, z], [x, end, z]];
     rays.push({ ray, take: all => {
@@ -423,6 +425,50 @@ export function radialMorphAirCheck(kit, d, body, dense = true) {
   return r;
 }
 
+/** Runder Throat an der Schale: Außenpunkte der Rundung und gerundete Abschnitte der Wand (shellPlan bzw. edgePlan). */
+const morphShellForm = d => (d.edgeR > 0 ? edgePlan(d) : shellPlan(d)).mo;
+
+/** Liegt (x, z) in der Draufsicht neben dem Deckel, also über der inneren oder äußeren Rundung? */
+function morphRoundZone(d) {
+  const { p, sections, at } = morphShellForm(d), table = [];
+  for (const sc of sections) for (let i = 0; i <= 200; i++) { const u = sc.u0 + (sc.u1 - sc.u0) * i / 200; for (const q of [morphInner(p, sc.k, u, 1), at(sc.k, u, 1)]) table.push([q[2], q[0]]); }
+  const zEnd = Math.max(...table.map(q => q[0]));
+  // kleinste Breite des Deckels im Umkreis von 3 mm in z (die Stellen der Tabelle liegen dichter)
+  return (x, z) => z <= zEnd + 1 && Math.abs(x) > Math.min(...table.filter(q => Math.abs(q[0] - z) <= 3).map(q => q[1]), Infinity) - 0.5;
+}
+
+/**
+ * Schale des Radialhorns mit rundem Throat gegen die Formel (morph.js, morphTurn): innen Strahlen vom Mittelpunkt des Viertelkreises durch die
+ * Rundung (dort beginnt die Wand), außen von 5 mm vor der Rundung entlang ihrer Normalen (dort beginnt sie von außen); am Throat Strahlen
+ * entlang der Achse knapp außerhalb des Kreises (Wand ab z = 0). Auf den Flächengrenzen (Knick des Deckels) keine.
+ */
+export function radialMorphShellCheck(kit, d, body, dense = true) {
+  const { p, sections, at } = morphShellForm(d), out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
+  let q = 0;
+  const shootAt = (A, Bp, key, want, what) => { const m = QUADS[q++ % 4]; rays.push({ ray: [quad(A, m), quad(Bp, m)], take: segs => {
+    if (!segs.length) throw new Error(`Formelprüfung Übergang: ${what} trifft nichts`);
+    r.uebergangStrahlen++; r[key] = Math.max(r[key], Math.abs(segs[0][0] - want));
+  } }); };
+  const ws = pick(dense, [0.1, 0.3, 0.5, 0.7, 0.9], [0.3, 0.7]), vs = pick(dense, [0.15, 0.4, 0.6, 0.85], [0.3, 0.7]);
+  for (const sc of p.sections.filter(p.rounded)) for (const w of ws) for (const v of vs) {
+    const u = sc.u0 + (sc.u1 - sc.u0) * w, rw = p.gk({ k: sc.k, u0: 0, u1: 1 }, u), S = morphInner(p, sc.k, u, v), [cx, cz] = rowPoint(rw.P, rw.kappa, rw.r), C = [cx, rw.H - rw.r, cz];
+    const dv = S.map((x, i) => x - C[i]), l = Math.hypot(...dv);
+    shootAt(C, S.map((x, i) => x + dv[i] / l * d.wall / 2), "uebergangInnen", l, `innen z ${S[2].toFixed(1)}, v ${v}`);
+  }
+  for (const sc of sections) for (const w of ws) for (const v of vs) {
+    const u = sc.u0 + (sc.u1 - sc.u0) * w, O = at(sc.k, u, v);
+    if (O[2] < 1) continue;   // vor bzw. an der Throat-Ebene
+    const N = outerNormal(p, at, sc.k, u, v);
+    shootAt(O.map((x, i) => x + out * N[i]), O.map((x, i) => x - d.wall / 2 * N[i]), "uebergangAussen", out, `außen z ${O[2].toFixed(1)}, v ${v}`);
+  }
+  for (const a of pick(dense, [10, 35, 60, 85], [20, 70])) {
+    const c = Math.cos(a * Math.PI / 180), h = Math.sin(a * Math.PI / 180), R = d.rt + d.wall / 4;
+    shootAt([R * c, R * h, -10], [R * c, R * h, 0.05], "uebergangThroat", 10, `Throat ${a}°`);
+  }
+  shoot(kit, body, rays);
+  return r;
+}
+
 /**
  * Gerundete Längskanten des Radialhorns gegen die Formel (kanten.js): Strahlen von außen auf den Kugelmittelpunkt C, unter dem Winkel θ
  * zwischen Seiten- und Deckelnormale; der Körper beginnt im Abstand r von C (Rollkugel). Ein scharfer Körper beginnt auf der Diagonale
@@ -435,6 +481,7 @@ export function radialEdgeCheck(kit, d, body, dense = true) {
   for (const sc of p.secs.slice(1, -1)) for (const u of pick(dense, [0.125, 0.375, 0.625, 0.875], [0.5])) {
     const b = p.gk(sc, u);
     if (b.C[2] < th + r + out || b.m > p.arcR - r - 1) continue;
+    if (p.inMorph(b)) continue;   // Übergang am runden Throat: radialMorphShellCheck
     for (const v of pick(dense, [0.15, 0.5, 0.85], [0.5])) {
       const N = slerp(b.Ns, b.Nt, v), A = b.C.map((x, i) => x + (r + out) * N[i]);
       rays.push({ ray: [A, b.C], take: segs => {
@@ -444,7 +491,7 @@ export function radialEdgeCheck(kit, d, body, dense = true) {
     }
   }
   shoot(kit, body, rays);
-  if (!res.kantenStrahlen) throw new Error("Formelprüfung: kein Kantenstrahl");
+  if (!res.kantenStrahlen && !p.mo) throw new Error("Formelprüfung: kein Kantenstrahl");
   return res;
 }
 
@@ -1096,6 +1143,10 @@ export function formCheck(kit, d, b, dense = false) {
   if (shell && !d.s.round && !d.s.oval && d.edgeR > 0) {
     Object.assign(r, (step("Prüfung: gerundete Kanten"), radialEdgeCheck)(kit, d, body, dense));
     lim.kante = EPS_FORM;
+  }
+  if (shell && !d.s.round && !d.s.oval && d.morph?.r > 0) {
+    Object.assign(r, (step("Prüfung: runder Throat"), radialMorphShellCheck)(kit, d, body, dense));
+    Object.assign(lim, { uebergangInnen: EPS_FORM, uebergangAussen: EPS_FORM, uebergangThroat: EPS_FORM });
   }
   if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
     Object.assign(r, (step("Prüfung: Lamellen"), vaneCheck)(kit, d, body, dense));

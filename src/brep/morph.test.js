@@ -44,8 +44,7 @@ describe("runder Throat, Luftvolumen", () => {
     expect(fc.strahlen).toBeGreaterThan(50);
   }, 600000);
 
-  it("nicht abgedeckt: mit Wand, Mundecken, Verrundung im Seitenriss (Deckel im Eingang nicht eben), ohne Traktrix", () => {
-    expect(brepUncovered(design({ morphOn: true, showWandstaerke: true }))).toContain("morph");
+  it("nicht abgedeckt: Mundecken, Verrundung im Seitenriss (Deckel im Eingang nicht eben), ohne Traktrix", () => {
     expect(brepUncovered(design({ morphOn: true, mouthRoundOn: true }))).toContain("mouthRound");
     expect(brepUncovered(design({ morphOn: true, filletOn: true }))).toContain("morph");
     expect(brepUncovered(design({ morphOn: true, Lt: 0 }))).toContain("morph");

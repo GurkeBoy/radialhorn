@@ -154,6 +154,57 @@ export function morphPlan(d, opts = {}) {
 }
 
 /**
+ * Rundung der Außenseite am runden Throat: Ausgang ist die Kante ohne Übergang – scharf (e = 0) die Kante aus Parallele und Außendeckel, mit
+ * Kantenradius e der Kreis der Rollkugel (kanten.js). Jeder ihrer Punkte X (Winkel θ) wird um die senkrechte Achse durch den Mittelpunkt der
+ * äußeren Zeile zur Mittelebene hin gedreht, um den Winkel r·(1 − cos θ)·κ, und um r·(1 − sin θ) gesenkt – genau die Bewegung, die auf der
+ * Innenseite aus der scharfen Kante die Rundung macht. Der Radius ist damit außen R = r + e (wie das Netz, outerRows), und
+ *   - θ = 0 bleibt auf der Parallele der Wand, tangential;
+ *   - θ = 90° bleibt auf dem Außendeckel, tangential: er ist im Eingang eben, und sobald er steigt (Wandpunkt q), ist der Mittelpunkt der
+ *     Zeile der Fokus, um den er gedreht ist – sein Knick (Aufweitungsbeginn, Begrenzung) läuft als Zeile durch die Rundung und ist eine
+ *     Flächengrenze;
+ *   - wo innen und außen um den Fokus gedreht wird und e = t ist, liegt der Außenpunkt genau t vom Innenpunkt.
+ * Krümmung κ der äußeren Zeile: 0 am Throat, ab q 1/ρ (Kreis um den Fokus durch den Wandpunkt), davor a·s + b·s² mit gleichem Wert und
+ * gleicher Ableitung in q.
+ * @param q  { s, W: [x, z], D: [dx, dz] }  Wandpunkt, an dem der Außendeckel zu steigen beginnt
+ * @returns {{ rOf(s), turn(X, W, s, v) }}
+ */
+export function morphTurn(p, morph, q) {
+  const { zF, L } = p, rho = Math.hypot(q.W[0], q.W[1] - zF), n = Math.hypot(...q.D);
+  const k1 = 1 / rho, dk = -(q.W[0] * q.D[0] + (q.W[1] - zF) * q.D[1]) / (n * rho ** 3), kb = (dk * q.s - k1) / q.s ** 2, ka = 2 * k1 / q.s - dk;
+  if (!(q.W[1] > zF)) throw new Error("Morph: Schale: Außendeckel steigt schon hinter dem Fokus (nicht abgedeckt)");
+  // Übergang bis zum Mund: über die Mundkante hinaus (Stirn, kanten.js) gerade verlängert, sonst knickte der Radius dort in der Fläche
+  const full = morph.length >= morph.max, rOf = sv => full && sv > L ? morph.r * (1 - sv / L) : cornerRadius(sv, morph);
+  const turn = (X, W, sv, v) => {
+    const r = rOf(sv);
+    if (r === 0) return X;
+    const kappa = sv >= q.s ? 1 / Math.hypot(W[0], W[1] - zF) : ka * sv + kb * sv * sv, sp = kappa * W[0];
+    if (!(sp <= 1)) throw new Error("Morph: Schale: äußere Zeile erreicht die Wand nicht");
+    const th = v * Math.PI / 2, l = r * (1 - Math.cos(th)), b = kappa * l, cp = Math.sqrt(1 - sp * sp), dz = X[2] - W[1];
+    return [X[0] * Math.cos(b) - dz * Math.sin(b) - cp * l * sinc(b), X[1] - r * (1 - Math.sin(th)), W[1] + X[0] * Math.sin(b) + dz * Math.cos(b) - cp * l * Math.sin(b / 2) * sinc(b / 2)];
+  };
+  return { rOf, turn };
+}
+
+/** Innenpunkt der Rundung (Stück k, Parameter u, v = θ/90°) aus morphPlan. */
+export function morphInner(p, k, u, v) {
+  const rw = p.gk({ k, u0: 0, u1: 1 }, u), th = v * Math.PI / 2, [x, z] = rowPoint(rw.P, rw.kappa, rw.r * (1 - Math.cos(th)));
+  return [x, rw.H - rw.r + rw.r * Math.sin(th), z];
+}
+
+/**
+ * Flächennormale der Außenrundung nach außen aus at(k, u, v) (Differenzen); wirft, wo sie sich faltet (die Normale zeigt dann nicht mehr in den
+ * Quadranten zwischen Seiten- und Deckelnormale).
+ */
+export function outerNormal(p, at, k, u, v) {
+  const h = 1e-5, a = at(k, u + h, v), b = at(k, u - h, v), v1 = Math.min(1, v + h), v0 = Math.max(0, v - h), c = at(k, u, v1), d = at(k, u, v0);
+  const A = a.map((x, m) => x - b[m]), C = c.map((x, m) => x - d[m]), n = [A[1] * C[2] - A[2] * C[1], A[2] * C[0] - A[0] * C[2], A[0] * C[1] - A[1] * C[0]], l = Math.hypot(...n);
+  const D = p.pieces[k].D(u), dl = Math.hypot(...D), th = v * Math.PI / 2, m = [Math.cos(th) * D[1] / dl, Math.sin(th), -Math.cos(th) * D[0] / dl];
+  const N = n.map(x => -x / l);
+  if (!(N[0] * m[0] + N[1] * m[1] + N[2] * m[2] > 0.5)) throw new Error("Morph: Schale: Rundung außen faltet sich");
+  return N;
+}
+
+/**
  * Luftvolumen des Radialhorns mit rundem Throat, App-Koordinaten.
  * @returns {{ body, log }}
  */
@@ -220,11 +271,12 @@ function maxOn(f, a, b) {
  * Seitenwände senkrecht, mit denselben Abschnitten (Oberkante = Deckelrand aus derselben Formel). Außenhöhe nach der Definition „Wandstärke
  * t im Seitenriss“ (Hüllkurve der Kreise vom Radius t um das Seitenprofil, wie radialFormulaCheck; hinter dem Scheitel gerade verlängert wie
  * radial.js); Draufsicht außen: Parallele zur Wand im Abstand t, am Mund die Stirn senkrecht zur Wand (rim.js).
+ * Runder Throat (morph.r > 0): Seite, Rundung und steigender Deckel in gemeinsamen Abschnitten längs der Wand (roundSide), innen wie das
+ * Luftvolumen, außen morphTurn aus der scharfen Außenkante (R = r); die ebenen Deckel (flach, Begrenzung) beginnen an der Rundung.
  */
 export function shellPlan(d) {
   const t = d.wall;
   if (!(t > 0)) throw new Error("Schale genäht: ohne Wand");
-  if (d.morph?.r > 0) throw new Error("Schale genäht: runder Throat noch nicht abgedeckt");
   if (d.edgeR > 0) throw new Error("Schale genäht: gerundete Längskanten nicht abgedeckt");
   const p = morphPlan(d, { shell: true }), { s, rt, hMouth, fillet } = d, { pieces, zF, kStraight, hp, flatEnd } = p;
   const cap = hMouth / 2 + t, z1 = s.zApex, arcR = s.arcR, K = pieces.length;
@@ -303,8 +355,50 @@ export function shellPlan(d) {
     const us = [a, ...Array.from({ length: K }, (_, k) => k).filter(k => k > a && k < tb), tb];
     return us.slice(0, -1).map((u, i) => (w, v) => { const X = f(u + (us[i + 1] - u) * w); return [X[0], v * h, X[1]]; });
   };
-  const inner = { arcs: arcFamily(inSecs, wallAt, 0, w => hp(w)), flat: flatSide(wallAt, 0, inSecs[0][0], rt), h: rt };
-  const outer = { arcs: arcFamily(outSecs, offAt, tauQ0, hOut), flat: flatSide(offAt, tauQ0, outSecs[0][0], rt + t), h: rt + t };
+  let inner, outer, mo = null;
+  if (p.sharp) {
+    inner = { arcs: arcFamily(inSecs, wallAt, 0, w => hp(w)), flat: flatSide(wallAt, 0, inSecs[0][0], rt), h: rt };
+    outer = { arcs: arcFamily(outSecs, offAt, tauQ0, hOut), flat: flatSide(offAt, tauQ0, outSecs[0][0], rt + t), h: rt + t };
+  } else {
+    const sAt = tau => { const [k, u] = at(tau); return pieces[k].sOf(u); }, tauL = p.L >= sAt(K) ? K : bisect(tau => sAt(tau) - p.L, 0, K, "Ende des Übergangs");
+    // Beginn und Ende des steigenden Deckels als Stelle der Wand; außen dahinter die Begrenzung (eben)
+    const snap = tau => Math.abs(tau - Math.round(tau)) <= 1e-9 ? Math.round(tau) : tau;
+    const inFlat = snap(tauAt(wallAt, 0, inSecs[0][0])), outFlat = snap(tauAt(offAt, tauQ0, outSecs[0][0])), outCap = tauAt(offAt, tauQ0, wCap - zF);
+    const [kq, uq] = at(outFlat), T = morphTurn(p, d.morph, { s: sAt(outFlat), W: wallAt(outFlat), D: pieces[kq].D(uq) });
+    const cutsAt = (a, ws, f, a0) => [...new Set([a, ...Array.from({ length: K - 1 }, (_, k) => k + 1), tauL, ...ws.map(w => snap(tauAt(f, a0, w - zF))), K])].sort((x, y) => x - y).filter((x, i, arr) => i === 0 || x - arr[i - 1] > 1e-9);
+    // Höhe außen je Bereich: an den Grenzen stimmen flach, steigend und begrenzt überein
+    const hAt = (tau, part) => part === "flach" ? rt + t : part === "begrenzt" ? cap : hOut(wAt(offAt(tau)));
+    const outAt = (tau, v, part) => { const X = offAt(tau); return T.turn([X[0], hAt(tau, part), X[1]], wallAt(tau), sAt(tau), v); };
+    const inAt = (tau, v) => { const [k, u] = at(tau); return morphInner(p, k, u, v); };
+    // außen beginnt jede Linie θ in z = 0 (die Parallele schneidet die Throat-Ebene erst hinter dem Wandanfang)
+    const startOf = new Map(), start = (v, b) => { if (!startOf.has(v)) startOf.set(v, bisect(tau => outAt(tau, v, "flach")[2], 0, b, "Rundung außen bei z = 0")); return startOf.get(v); };
+    const roundSide = (cuts, partOf, F, first) => {
+      const secs = cuts.slice(0, -1).map((a, i) => ({ a, b: cuts[i + 1], part: partOf((a + cuts[i + 1]) / 2), rounded: a < tauL - 1e-9 }));
+      const U = (sc, i, w, v) => { const a = i === 0 && first ? first(v, sc.b) : sc.a; return a + (sc.b - a) * w; };
+      return {
+        secs,
+        Fs: [
+          secs.map((sc, i) => (w, v) => { const q = F(U(sc, i, w, 0), 0, sc.part); return [q[0], v * q[1], q[2]]; }),   // Seite
+          secs.map((sc, i) => (w, v) => F(U(sc, i, w, v), v, sc.part)),                                                  // Rundung
+          // Deckel von der Achse zur Rundung: Bogen um den Fokus (Höhenlinie); in den ebenen Bereichen Platzhalter (eine Ebene, buildRadialSewnShell)
+          secs.map((sc, i) => (w, v) => { const q = F(U(sc, i, w, 1), 1, sc.part); if (sc.part !== "steigend") return [q[0] - v, q[1], q[2]]; const [x, z] = arcPt(Math.hypot(q[0], q[2] - zF), [q[0], q[2]], v); return [x, q[1], z]; }),
+        ],
+      };
+    };
+    const mid = (a, b) => tau => tau < a ? "flach" : tau > b ? "begrenzt" : "steigend";
+    inner = { h: rt, round: roundSide(cutsAt(0, innerW, wallAt, 0), mid(inFlat, K), inAt, null) };
+    outer = { h: rt + t, round: roundSide(cutsAt(0, outerW, offAt, tauQ0), mid(outFlat, outCap), outAt, start) };
+    if (!(outer.round.secs[0].b > tauQ0)) throw new Error("Morph: Schale: erster Abschnitt endet vor der Throat-Ebene");
+    const partOut = mid(outFlat, outCap);
+    mo = { p, tauL, sections: outer.round.secs.filter(sc => sc.rounded).map(({ a, b }) => { const k = Math.min(K - 1, Math.floor((a + b) / 2)); return { k, u0: a - k, u1: b - k }; }), at: (k, u, v) => outAt(k + u, v, partOut(k + u)) };
+    // Annahmen: keine Faltung, der Deckelrand bleibt auf seiner Seite der Mittelebene
+    for (const sc of mo.sections) for (let i = 1; i < 20; i++) for (let j = 0; j <= 8; j++) {
+      const u = sc.u0 + (sc.u1 - sc.u0) * i / 20, q = mo.at(sc.k, u, j / 8);
+      if (q[2] < 0) continue;
+      if (q[0] < -1e-9) throw new Error("Morph: Schale: Rundung außen reicht über die Mittelebene");
+      outerNormal(p, mo.at, sc.k, u, j / 8);
+    }
+  }
 
   // Mund: Stirn senkrecht zur Wand (rim.js „wall“) – E = M + t·n, die Parallele endet dort; der begrenzte Deckel liegt auf der geraden Parallele
   const M = pieces[kStraight].P(1), E = offAt(K), Er = mouthEdgeOuter(s, M, offAt(kStraight), t);
@@ -312,7 +406,7 @@ export function shellPlan(d) {
   const rCap = wCap - zF, Ocap = offAt(tauAt(offAt, tauQ0, rCap));
   if (rCap < rhoOf(offAt(kStraight))) throw new Error("Schale genäht: Deckelbegrenzung beginnt vor der geraden Wand (nicht abgedeckt)");
   if (Math.abs(rhoOf(M) - arcR) > 1e-9 * arcR) throw new Error("Schale genäht: Mundkante nicht auf dem Mundbogen");
-  return { inner, outer, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, K, wOf: p.wOf, dir: p.dir, w: { innen: innerW, aussen: outerW } };
+  return { inner, outer, mo, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, K, wOf: p.wOf, dir: p.dir, w: { innen: innerW, aussen: outerW } };
 }
 
 /**
@@ -332,30 +426,43 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
   const fitted = (Fs, n, vs) => { const r = S.fitPatches(Fs, Array.from({ length: n }, () => grid), Fs.map(() => vs), EPS_FORM); log.maxDev = Math.max(log.maxDev, r.maxDev); return r.surfaces; };
   const quarter = [];
   const side = shp => {
+    if (shp.round) {
+      const { secs, Fs } = shp.round, [RS, RR, RD] = fitted(Fs, secs.length, vgrid), chain = part => secs.flatMap((sc, i) => sc.part === part ? [isoV(sc.rounded ? RR[i] : RS[i], 1)] : []);
+      quarter.push(...RS, ...RR.filter((_, i) => secs[i].rounded), ...RD.filter((_, i) => secs[i].part === "steigend"));
+      return { SD: RS, DK: RD.filter((_, i) => secs[i].part === "steigend"), RS, RR, chain };
+    }
     const [SD, DK] = fitted(shp.arcs, shp.arcs[0].length, vgrid), FL = fitted([shp.flat], shp.flat.length, v2)[0];
     quarter.push(...SD, ...DK, ...FL);
     return { SD, DK, FL };
   };
-  const I = side(sp.inner), O = opts.airOnly ? null : side(sp.outer);
+  const I = side(sp.inner), innerFaces = [...quarter], O = opts.airOnly ? null : side(sp.outer);
   const faces = quarter.map(sf => S.faceOfSurface(sf));
   // flache Deckel: Throat-Strecke, Oberkanten der flachen Seitenwand, erste Höhenlinie, Achse
-  const flatDeck = (X, Pstart, h, rho0) => S.capOf([seg([0, h, 0], [Pstart[0], h, Pstart[1]]), ...X.FL.map(sf => isoV(sf, 1)), isoU(X.DK[0], 0), seg([0, h, zF + rho0], [0, h, 0])]);
+  // runder Throat: statt der Throat-Strecke bis zur Wand der Rand der Rundung (innen beginnt er auf der Achse, außen auf der Throat-Ebene)
+  const start3 = sf => { const q = sh(sf).Value(0, 1); return [q.X(), q.Y(), q.Z()]; };
+  const flatDeck = (X, Pstart, h, rho0) => {
+    const Q = X.RR ? start3(X.RR[0]) : [Pstart[0], h, Pstart[1]];
+    return S.capOf([...(Math.hypot(Q[0], Q[2]) > 1e-9 ? [seg([0, h, 0], Q)] : []), ...(X.RR ? X.chain("flach") : X.FL.map(sf => isoV(sf, 1))), isoU(X.DK[0], 0), seg([0, h, zF + rho0], [0, h, 0])]);
+  };
   const phiM = Math.atan2(sp.M[0], sp.M[1] - zF), lastI = I.DK.length - 1;
   if (opts.airOnly) { const ch = channelOf(airOf()); return { air: () => ch, log: { luftGenaeht: log } }; }
   faces.push(flatDeck(I, sp.P0, rt, sp.inSecs[0][0]), flatDeck(O, sp.Q0, rt + t, sp.outSecs[0][0]));
   // Throat-Ring z = 0
-  faces.push(S.capOf([isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0]), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], [sp.Q0[0], rt + t, 0]),
-    isoU(O.FL[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])]));
+  faces.push(I.RR
+    ? S.capOf([isoU(I.RR[0], 0), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], start3(O.RR[0])), isoU(O.RR[0], 0), isoU(O.RS[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])])
+    : S.capOf([isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0]), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], [sp.Q0[0], rt + t, 0]),
+      isoU(O.FL[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])]));
   // außen begrenzt: Seitenwand auf der geraden Parallele von der letzten Höhenlinie bis E, Deckel bis Stirn und Mundbogen
   const Oc = [sp.Ocap[0], cap, sp.Ocap[1]], Ec = [sp.E[0], cap, sp.E[1]], Mc = [sp.M[0], cap, sp.M[1]], Mi = [sp.M[0], sp.hMouth / 2, sp.M[1]];
   const lastO = O.DK.length - 1;
   const capArc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, cap, zF + sp.arcR]),
     P3([sp.arcR * Math.sin(phiM / 2), cap, zF + sp.arcR * Math.cos(phiM / 2)]), P3(Mc)).Value()).Edge();
-  faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
-  faces.push(S.capOf([isoU(O.DK[lastO], 1), seg(Oc, Ec), seg(Ec, Mc), capArc, seg([0, cap, zF + sp.arcR], [0, cap, zF + sp.rCap])]));
+  // (runder Throat: die Seitenwand läuft in ihren Abschnitten bis E durch, der Deckel beginnt an der Rundung)
+  if (!O.RR) faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
+  faces.push(S.capOf([isoU(O.DK[lastO], 1), ...(O.RR ? O.chain("begrenzt") : [seg(Oc, Ec)]), seg(Ec, Mc), capArc, seg([0, cap, zF + sp.arcR], [0, cap, zF + sp.rCap])]));
   // Mund: Stirn auf dem Mundbogen (innen hMouth/2 → cap), Stirn der Seitenwand (eben durch M und E)
   faces.push(S.ruledFace(isoU(I.DK[lastI], 1), capArc));
-  faces.push(S.capOf([isoU(I.SD[lastI], 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
+  faces.push(S.capOf([isoU(I.SD.at(-1), 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
   let body = S.solidOf(faces.flatMap(f => S.fourQuarters(f)));
   // Luft aus denselben Innenflächen (Öffnung des Throat-Flanschs, Stützrippen): Seitenwand, Deckelstreifen, ebener Deckel wie die Schale;
   // vor dem Throat um 1 mm gerade verlängert (die Wand beginnt dort parallel zur Achse: Traktrix), damit sie die Platte ganz durchsetzt; am
@@ -365,6 +472,13 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     const Pt = sp.P0, z0 = -1;
     const arc0 = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, 0, zF + sp.arcR]),
       P3([sp.arcR * Math.sin(phiM / 2), 0, zF + sp.arcR * Math.cos(phiM / 2)]), P3([sp.M[0], 0, sp.M[1]])).Value()).Edge();
+    if (I.RR) {
+      // runder Throat: vor der Throat-Ebene der Kreis gerade verlängert, Stirn als eine ebene Fläche aus den vier Vierteln
+      const c0 = isoU(I.RR[0], 0), tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, 0, z0));
+      const c1 = oc.TopoDS.Edge(new oc.BRepBuilderAPI_Transform(c0, tr, true, false).Shape());
+      const qf = [...innerFaces.map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]), S.ruledFace(c0, c1), S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
+      return S.solidOf([...qf.flatMap(f => S.fourQuarters(f)), S.capOf(S.fourQuarters(c1))]);
+    }
     const af = [...[...I.SD, ...I.DK, ...I.FL].map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]),
       S.capOf([seg([Pt[0], 0, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], 0, 0])]),
       S.capOf([seg([0, rt, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, rt, 0])]),

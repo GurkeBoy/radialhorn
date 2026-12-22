@@ -10,7 +10,7 @@
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
-import { buildRadialEdges, kehleOf } from "./kanten.js";
+import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
 import { hasClothoid } from "../horn-math.js";
@@ -28,8 +28,8 @@ import { meshVolume } from "../volume.js";
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
- * Wandrippen auf Deckel/Boden (wallRibsCovered), als Luftvolumen mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
- * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch Morph (mit Wand, Mundecken) und gerundete
+ * Wandrippen auf Deckel/Boden (wallRibsCovered), als Luftvolumen und als Schale ohne Anbauten mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
+ * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch Morph (mit Anbauten, Mundecken) und gerundete
  * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
@@ -45,12 +45,14 @@ export function brepUncovered(d) {
 }
 
 /**
- * Runder Throat aus den Formeln (morph.js): Radialhorn, Luftvolumen, nur der Übergang am Throat. Was morphPlan darüber hinaus nicht abdeckt
- * (ohne Traktrix, Deckel im Eingang nicht eben, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
+ * Runder Throat aus den Formeln (morph.js): Radialhorn, nur der Übergang am Throat – Luftvolumen, Schale scharf (shellPlan) und mit gerundeten
+ * Kanten (kanten.js), noch ohne Flansch, Lamellen und Wandrippen. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
+ * Eingang nicht eben, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
-  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.wall > 0 || d.morph?.mouth) return false;
-  try { morphPlan(d); return true; } catch { return false; }
+  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
+  if (d.wall > 0 && (d.flange || d.vanes?.ok || d.wallRibs)) return false;
+  try { if (!(d.wall > 0)) morphPlan(d); else if (d.edgeR > 0) edgePlan(d); else shellPlan(d); return true; } catch { return false; }
 }
 
 /**
@@ -62,7 +64,7 @@ function morphCovered(d) {
  */
 function sewnShellCovered(d) {
   const s = d.s;
-  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.morph?.r > 0 || d.edgeR > 0) return false;
+  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.edgeR > 0) return false;
   try { shellPlan(d); return true; } catch { return false; }
 }
 
@@ -90,7 +92,7 @@ export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
