@@ -52,6 +52,12 @@ export const CASES = {
   // reichen über das ganze Stück bis in die Zylinder der Querrippe; vorn über die Fokuslinie, L2 auf der Achse (Grat längs der Mitte)
   "Rampe (Zylinder): senkrecht gerade": { wallRibSide: "bottom", wallRibCrossBossOn: true, wallRibLongRampEndOn: true, wallRibLongRampEnd: 879 },
   "Rampe (Zylinder): gekippt Ellipse": { wallRibNormal: true, wallRibSide: "bottom", wallRibCrossBossOn: true, wallRibLongRampEndOn: true, wallRibLongRampEnd: 879, wallRibLongRampShape: "ellipse" },
+  // gekippt mit Stoß zur Oberseite und mit Stufe (wandrippen-rampen-stoss*.test.js, -stufe). Bogen 12 mm: kürzer als die Höhe (15, also mit Stufe), aber
+  // lang genug für die Prüfstellen in der Rampe (ab 6 mm vom Ende)
+  "Rampe (Stoß): gekippt gerade an beiden Enden längs": { wallRibNormal: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 40, wallRibLongRampEndOn: true, wallRibLongRampEnd: 60 },
+  "Rampe (Stoß Ellipse): gekippt längs und quer": { wallRibNormal: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 40, wallRibLongRampShape: "ellipse", wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true, wallRibCrossRampShape: "ellipse" },
+  "Rampe (Stufe): gekippt Bogen am Rand": { wallRibNormal: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round", wallRibCrossRampStartOn: true, wallRibCrossRampStart: 12, wallRibCrossRampShape: "round" },
+  "Rampe (Stufe): gekippt Bogen, freies Ende mitten auf dem Deckel": { wallRibNormal: true, wallRibSide: "bottom", wallRibCrossOn: false, wallRibLongStartMode: "z", wallRibLongStart: 60, wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round" },
   "Rampe (Zylinder): senkrecht Ellipse über die Kreuzung, Verrundung": { filletOn: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 200, wallRibLongRampShape: "ellipse" },
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
