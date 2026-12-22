@@ -29,6 +29,10 @@ export const CASES = {
   "gekippt, nur oben": { wallRibNormal: true, wallRibSide: "top" },
   "gekippt, Teilung": { wallRibNormal: true, wallRibSplitOn: true },
   "gekippt, Zylinder, Bauhöhe 120": { wallRibNormal: true, wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 120 },
+  // Zylinder mit Achse entlang der Wandnormalen (zylinder.js)
+  "Zylinder senkrecht zur Wand: nur oben": { wallRibNormal: true, wallRibBossNormal: true, wallRibCrossBossOn: true, wallRibSide: "top" },
+  "Zylinder senkrecht zur Wand: Bauhöhe 97, beide Seiten": { wallRibNormal: true, wallRibBossNormal: true, wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 97 },
+  "Zylinder senkrecht zur Wand: Rampe Ellipse": { wallRibNormal: true, wallRibBossNormal: true, wallRibSide: "bottom", wallRibCrossBossOn: true, wallRibLongRampEndOn: true, wallRibLongRampEnd: 879, wallRibLongRampShape: "ellipse" },
   "gekippt, Verrundung im Seitenriss": { wallRibNormal: true, filletOn: true },
   "gekippt, Throat-Flansch mit Stützrippen": { wallRibNormal: true, flangeOn: true, ribsOn: true },
   // Seitenrippen (seitenrippen.js)

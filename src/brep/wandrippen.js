@@ -13,11 +13,10 @@
  *   im Seitenriss an jeder Knicklinie mit einem Kreisbogen gerundet (Radius TILT_TURN / Knickwinkel): Normale und Fuß sind dort glatt.
  *   Fußlinie einer Seite = Draufsicht von P ± Dicke/2 · B auf der Bezugsfläche (B quer zur Rippe in der Tangentialebene): die Breite am Fuß
  *   ist genau die Dicke, auf halber Höhe weicht sie mit der Wölbung der Wand ab (gemessen ≤ 0,03 mm).
- * Zylinder: Prisma über der Kreisscheibe bis Fläche(Mitte) + h, Bohrung von oben; Bauhöhe: Schnitt mit h ≤ cap. Mit der Schale vereint,
+ * Zylinder (zylinder.js): Achse senkrecht oder entlang der Wandnormalen, Bohrung von oben; Bauhöhe: Rippen mit h ≤ cap geschnitten. Mit der Schale vereint,
  * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
  * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
- * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien,
- * Zylinder senkrecht zur Wand.
+ * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { flareStart } from "../horn-math.js";
@@ -27,6 +26,7 @@ import { sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { flankRibsCovered, flankRibSolids, ringGeometry } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
+import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { step } from "./fortschritt.js";
 
 /** Rippen-Enden auf dem Rand des Deckels: gerade in Richtung der Tangente so weit über den Rand hinaus [mm]; der Umriss schneidet dort. */
@@ -47,7 +47,6 @@ export function wallRibsCovered(d) {
   const ramps = ["long", "cross"].filter(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
   if (ramps.length && ramps.some(k => w.ramps[k].through) && w.bosses.length) return false;
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
-  if (w.normal && w.bossNormal) return false;   // Zylinder mit Achse entlang der Wandnormalen
   return true;
 }
 
@@ -148,7 +147,7 @@ export function deckGeometry(d) {
     return { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
-  const g = { tilt, log, curveOf, nearest, outer: () => (outerMemo ??= outerForm()) };
+  const g = { tilt, log, curveOf, formOf: rib => ribCurve(s, rib.form), nearest, outer: () => (outerMemo ??= outerForm()) };
   if (!tilt) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
@@ -232,9 +231,9 @@ export function deckGeometry(d) {
  * @param air   Luft (wird nach dem Vereinen abgezogen)
  * @returns {{ body, log }}
  */
-export function withWallRibs(kit, d, body, deck, air) {
+export function withWallRibs(kit, d0, body, deck, air) {
   const { oc, segment, faceOfAny, fitForm, cut, common, fuse } = kit;
-  const S = createSurfaces(kit), w = d.wallRibs, G = deckGeometry(d), { curveOf, sideOf } = G, tilt = G.tilt;
+  const S = createSurfaces(kit), G = deckGeometry(d0), d = ribsAtBosses(d0, G), w = d.wallRibs, { curveOf, sideOf } = G, tilt = G.tilt;
   const log = { gekippt: tilt, rippen: w.ribs.length, zylinder: w.bosses.length, ...G.log };
   const memMB = () => +(oc.wasmMemory.buffer.byteLength / 1e6).toFixed(0);
   log.speicher = { beginn: memMB() };
@@ -530,16 +529,21 @@ export function withWallRibs(kit, d, body, deck, air) {
     return tool;
   }
 
-  // ── Zylinder: Kreisscheibe, Oberseite eben in Fläche(Mitte) + h, Bohrung von oben ──
-  const deckAt = (x, z) => { const hs = S.rayHitsMany(deck.shell, [[[x, 1, z], [x, B, z]]])[0]; if (!hs.length) throw new Error(`Wandrippen: Zylinder ohne Fläche bei ${x}, ${z}`); return 1 + hs.at(-1)[1]; };
-  const disk = (cx, cz, R) => new oc.BRepBuilderAPI_MakeFace(new oc.BRepBuilderAPI_MakeWire(new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Circ(new oc.gp_Ax2(new oc.gp_Pnt(cx, 0, cz), new oc.gp_Dir(0, 1, 0)), R)).Edge()).Wire(), true).Face();
-  const bores = [];
-  for (const b of w.bosses) {
-    const topB = deckAt(b.center[0], b.center[1]) + b.h;
-    ribs = fuse(ribs, common(upright(disk(b.center[0], b.center[1], b.d / 2)), box(-B, 0, -B, B, topB, B)));
-    if (b.bore > 0) bores.push(common(upright(disk(b.center[0], b.center[1], b.bore / 2)), box(-B, topB - b.depth, -B, B, B, B)));
-  }
+  // Bauhöhe vor den Zylindern: ihre Oberseite liegt schon darunter (gekippt berührt ihr höchster Punkt die Ebene nur)
   if (ribs && w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
+
+  // ── Zylinder (zylinder.js): von δ unter der Fläche (in der Wand) bis zur Oberseite, Bohrung von oben ──
+  const bores = [], shapes = bossShapes(d, G);
+  // wie das Netz: nur wo der ganze Mantel auf dem Deckel steht
+  const onDeck = shapes.map(b => b && S.rayHitsMany(deck.shell, Array.from({ length: 8 }, (_, i) => 2 * Math.PI * i / 8)
+    .map(q => [0, 2].map(k => b.O[k] + b.R * (Math.cos(q) * b.U[k] + Math.sin(q) * b.V[k]))).map(([x, z]) => [[x, 1, z], [x, B, z]])).every(hs => hs.length));
+  const cylinder = (b, R, from, to) => new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(...b.O.map((v, k) => v + from * b.A[k])), new oc.gp_Dir(...b.A)), R, to - from).Shape();
+  shapes.forEach((b, i) => {
+    if (!b || !onDeck[i]) { log.zylinderEntfallen = (log.zylinderEntfallen ?? 0) + 1; return; }
+    const c = cylinder(b, b.R, b.low - d.wall / 2, b.top);
+    ribs = ribs ? fuse(ribs, c) : c;
+    if (b.r > 0) bores.push(cylinder(b, b.r, b.boreBottom, Math.max(b.top, H / b.A[1]) + 5));
+  });
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
   if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
   // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)

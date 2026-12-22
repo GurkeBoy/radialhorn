@@ -19,6 +19,7 @@
  * Rampen, die sich treffen; Knicklinie, die Beginn oder Ende der Rampe kreuzt; Rampe schräg über die Achse vor dem Fokus; Stoß in einer
  * Rundung der Bezugsfläche (gekippt) bzw. auf einem Knick der Außenfläche; through mit Zylindern.
  */
+import { bossShapes } from "./zylinder.js";
 import { rampShape } from "../plate-body.js";
 import { EPS_FORM } from "./formen.js";
 import { step } from "./fortschritt.js";
@@ -108,7 +109,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   if (all.some(x => x.through) && w.bosses.length) throw new Error("Wandrippen: Rampe durch Zylinder (nicht abgedeckt)");
   const P3 = ([x, h, z]) => new oc.gp_Pnt(x, h, z);
   const ends = [];
-  const insideBoss = q => w.bosses.some(b => Math.hypot(q[0] - b.center[0], q[1] - b.center[1]) < b.d / 2);
+  const shapes = bossShapes(d, G), insideBoss = q => shapes.some(b => b && Math.hypot(q[0] - b.O[0], q[1] - b.O[2]) < b.R);
   for (const R of all) {
     if (R.Ls > 0 && R.Le > 0 && R.Ls + R.Le > R.m.L - 2 * STRIP) throw new Error(`Wandrippen: Rampen von ${R.rib.id} treffen sich (nicht abgedeckt)`);
     if (ctx.ringed(R.rib)) throw new Error(`Wandrippen: Rampe an ${R.rib.id} mit Ring über die Kante (nicht abgedeckt)`);

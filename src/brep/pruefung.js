@@ -3,6 +3,7 @@
  * waagerechte Strahlen von der Achse nach außen – innen muss die Wand auf dem Profil liegen, außen auf der Hüllkurve aller Kreise vom
  * Radius t um das Profil (Definition der Wandstärke); am Mund Strahlen parallel zur geraden Wand gegen die Stirnfläche nach rim.js.
  */
+import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { traktrixPoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
 import { TIP_WIDTH, TIP_MAX_SHARE, MIN_CHANNEL } from "../vanes.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
@@ -739,9 +740,9 @@ export function ribCheck(kit, d, b, dense = true) {
  *   der Fläche) auf H/2 gehoben liegt auf dem Rand – Strahl quer von 2 mm außen, erster Eintritt bei 2.
  * Dazu: der Körper ohne Rippen liegt ganz im Körper mit Rippen (falls nicht schon ribCheck das prüft).
  */
-export function wallRibCheck(kit, d, b, dense = true) {
+export function wallRibCheck(kit, d0, b, dense = true) {
   const r = { wandrippeStrahlen: 0, wandrippeHoehe: 0, wandrippeSeiten: 0, wandrippeVerloren: 0, zylinderStrahlen: 0, zylinderHoehe: 0, zylinderRadius: 0 };
-  const S = createSurfaces(kit), w = d.wallRibs, G = deckGeometry(d), H = w.height, half = w.thickness / 2, BIG = 10000;
+  const S = createSurfaces(kit), G = deckGeometry(d0), d = ribsAtBosses(d0, G), w = d.wallRibs, H = w.height, half = w.thickness / 2, BIG = 10000;
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
   // Stützrippen am Flansch reichen bis zur Spitze T auf der Wand (z = T[1]); davor prüft ribCheck
   const zFlangeRibs = b.ribs?.length ? Math.max(...b.ribs.map(x => x.T[1])) + w.thickness : -Infinity;
@@ -751,7 +752,8 @@ export function wallRibCheck(kit, d, b, dense = true) {
   const spot = (rib, sp, t) => {
     const [x, z] = sp.P(t), D = sp.D(t), l = Math.hypot(D[0], D[1]);
     if (z < zFlangeRibs) return;
-    if (w.bosses.some(o => Math.hypot(o.center[0] - x, o.center[1] - z) < o.d / 2 + 2)) return;
+    // Zylinder: gekippt wandern Rippe und Achse mit der Höhe gegeneinander (bis zur Neigung der Normalen · Höhe)
+    if (w.bosses.some(o => Math.hypot(o.center[0] - x, o.center[1] - z) < o.d / 2 + 2 + (G.tilt ? Math.max(H, o.h) * Math.hypot(...[0, 2].map(k => G.lift(...o.center, 1)[k] - G.lift(...o.center, 0)[k])) : 0))) return;
     // Kreuzung: ein anderes Rippenstück näher als Dicke + 2 mm (der Querstrahl träfe beide)
     if (w.ribs.some(o => o !== rib && o.path.some(p => Math.hypot(p[0] - x, p[1] - z) < w.thickness + 2))) return;
     if (G.tilt && G.fillets.some(fl => G.wOf(x, z) > fl.a - w.thickness && G.wOf(x, z) < fl.b + w.thickness)) return;
@@ -842,7 +844,7 @@ export function wallRibCheck(kit, d, b, dense = true) {
     run(b.body, across);
   }
   if (w.ribs.length && !spots.length) throw new Error("Wandrippenprüfung: keine Stelle zum Prüfen");
-  if (w.bosses.length) Object.assign(r, bossCheck(S, w, b, sides));
+  if (w.bosses.length) Object.assign(r, bossCheck(S, d, G, b, sides));
   if (!b.ribs) {
     const lost = kit.cut(b.plain, b.body);
     r.wandrippeVerloren = kit.parts(lost, "TopAbs_SOLID").length ? kit.volumeOf(lost) : 0;
@@ -1010,24 +1012,22 @@ export function flankRibCheck(kit, d, b, dense = true) {
 }
 
 /**
- * Zylinder der Wandrippen (wandrippen.js: Prisma über der Kreisscheibe bis Fläche(Mitte) + h, Bohrung von oben, Bauhöhe als Schnitt) gegen
- * ihre Vorgabe, je Zylinder und Seite in einer Richtung fern der ansetzenden Rippen (Mitte der größten Lücke zwischen ihnen):
- * - senkrecht durch die Mitte: mit Bohrung deren Boden bei Oberseite − Tiefe, ohne die Oberseite;
- * - senkrecht durch den Ring (zwischen Bohrung und Außenrand): Oberseite = Fläche(Mitte) + h bzw. die Bauhöhe; Fläche(Mitte) am Körper ohne
- *   Rippen;
- * - waagerecht von der Mitte nach außen (mit Bohrung in deren Höhe): ein Stück von Bohrungsradius bis Außenradius; ohne Bohrung von außen
- *   auf halber Höhe zur Mitte: Eintritt beim Außenradius.
- * Drei Schnitte: Fläche (Schale), senkrecht, waagerecht – der waagerechte Strahl kreuzt die senkrechten.
+ * Zylinder der Wandrippen gegen ihre Formel (zylinder.js; Achse senkrecht oder entlang der Wandnormalen), je Zylinder und Seite in einer
+ * Richtung fern der ansetzenden Rippen (Mitte der größten Lücke zwischen ihnen):
+ * - Fläche auf der Achse am Körper ohne Rippen: die Formel der Außenfläche stimmt mit der gebauten Schale überein;
+ * - entlang der Achse von oben: mit Bohrung deren Grund, ohne die Oberseite; daneben (zwischen Bohrung und Mantel) die Oberseite;
+ * - quer zur Achse: mit Bohrung in deren Höhe von innen nach außen, ein Stück von Bohrungs- bis Außenradius; ohne Bohrung von außen.
+ * Vier Schnitte: Fläche, Achsen oben, Achsen unten, quer – Strahlen eines Schnitts kreuzen sich nicht und liegen nicht auf einer Geraden.
  */
-function bossCheck(S, w, b, sides) {
-  const r = { zylinderStrahlen: 0, zylinderHoehe: 0, zylinderRadius: 0 }, BIG = 10000, half = w.thickness / 2;
-  const through = c => [[c[0], -BIG, c[1]], [c[0], BIG, c[1]]];
-  const ends = hs => [hs.at(-1)[1] - BIG, BIG - hs[0][0]];   // |h| oben, unten (Strahl von −BIG bis BIG)
-  const hit = (hs, what) => { if (!hs.length) throw new Error(`Zylinderprüfung: ${what} trifft nichts`); r.zylinderStrahlen++; return hs; };
-  const deck = S.rayHitsMany(b.plain ?? b.body, w.bosses.map(o => through(o.center))).map((hs, i) => ends(hit(hs, `Fläche am Zylinder ${i + 1}`)));
-  const plan = w.bosses.map((o, i) => {
+function bossCheck(S, d, G, b, sides) {
+  const r = { zylinderStrahlen: 0, zylinderHoehe: 0, zylinderRadius: 0 }, w = d.wallRibs, half = w.thickness / 2, OVER = 5;
+  const shapes = bossShapes(d, G).filter(Boolean);
+  // Strahlen je Seite in eigenen Bündeln: senkrechte Achsen oben und unten liegen auf derselben Geraden
+  const batches = { flaeche: [], obenT: [], obenB: [], quer: [] };
+  shapes.forEach((s, i) => {
+    const { o, O, A, R, r: rb, top, boreBottom, high } = s;
     // Richtungen der Rippen am Zylinder: Wegpunkte im Ring bis 3 mm über den Rand
-    const R = o.d / 2, dirs = w.ribs.flatMap(rib => rib.path.filter(p => { const q = Math.hypot(p[0] - o.center[0], p[1] - o.center[1]); return q > 0 && q < R + 3; })
+    const dirs = w.ribs.flatMap(rib => rib.path.filter(p => { const q = Math.hypot(p[0] - o.center[0], p[1] - o.center[1]); return q > 0 && q < R + 3; })
       .map(p => Math.atan2(p[1] - o.center[1], p[0] - o.center[0]))).sort((a, c) => a - c);
     let phi = 0, gap = 2 * Math.PI;
     if (dirs.length) {
@@ -1036,34 +1036,25 @@ function bossCheck(S, w, b, sides) {
     }
     // am Außenrand muss der Strahl mehr als halbe Rippendicke + 0,5 mm neben jeder Rippe liegen
     if (R * Math.sin(Math.min(gap / 2, Math.PI / 2)) < half + 0.5) throw new Error(`Zylinderprüfung: Zylinder ${i + 1} ohne freie Richtung`);
-    const u = [Math.cos(phi), Math.sin(phi)], at = q => [o.center[0] + q * u[0], o.center[1] + q * u[1]];
-    return { o, R, at, rm: o.bore > 0 ? (o.bore / 2 + R) / 2 : R / 2 };
-  });
-  const vert = [], horiz = [];
-  plan.forEach(({ o, R, at, rm }, i) => {
-    vert.push({ ray: through(o.center), take: (hs, k) => sides.forEach(sg => {
-      const topB = deck[i][k(sg)] + o.h, top = w.cap !== null ? Math.min(topB, w.cap) : topB;
-      const want = o.bore > 0 && topB - o.depth < top ? topB - o.depth : top;
-      r.zylinderHoehe = Math.max(r.zylinderHoehe, Math.abs(ends(hs)[k(sg)] - want));
-    }) });
-    vert.push({ ray: through(at(rm)), take: (hs, k) => sides.forEach(sg => {
-      const topB = deck[i][k(sg)] + o.h, top = w.cap !== null ? Math.min(topB, w.cap) : topB;
-      r.zylinderHoehe = Math.max(r.zylinderHoehe, Math.abs(ends(hs)[k(sg)] - top));
-    }) });
+    // freie Richtung quer zur Achse
+    const e = [Math.cos(phi), 0, Math.sin(phi)], ea = e[0] * A[0] + e[2] * A[2], v = e.map((x, k) => x - ea * A[k]), lv = Math.hypot(...v);
+    const at = (q, a) => O.map((x, k) => x + q * v[k] / lv + a * A[k]);
     for (const sg of sides) {
-      const topB = deck[i][sg > 0 ? 0 : 1] + o.h, top = w.cap !== null ? Math.min(topB, w.cap) : topB;
-      if (o.bore > 0 && topB - o.depth < top) {
-        const y = sg * (topB - o.depth + top) / 2, A = [o.center[0], y, o.center[1]], E = at(R + 2);
-        horiz.push({ ray: [A, [E[0], y, E[1]]], take: hs => { r.zylinderRadius = Math.max(r.zylinderRadius, Math.abs(hs[0][0] - o.bore / 2), Math.abs(hs[0][1] - R)); } });
-      } else {
-        const y = sg * (deck[i][sg > 0 ? 0 : 1] + top) / 2, Aq = at(R + 2);
-        horiz.push({ ray: [[Aq[0], y, Aq[1]], [o.center[0], y, o.center[1]]], take: hs => { r.zylinderRadius = Math.max(r.zylinderRadius, Math.abs(hs[0][0] - 2)); } });
-      }
+      const my = p => [p[0], sg * p[1], p[2]], oben = sg > 0 ? "obenT" : "obenB";
+      batches.flaeche.push({ ray: [my([O[0], O[1] + OVER, O[2]]), my([O[0], O[1] - d.wall / 4, O[2]])], take: hs => { r.zylinderHoehe = Math.max(r.zylinderHoehe, Math.abs(hs[0][0] - OVER)); } });
+      // Achse: Grund der Bohrung bzw. Oberseite; daneben die Oberseite
+      batches[oben].push({ ray: [my(at(0, top + OVER)), my(at(0, 0))], take: hs => { r.zylinderHoehe = Math.max(r.zylinderHoehe, Math.abs(hs[0][0] - (OVER + top - boreBottom))); } });
+      batches[oben].push({ ray: [my(at(rb > 0 ? (rb + R) / 2 : R / 2, top + OVER)), my(at(rb > 0 ? (rb + R) / 2 : R / 2, 0))], take: hs => { r.zylinderHoehe = Math.max(r.zylinderHoehe, Math.abs(hs[0][0] - OVER)); } });
+      if (rb > 0) {
+        const y = (boreBottom + top) / 2;
+        batches.quer.push({ ray: [my(at(0, y)), my(at(R + 2, y))], take: hs => { r.zylinderRadius = Math.max(r.zylinderRadius, Math.abs(hs[0][0] - rb), Math.abs(hs[0][1] - R)); } });
+      } else batches.quer.push({ ray: [my(at(R + 2, (high + top) / 2)), my(at(0, (high + top) / 2))], take: hs => { r.zylinderRadius = Math.max(r.zylinderRadius, Math.abs(hs[0][0] - 2)); } });
     }
   });
-  const k = sg => (sg > 0 ? 0 : 1);
-  S.rayHitsMany(b.body, vert.map(x => x.ray)).forEach((hs, j) => vert[j].take(hit(hs, "senkrecht am Zylinder"), k));
-  S.rayHitsMany(b.body, horiz.map(x => x.ray)).forEach((hs, j) => horiz[j].take(hit(hs, "waagerecht am Zylinder")));
+  for (const [name, list] of Object.entries(batches)) if (list.length) S.rayHitsMany(name === "flaeche" ? b.plain ?? b.body : b.body, list.map(x => x.ray)).forEach((hs, k) => {
+    if (!hs.length) throw new Error(`Zylinderprüfung: Strahl ${name} ${k + 1} trifft nichts`);
+    r.zylinderStrahlen++; list[k].take(hs);
+  });
   return r;
 }
 
