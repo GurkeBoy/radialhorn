@@ -151,7 +151,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       });
     }
   }
-  const time = { streifen: 0, flaecheStrahlen: 0, loft: 0, loftFlaeche: 0, vereinen: 0 }, clock = (k, f) => { const t0 = Date.now(); const r = f(); time[k] += (Date.now() - t0) / 1000; return r; };
+  const time = { streifen: 0, flaecheStrahlen: 0, loft: 0, loftFlaeche: 0, vereinen: 0, kontrolle: 0 }, clock = (k, f) => { const t0 = Date.now(); const r = f(); time[k] += (Date.now() - t0) / 1000; return r; };
   let plan = ctx.plan;
   step(`Rampen: ${ends.length} Streifen ausschneiden`);
   const ribs0 = clock("streifen", () => {
@@ -393,17 +393,13 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   step("Rampen: vereinen");
   let ribs = clock("vereinen", () => kit.fuseMany(ribs0, lofts));
   // Ränder einmal für alle nach dem Vereinen beschneiden (einzeln lieferte der Schnitt für eine von drei gespiegelten Rampen still einen
-  // leeren Körper, gemessen 2026-12-21); das übrige Netz liegt schon in der Draufsicht und darf dabei nicht kleiner werden
+  // leeren Körper, gemessen 2026-12-21); das übrige Netz liegt schon in der Draufsicht und darf dabei nicht kleiner werden – direkt am
+  // Körper geprüft, nicht über Volumen (kern.js, volumeAndError). Fehlt eine Rampe, meldet es die Formelprüfung (wallRibCheck)
   if (ends.some(X => X.rim)) {
-    const va = kit.volumeOf(ribs);
     ribs = clock("vereinen", () => common(ribs, ctx.upright(ctx.planOuter)));
-    const vb = kit.volumeOf(ribs);
-    log.randBeschnitt = { vorher: +va.toFixed(1), nachher: +vb.toFixed(1) };
-    if (!(vb >= kit.volumeOf(ribs0) - 1e-3 && vb <= va + 1e-3)) throw new Error(`Wandrippen: Beschnitt der Rampen am Rand misslungen (${vb.toFixed(1)} mm³, vorher ${va.toFixed(1)})`);
+    const lost = clock("kontrolle", () => kit.missing(ribs0, ribs).length);
+    if (lost) throw new Error(`Wandrippen: beim Beschneiden der Rampen am Rand fehlen ${lost} Stücke des übrigen Netzes`);
   }
-  // Volumen vor und nach dem Vereinen: die Lofts berühren das übrige Netz nur (am Stoß, im Zylinder), die Summe muss bleiben
-  const vol = x => kit.volumeOf(x), v0 = vol(ribs0), vl = lofts.reduce((a, l) => a + vol(l), 0), v1 = vol(ribs);
-  log.rampenVolumen = { ohne: +v0.toFixed(1), lofts: +vl.toFixed(1), zusammen: +v1.toFixed(1) };
   log.rampenZeit = Object.fromEntries(Object.entries(time).map(([k, v]) => [k, +v.toFixed(1)]));
   return { ribs, log };
 }
