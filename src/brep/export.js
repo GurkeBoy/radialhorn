@@ -189,7 +189,7 @@ export async function brepStep(openOC, d, fileName, onProgress = () => {}) {
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const step = kit.stepText(cad, fileName);
   const back = kit.report(kit.readStep(step));
-  // zurückgelesen dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (OpenCascade, je ≈ 2·10⁻⁸ relativ)
+  // zurückgelesen dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (kern.js, sameVolume)
   if (!back.valid || back.solids !== 1 || !kit.sameVolume(r, back))
     throw new Error(`STEP zurückgelesen: ${back.valid ? "gültig" : "ungültig"}, ${back.solids} Körper, Volumen ${back.volume.toFixed(1)} statt ${r.volume.toFixed(1)} mm³`);
   return { step, volume: r.volume, faces: r.faces };

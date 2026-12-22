@@ -36,7 +36,8 @@ const LONG_STEP = 4;          // Stützstellen der Längsrippen entlang der Achs
 const ARC_STEP = 3;           // Stützstellen der Querrippen auf dem Bogen [mm]
 const SPOKE_STEP = 5;         // Stützstellen der Abzweige [mm]
 const MIN_RUN = 3;            // kürzestes Rippenstück [mm]
-const MIN_HEIGHT = 0.5;       // so hoch muss ein Zylinder über der Fläche mindestens bleiben (Höhenbegrenzung) [mm]
+export const MIN_HEIGHT = 0.5;       // so hoch muss ein Zylinder über der Fläche mindestens bleiben (Höhenbegrenzung) [mm]
+export const MIN_BORE = 0.3;  // flachere Bohrungen entfallen [mm]
 const CAP_FLUSH = 0.02;       // Rippe endet, wo die Fläche bis auf so viel an die Höhenbegrenzung reicht (Keil, bündig) [mm]
 const EDGE_BISECTIONS = 24;   // Halbierungen für die genaue Endstelle einer Rippe
 const EMBED_MAX = 3;          // Eintauchtiefe in die Wand, höchstens [mm]
@@ -660,6 +661,30 @@ function taperFactors(path, free, rampStart, rampEnd, whole = null, shape = "lin
 }
 
 /**
+ * Abstand rho der Rippenstirn vom Kreuzungspunkt eines Zylinders: auf halber Höhe hm; in jeder Höhe liegen ihre Ecken im Mantel, vor der
+ * Bohrung bleibt BORE_GAP. np, ny: Wandnormale (Draufsicht, senkrecht) gekippter Rippen am senkrechten Zylinder, sonst [0, 0], 1; dir: vom
+ * Kreuzungspunkt zur Rippe; root: Kehlradius; fits: die volle Kehle passt in den Mantel. Netz (fitEnds) und STEP (brep/zylinder.js).
+ */
+export function bossEndReach({ boss: b, t, hm, np, ny, dir, ring, root: rW }) {
+  // Ringe neigen sich nicht entlang der Rippe (lean 0): ihre Stirn bleibt längs an der Stelle
+  const a = ring ? 0 : np[0] * dir[0] + np[1] * dir[1], q = np[1] * dir[0] - np[0] * dir[1];
+  const R = b.d / 2 - 0.05, r = b.bore / 2;
+  const inside = (h, w) => { const d = h - hm; return Math.sqrt(Math.max(0, R * R - (Math.abs(d * q) + w) ** 2)) - d * a; };
+  let lo = 0.2, hi = Infinity;
+  for (let i = 0; i <= 8; i++) {
+    const h = 2 * hm * i / 8, d = h - hm, lat = Math.abs(d * q);
+    hi = Math.min(hi, inside(h, t / 2));
+    if (r > 0 && h * ny >= b.h - b.depth - 0.5) {
+      const lm = Math.max(0, lat - t / 2);
+      lo = Math.max(lo, Math.sqrt(Math.max(0, (r + BORE_GAP) ** 2 - lm * lm)) - d * a);
+    }
+  }
+  // Kehle: ihr Fuß (± (t/2 + rW)) auf der Fläche; passt die volle nicht: so tief wie möglich
+  const hiRoot = rW > 0 ? Math.min(hi, inside(0, t / 2 + rW)) : hi, fits = lo <= hiRoot, top = fits ? hiRoot : hi;
+  return { rho: fits ? Math.min(top, Math.max(lo, b.cut)) : lo > hi ? lo : Math.min(lo, hi), a, q, R, fits };
+}
+
+/**
  * Wandrippen als eigene geschlossene Körper (Rippen: ebene Platten; Zylinder mit Bohrung).
  * @param resolved   resolveWallRibs-Ergebnis
  * @param outerTris  Dreiecke des Außenkörpers der Schale
@@ -829,23 +854,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const b = resolved.bosses[bi], C = b.center, rho0 = dist(E, C);
         if (!(rho0 > 1e-6)) continue;
         const dir = [(E[0] - C[0]) / rho0, (E[1] - C[1]) / rho0];
-        // Ringe neigen sich nicht entlang der Rippe (lean 0): ihre Stirn bleibt längs an der Stelle
-        const a = rib.corner ? 0 : ax.np[0] * dir[0] + ax.np[1] * dir[1], q = ax.np[1] * dir[0] - ax.np[0] * dir[1];
-        const R = b.d / 2 - 0.05, r = b.bore / 2;
-        const inside = (h, w) => { const d = h - ax.hm; return Math.sqrt(Math.max(0, R * R - (Math.abs(d * q) + w) ** 2)) - d * a; };
-        let lo = 0.2, hi = Infinity;
-        for (let i = 0; i <= 8; i++) {
-          const h = 2 * ax.hm * i / 8, d = h - ax.hm, lat = Math.abs(d * q);
-          hi = Math.min(hi, inside(h, t / 2));
-          if (r > 0 && h * ax.ny >= b.h - b.depth - 0.5) {
-            const lm = Math.max(0, lat - t / 2);
-            lo = Math.max(lo, Math.sqrt(Math.max(0, (r + BORE_GAP) ** 2 - lm * lm)) - d * a);
-          }
-        }
-        // Kehle: ihr Fuß (± (t/2 + rW)) auf der Fläche
-        const hiRoot = rW > 0 ? Math.min(hi, inside(0, t / 2 + rW)) : hi, fits = lo <= hiRoot;
-        // passt die volle Kehle nicht: so tief wie möglich, an der Stirn so weit verkleinert, dass sie im Mantel liegt
-        const top = fits ? hiRoot : hi, rho = fits ? Math.min(top, Math.max(lo, b.cut)) : lo > hi ? lo : Math.min(lo, hi);
+        const { rho, a, q, R, fits } = bossEndReach({ boss: b, t, hm: ax.hm, np: ax.np, ny: ax.ny, dir, ring: !!rib.corner, root: rW });
         if (!fits && rW > 0) {
           const d = -ax.hm, w = Math.sqrt(Math.max(0, R * R - (rho + d * a) ** 2)) - Math.abs(d * q);
           endFade[end] = Math.max(MIN_FIT, Math.min(1, (w - t / 2) / rW));
@@ -1177,8 +1186,12 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         for (let q = 0; q + 1 < piece.length && !rounded; q++) {
           const ra = pieceRows[q], rb = pieceRows[q + 1];
           if (!ra.side || !rb.side) continue;
+          // die Außenkontur (dOut = 0) ist eine Stützstelle, die Schale springt dort von voller Höhe auf nichts: je Abschnitt zählt, auf
+          // welcher Seite er liegt – mit der Höhe am Punkt selbst zählte der erste Abschnitt außen nur halb (≈ 130 mm³ je Ende, 2026-12-22)
+          const outside = ra.dOut + rb.dOut > 0;
           const over = r => {
-            const clip = Math.max(r.surf ?? -Infinity, r.low === -RING_OVERLAP ? 0 : r.low);
+            const surf = outside ? -Infinity : r.surf ?? ra.surf ?? rb.surf ?? -Infinity;
+            const clip = Math.max(surf, r.low === -RING_OVERLAP ? 0 : r.low);
             return r.segs.reduce((v, [lo, hi]) => v + Math.max(0, hi - Math.max(lo, clip)), 0);
           };
           ringAdded += t * dist(piece[q], piece[q + 1]) * (over(ra) + over(rb)) / 2;
@@ -1299,7 +1312,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       const bottom = low - e;
       let boreBottom = r > 0 ? top - b.depth : top;
       if (r > 0 && boreBottom < highBore) { boreBottom = highBore; limitedBores++; }
-      if (r > 0 && top - boreBottom < 0.3) boreBottom = top;   // Bohrung zu flach: keine
+      if (r > 0 && top - boreBottom < MIN_BORE) boreBottom = top;   // Bohrung zu flach: keine
       const bossName = `boss${sign > 0 ? "T" : "B"}${bi}`, world = v => [v[0], sign * v[1], v[2]];
       const body = tilted
         ? cylinderBody(bossName, [cx, sign * uc, cz], world(tilted.A), world(tilted.U), world(tilted.V), R, boreBottom < top ? r : 0, bottom, top, boreBottom)

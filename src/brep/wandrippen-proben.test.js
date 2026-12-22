@@ -19,13 +19,19 @@ describe("Wandrippen", () => {
     expect((await check(built, d, false)).over.some(x => x.startsWith("zylinderRadius"))).toBe(true);
   }, 1200000);
 
+  // Mutationsprobe Achse: Zylinder senkrecht gebaut, gegen die Achse entlang der Wandnormalen geprüft
+  it("Mutationsprobe Zylinder: falsche Achse wird erkannt", async () => {
+    const d = design({ wallRibNormal: true, wallRibBossNormal: true, wallRibCrossBossOn: true, wallRibSide: "top" });
+    const built = await build({ ...d, wallRibs: { ...d.wallRibs, bossNormal: false } });
+    expect((await check(built, d, false)).over.some(x => x.startsWith("zylinder"))).toBe(true);
+  }, 1200000);
+
   // Rampen gekippter Rippen mit Stoß zur Oberseite sind abgedeckt, brechen aber beim Bau ab (wandrippen-rampen.js; der Export nimmt dann das Netz)
-  it("nicht abgedeckt: Rampen durch Zylinder, gerundete Rippenkanten, gerundete Längskanten, Zylinder senkrecht zur Wand", () => {
+  it("nicht abgedeckt: Rampen durch Zylinder, gerundete Rippenkanten, gerundete Längskanten", () => {
     for (const p of [
       { wallRibCrossBossOn: true, wallRibLongRampStartOn: true, wallRibLongRampThrough: true },
       { wallRibLongHeadR: 1 },
       { edgeOn: true, edgeR: 15 },
-      { wallRibNormal: true, wallRibBossNormal: true, wallRibCrossBossOn: true },
     ]) expect(brepUncovered(design(p))).toContain("ribs");
   });
 });

@@ -91,6 +91,20 @@ export function createKit(oc) {
     return out;
   }
   /**
+   * Was von a in b fehlt: die Reststücke von a − b (leer = nichts verloren). Für Kontrollen: der Schnitt lässt a und b unverändert. Ohne
+   * SetNonDestructive hebt ein Boolean die Toleranzen seiner Eingaben – ein Prüfschnitt setzte sie an vereinten Rampen von 1,7·10⁻⁴ auf
+   * 36 mm und zerstörte den Körper, den er prüfen sollte (gemessen 2026-12-22, docs/entscheidungen.md). Für Körper, die danach weiter
+   * verwendet werden. Auch dieser Schnitt kann irren, bisher nur zur sicheren Seite: am Horn mit Klothoide 150 und Stützrippen gab er
+   * a ungeschnitten zurück (alles „fehlt“), wo der gewöhnliche richtig lag – die Prüfungen am fertigen Körper (pruefung.js) nehmen cut.
+   */
+  function missing(a, b) {
+    const args = new oc.NCollection_List_TopoDS_Shape(), tools = new oc.NCollection_List_TopoDS_Shape(), op = new oc.BRepAlgoAPI_Cut();
+    args.Append(a); tools.Append(b);
+    op.SetArguments(args); op.SetTools(tools); op.SetNonDestructive(true); op.Build(new oc.Message_ProgressRange());
+    if (!op.IsDone()) { op.delete(); throw new Error("Kontrollschnitt gescheitert"); }
+    return parts(run(op), "TopAbs_SOLID");
+  }
+  /**
    * Gerade Kanten aus den eigenen Eckpunkten neu: eine Kante aus einem Boolean erbt die Gerade des Werkzeugs samt Ursprung (bei den
    * Halbebenen ±B weit weg, jenseits der Achse). MakeRevol setzt den Kegel an diesen Ursprung – liegt er hinter der Kegelspitze, liegt die
    * Fläche auf dem zweiten Ast (in STEP/NX ungültig). Gleiche Eckpunkte, gleiche Geometrie, nur der Ursprung der Geraden wandert an die Kante.
@@ -121,7 +135,9 @@ export function createKit(oc) {
   // ── Auswertung, STEP ──
   /**
    * Volumen mit Genauigkeitsvorgabe 1e-7 (ohne rechnet OpenCascade große Spline-Flächen auf ≈ 0,15 % ungenau, siehe export.md) und der
-   * Fehlerschätzung, die OpenCascade dazu liefert (relativ; gemessen 2026-12-12 ≈ 1,5–2·10⁻⁸).
+   * Fehlerschätzung, die OpenCascade dazu liefert (relativ). Beides ist KEINE Schranke: an Rippen lag das Volumen bis 1 % daneben bei
+   * geschätzten 3·10⁻⁷ (gemessen 2026-12-22, docs/entscheidungen.md). Nur zum Vergleich gleicher Körper und für grobe Größen; ob etwas
+   * fehlt, direkt am Körper prüfen (missing).
    */
   function volumeAndError(shape) {
     const props = new oc.GProp_GProps();
@@ -129,7 +145,7 @@ export function createKit(oc) {
     return { volume: props.Mass(), error };
   }
   const volumeOf = shape => volumeAndError(shape).volume;
-  /** Zwei Volumenrechnungen (report) gleich bis auf ihre eigenen Fehlerschätzungen. */
+  /** Derselbe Körper vor und nach STEP: gleich gemessen, der Messfehler steckt in beiden Werten (Schwelle: beide Fehlerschätzungen). */
   const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError;
   function areaOf(shape) {
     const props = new oc.GProp_GProps();
@@ -445,7 +461,7 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, parts, revolve,
+    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, missing, parts, revolve,
     volumeOf, sameVolume, areaOf, report, meshTriangles, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };

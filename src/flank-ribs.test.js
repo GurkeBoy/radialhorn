@@ -166,6 +166,22 @@ describe("seitliche Wandrippen", () => {
     expect(Math.min(...only[0].triangles.flat().map(p => p[1]))).toBeLessThan(-50);
   }, 120000);
 
+  // Unabhängige Referenz: senkrechte Strahlen durch den fertigen Ringkörper – über dem Deckel seine Oberkante − Schale, neben der Wand die
+  // ganze Säule. Die Summe zählte den ersten Abschnitt neben der Wand nur halb (−0,6 %, 2026-12-22)
+  it("verbinden: das Volumen des Rings stimmt mit dem ausgemessenen Körper überein (nur oben)", () => {
+    const g = build(resolve({ cross: { count: 1, from: 250, to: 250, span: "wall" }, side: "top" }, { connect: true }));
+    const tris = g.surfaces.filter(f => f.wallRib).flatMap(f => triangulate(f)), pts = tris.flat();
+    const rib = heightIndex(tris), shell = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
+    const range = k => pts.reduce(([a, b], p) => [Math.min(a, p[k]), Math.max(b, p[k])], [Infinity, -Infinity]), [x0, x1] = range(0), [z0, z1] = range(2);
+    const D = 0.25;
+    let V = 0;
+    for (let x = x0 + D / 2; x < x1; x += D) for (let z = z0 + D / 2; z < z1; z += D) {
+      const r = rib(x, z);
+      if (r) V += Math.max(0, r.top - (shell(x, z)?.top ?? r.bottom)) * D * D;
+    }
+    expect(Math.abs(g.wallRibs.volume / V - 1)).toBeLessThan(0.002);
+  }, 120000);
+
   it("Ring × Seitenlängsrippe: Zylinder an der Kreuzung, der Ring ist dort ausgespart (Bohrung frei), Stücke darunter eigene Körper", () => {
     const cross = { count: 1, from: 250, to: 250, span: "wall" };
     const bosses = { all: true, ids: [], boss: { d: 14, h: 15, bore: 5.6, depth: 8 } };

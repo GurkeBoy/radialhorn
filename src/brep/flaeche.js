@@ -212,5 +212,5 @@ export function createSurfaces(kit) {
     return solid;
   }
 
-  return { tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, faceOfSurface, fourQuarters, capOf, isoEdgeU, solidOf };
+  return { interpAt, tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, faceOfSurface, fourQuarters, capOf, isoEdgeU, solidOf };
 }
