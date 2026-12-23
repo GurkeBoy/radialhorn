@@ -13,9 +13,9 @@
  *
  * Für den Bau (radial.js) reichen die Grundrisse über Throat und Mund hinaus (extra), damit Schale und Lamelle sich dort quer schneiden.
  */
-import { traktrixPoints, clothoidPoints, rayAngle } from "../horn-math.js";
+import { hasTraktrix, rayAngle } from "../horn-math.js";
 import { TIP_WIDTH, TIP_MAX_SHARE } from "../vanes.js";
-import { traktrixForm, transitionForm, EPS_FORM } from "./formen.js";
+import { entrancePieces, EPS_FORM } from "./formen.js";
 
 const EXTRA = 1;   // Überstand über Throat und Mund [mm], siehe vanePaths
 const H = 1e-6;   // Schritt für die Ableitung der Normalen (aus der analytischen Tangente; nur im Krümmungsglied der Seitenlinie)
@@ -53,10 +53,8 @@ export function vanePaths(d) {
   const { s, rt, vanes: v } = d;
   const a = s.alpha2, F = [0, s.zFocus];
   // Wandstücke wie rund.js/wallEdges: Traktrix, Übergang (nur Formeln mit Krümmung); der gerade Bereich ist der Strahl vom Fokus
-  const forms = [];
-  if (traktrixPoints(s, 2).length) forms.push(traktrixForm(s));
-  if (forms.length && clothoidPoints(s, 2).length) forms.push(transitionForm(s.clothoid));
-  const T = [...traktrixPoints(s, 2), ...clothoidPoints(s, 2)].at(-1) ?? [rt, 0];
+  const forms = hasTraktrix(s) ? entrancePieces(s, rt) : [];
+  const T = forms.at(-1)?.P(1) ?? [rt, 0];
   const zJ = s.zFocus + Math.hypot(T[0], T[1] - s.zFocus);   // Achsenstelle am Beginn der geraden Wand: ab hier Strahlen vom Fokus
   const fronts = forms.map(w => ({ w, z0: frontAt(w, 0).zAxis, z1: frontAt(w, 1).zAxis }));
   /** Wandstück und Parameter zur Achsenstelle zAxis (vor zJ). */

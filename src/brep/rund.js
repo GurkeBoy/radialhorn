@@ -6,8 +6,8 @@
  * Koordinaten wie die App: x Breite, h Höhe, z Hornachse (Throat bei z = 0); der Meridian liegt in der Ebene h = 0 (OpenCascade: y = 0).
  * Nicht abgedeckt (brepUncovered in export.js): Throat-Flansch, Rippen.
  */
-import { traktrixPoints, clothoidPoints } from "../horn-math.js";
-import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
+import { hasTraktrix, clothoidPoints } from "../horn-math.js";
+import { entrancePieces, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
 
 /**
  * Wand im Meridian vom Throat zum Mund: Traktrix und Übergang als B-Spline auf EPS_FORM an der Formel, Tangenten aus der Konstruktion
@@ -16,17 +16,16 @@ import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "
  */
 export function wallEdges(kit, s, rt, log) {
   const a = s.alpha2, dir = [Math.sin(a), Math.cos(a)], nrm = [Math.cos(a), -Math.sin(a)];
-  const wall = [], forms = [], tp = traktrixPoints(s, 400), kp = clothoidPoints(s, 400);
-  if (tp.length) {
-    const tf = traktrixForm(s), f = kit.fitForm(tf, 0, 1);
-    wall.push(f.edge); forms.push(tf); log.traktrix = f.maxDev;
-    if (kp.length) {
-      // Übergang als Formel; Endpunkt exakt der Beginn der geraden Wand (wie clothoidPoints in der App)
-      const cf = transitionForm(s.clothoid), g = kit.fitForm(cf, 0, 1, EPS_FORM, { p0: tp.at(-1), p1: kp.at(-1) });
-      wall.push(g.edge); forms.push(cf); log.uebergang = g.maxDev;
-    }
+  const wall = [], forms = [];
+  let T = [rt, 0];
+  for (const p of hasTraktrix(s) ? entrancePieces(s, rt) : []) {
+    // Übergang: Endpunkt exakt der Beginn der geraden Wand (wie clothoidPoints in der App)
+    const uebergang = p.name === "übergang", p1 = uebergang ? clothoidPoints(s, 2).at(-1) : p.P(1);
+    const f = uebergang ? kit.fitForm(p, 0, 1, EPS_FORM, { p0: T, p1 }) : kit.fitForm(p, 0, 1);
+    wall.push(f.edge); forms.push(p); log[p.name === "traktrix" ? "traktrix" : "uebergang"] = f.maxDev;
+    T = p1;
   }
-  const T = [...tp, ...kp].at(-1) ?? [rt, 0], straight = s.Ls > LS_APP, M = straight ? [s.xMouth, s.zMouth] : T;
+  const straight = s.Ls > LS_APP, M = straight ? [s.xMouth, s.zMouth] : T;
   if (straight) { wall.push(kit.segment(T, M)); forms.push(null); }
   return { wall, forms, M, T, dir, nrm };
 }

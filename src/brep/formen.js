@@ -2,7 +2,7 @@
  * Formeln der Wandkurven für den STEP-Export aus den Formeln („Formel statt Netz“, Review 2026-12) – reine Rechnung ohne OpenCascade.
  * Eine Kurvenformel ist { P(u), D(u), D2(u) } mit u ∈ [0, 1] in Laufrichtung, P = [x, z] (x: Abstand von der Achse bzw. Breite, z: Hornachse).
  */
-import { xN, zN } from "../horn-math.js";
+import { xN, zN, hasClothoid, SOLVE_TOL } from "../horn-math.js";
 import { rimEnd, rimDelta } from "../rim.js";
 
 /** Genauigkeitsziel (Nutzer 2026-12-11): größte Abweichung jeder angenäherten Kurve gegen ihre Formel, in mm. */
@@ -47,6 +47,23 @@ export function traktrixForm(s) {
 export function transitionForm(c) {
   const L = c.length, k0 = c.kappa0, k1 = c.kappa1 ?? 0;
   return angleForm(c.start, L, sg => c.theta0 + k0 * sg + (k1 - k0) * sg * sg / (2 * L), sg => k0 + (k1 - k0) * sg / L);
+}
+
+/**
+ * Gekrümmte Stücke der Innenwand ab dem Throat [rt, 0] mit ihrer Länge: Traktrix, dann der Übergangsbogen. Passt der Übergangsbogen gerade so,
+ * beginnt er am Throat, und von der Traktrix bleibt nur der Rest der Suche (SOLVE_TOL; Lₜ 60, Klothoide 150: 5·10⁻⁷ mm). Als eigenes Stück gäbe
+ * das eine Fläche ohne Breite (drei Flächen an einer Kante, 2026-12-23): dann entfällt es, und der Bogen beginnt genau am Throat (Anfang
+ * gerade auf den Throat gezogen, das Ende bleibt).
+ */
+export function entrancePieces(s, rt) {
+  const lenOf = t => s.r0 * Math.log(Math.cosh(s.tTh) / Math.cosh(t)), trak = lenOf(s.tEnd), empty = hasClothoid(s) && trak < SOLVE_TOL;
+  const pieces = empty ? [] : [{ name: "traktrix", ...traktrixForm(s), length: trak, lengthTo: u => lenOf(s.tTh + (s.tEnd - s.tTh) * u) }];
+  if (hasClothoid(s)) {
+    const c = s.clothoid, f = transitionForm(c), dx = empty ? rt - c.start[0] : 0, dz = empty ? -c.start[1] : 0;
+    pieces.push({ name: "übergang", ...f, length: c.length, lengthTo: u => c.length * u,
+      ...(empty && { P: u => { const [x, z] = f.P(u); return [x + (1 - u) * dx, z + (1 - u) * dz]; }, D: u => { const [x, z] = f.D(u); return [x - dx, z - dz]; } }) });
+  }
+  return pieces;
 }
 
 /**

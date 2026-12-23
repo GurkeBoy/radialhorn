@@ -23,8 +23,8 @@
  * Nicht abgedeckt (wirft, der Export nimmt das Netz): ohne Traktrix (Linse), ohne gerade Wand, Wand nicht radial, Mundverrundung, Wand,
  * Klothoiden-Verrundung im Seitenriss, Deckel im Eingang nicht eben, Radius größer als die halbe Breite oder Höhe.
  */
-import { hasTraktrix, hasClothoid, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
-import { traktrixForm, transitionForm, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
+import { hasTraktrix, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
+import { entrancePieces, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
 import { sideProfile, buildRadial } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { vanePlanFaces } from "./lamellen.js";
@@ -77,10 +77,8 @@ export function morphPlan(d, opts = {}) {
   if (Math.abs(hp(0) - rt) > 1e-12) throw new Error(`Morph: Deckel am Throat ${hp(0)} statt ${rt}`);
 
   // ── Wand (rechte Seite) mit Bogenlänge: Traktrix, Übergangsbogen, Gerade bis zum Mund ──
-  const r0 = s.r0, tTh = s.tTh, dtT = s.tEnd - s.tTh;
-  const pieces = [{ name: "traktrix", ...traktrixForm(s), sOf: u => r0 * Math.log(Math.cosh(tTh) / Math.cosh(tTh + dtT * u)) }];
-  const sTrak = pieces[0].sOf(1);
-  if (hasClothoid(s)) { const c = s.clothoid; pieces.push({ name: "übergang", ...transitionForm(c), sOf: u => sTrak + c.length * u }); }
+  let sum = 0;
+  const pieces = entrancePieces(s, rt).map(p => { const s0 = sum; sum += p.length; return { ...p, sOf: u => s0 + p.lengthTo(u) }; });
   const T0 = pieces.at(-1).P(1), sSeam = pieces.at(-1).sOf(1), dir = [Math.sin(a2), Math.cos(a2)];
   const rhoS = Math.hypot(T0[0], T0[1] - zF);
   if (Math.abs(T0[0] * dir[1] - (T0[1] - zF) * dir[0]) > 1e-9 * rhoS) throw new Error("Morph: gerade Wand nicht radial zum Fokus");
@@ -319,7 +317,9 @@ export function shellPlan(d) {
  * Schale des Radialhorns genäht (scharf), App-Koordinaten. Viertel (x ≥ 0, h ≥ 0) nach shellPlan, Throat-Ring z = 0 (eben), am Mund die
  * Stirn auf dem Mundbogen (Regelfläche zwischen innerem Deckelrand und dem Bogen auf Höhe hMouth/2 + t) und die Stirn der Seitenwand (eben,
  * senkrecht zur Wand durch die Mundkante); gespiegelt, genäht.
- * @param opts  { airOnly }: nur die Luft (ohne Lamellen-Grundriss: der Kanal), für die gerundeten Kanten (kanten.js)
+ * @param opts  { outer }: Außenseite von außen vorgegeben (gerundete Kanten, kanten.js) statt aus shellPlan: { faces: Flächen des Viertels ohne
+ *   Throat und Mund, throat: Randkanten bei z = 0 von [0, H, 0] bis zur Wand, throatX: x der Wand dort, capArc: Mundbogen auf der Oberkante,
+ *   stirn: Kanten der Stirn von [M, cap] bis [E, 0], E: [x, z] }
  * @returns {{ body, log }}
  */
 export function buildRadialSewnShell(kit, d, opts = {}) {
@@ -336,26 +336,37 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     quarter.push(...SD, ...DK, ...FL);
     return { SD, DK, FL };
   };
-  const I = side(sp.inner), O = opts.airOnly ? null : side(sp.outer);
+  const I = side(sp.inner), X = opts.outer ?? null, O = X ? null : side(sp.outer);
   const faces = quarter.map(sf => S.faceOfSurface(sf));
   // flache Deckel: Throat-Strecke, Oberkanten der flachen Seitenwand, erste Höhenlinie, Achse
   const flatDeck = (X, Pstart, h, rho0) => S.capOf([seg([0, h, 0], [Pstart[0], h, Pstart[1]]), ...X.FL.map(sf => isoV(sf, 1)), isoU(X.DK[0], 0), seg([0, h, zF + rho0], [0, h, 0])]);
   const phiM = Math.atan2(sp.M[0], sp.M[1] - zF), lastI = I.DK.length - 1;
-  if (opts.airOnly) { const ch = channelOf(airOf()); return { air: () => ch, log: { luftGenaeht: log } }; }
-  faces.push(flatDeck(I, sp.P0, rt, sp.inSecs[0][0]), flatDeck(O, sp.Q0, rt + t, sp.outSecs[0][0]));
-  // Throat-Ring z = 0
-  faces.push(S.capOf([isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0]), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], [sp.Q0[0], rt + t, 0]),
-    isoU(O.FL[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])]));
-  // außen begrenzt: Seitenwand auf der geraden Parallele von der letzten Höhenlinie bis E, Deckel bis Stirn und Mundbogen
-  const Oc = [sp.Ocap[0], cap, sp.Ocap[1]], Ec = [sp.E[0], cap, sp.E[1]], Mc = [sp.M[0], cap, sp.M[1]], Mi = [sp.M[0], sp.hMouth / 2, sp.M[1]];
-  const lastO = O.DK.length - 1;
-  const capArc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, cap, zF + sp.arcR]),
-    P3([sp.arcR * Math.sin(phiM / 2), cap, zF + sp.arcR * Math.cos(phiM / 2)]), P3(Mc)).Value()).Edge();
-  faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
-  faces.push(S.capOf([isoU(O.DK[lastO], 1), seg(Oc, Ec), seg(Ec, Mc), capArc, seg([0, cap, zF + sp.arcR], [0, cap, zF + sp.rCap])]));
-  // Mund: Stirn auf dem Mundbogen (innen hMouth/2 → cap), Stirn der Seitenwand (eben durch M und E)
-  faces.push(S.ruledFace(isoU(I.DK[lastI], 1), capArc));
-  faces.push(S.capOf([isoU(I.SD[lastI], 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
+  const Mc = [sp.M[0], cap, sp.M[1]], Mi = [sp.M[0], sp.hMouth / 2, sp.M[1]];
+  faces.push(flatDeck(I, sp.P0, rt, sp.inSecs[0][0]));
+  if (X) {
+    // Außenseite vorgegeben: nur Throat-Ring, Mundbogen und Stirn zwischen innen und außen. Kein Abziehen der Luft vom vollen Außenkörper:
+    // beide endeten auf demselben Mundbogen, und im Boolean blieb dort eine Haut ohne Dicke über der Mundöffnung stehen (2026-12-23)
+    const inner0 = [isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0])];
+    faces.push(...X.faces, S.capOf([...inner0, seg([0, rt, 0], [0, rt + t, 0]), ...X.throat, seg([X.throatX, 0, 0], [sp.P0[0], 0, 0])]),
+      S.ruledFace(isoU(I.DK[lastI], 1), X.capArc),
+      S.capOf([isoU(I.SD.at(-1), 1), seg(Mi, Mc), ...X.stirn, seg([X.E[0], 0, X.E[1]], [sp.M[0], 0, sp.M[1]])]));
+  } else outside();
+  function outside() {
+    faces.push(flatDeck(O, sp.Q0, rt + t, sp.outSecs[0][0]));
+    // Throat-Ring z = 0
+    faces.push(S.capOf([isoU(I.FL[0], 0), seg([0, rt, 0], [sp.P0[0], rt, 0]), seg([0, rt, 0], [0, rt + t, 0]), seg([0, rt + t, 0], [sp.Q0[0], rt + t, 0]),
+      isoU(O.FL[0], 0), seg([sp.Q0[0], 0, 0], [sp.P0[0], 0, 0])]));
+    // außen begrenzt: Seitenwand auf der geraden Parallele von der letzten Höhenlinie bis E, Deckel bis Stirn und Mundbogen
+    const Oc = [sp.Ocap[0], cap, sp.Ocap[1]], Ec = [sp.E[0], cap, sp.E[1]];
+    const lastO = O.DK.length - 1;
+    const capArc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, cap, zF + sp.arcR]),
+      P3([sp.arcR * Math.sin(phiM / 2), cap, zF + sp.arcR * Math.cos(phiM / 2)]), P3(Mc)).Value()).Edge();
+    faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
+    faces.push(S.capOf([isoU(O.DK[lastO], 1), seg(Oc, Ec), seg(Ec, Mc), capArc, seg([0, cap, zF + sp.arcR], [0, cap, zF + sp.rCap])]));
+    // Mund: Stirn auf dem Mundbogen (innen hMouth/2 → cap), Stirn der Seitenwand (eben durch M und E)
+    faces.push(S.ruledFace(isoU(I.DK[lastI], 1), capArc));
+    faces.push(S.capOf([isoU(I.SD.at(-1), 1), seg(Mi, Mc), seg(Mc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.M[0], 0, sp.M[1]])]));
+  }
   let body = S.solidOf(faces.flatMap(f => S.fourQuarters(f)));
   // Luft aus denselben Innenflächen (Öffnung des Throat-Flanschs, Stützrippen): Seitenwand, Deckelstreifen, ebener Deckel wie die Schale;
   // vor dem Throat um 1 mm gerade verlängert (die Wand beginnt dort parallel zur Achse: Traktrix), damit sie die Platte ganz durchsetzt; am
@@ -382,7 +393,6 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     };
     return vanePlanFaces(kit, d, log).map(upright);
   }
-  function channelOf(raw) { return d.vanes?.ok ? vaneTools().reduce((a, tool) => kit.cut(a, tool), raw) : raw; }
   if (d.vanes?.ok) {
     const B = 1e5, tools = vaneTools(), raw = airOf();
     const front = new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-B, -B, 0), new oc.gp_Pnt(B, B, B)).Shape();
@@ -392,5 +402,5 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
   // deck für die Wandrippen: Draufsicht und Höhenkörper außen aus radial.js (ohne dessen Schale) – die Rippen kreuzen den Deckel quer oder
   // liegen mit ihrer Unterseite in der Wand (wandrippen.js), keine Fläche fällt mit der genähten Außenwand zusammen
   let deck = null;
-  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= buildRadial(kit, d, { deckOnly: true }).deck); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: sp.outSecs.length }, w: sp.w } } };
+  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= buildRadial(kit, d, { deckOnly: true }).deck); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: X ? null : sp.outSecs.length }, w: sp.w } } };
 }

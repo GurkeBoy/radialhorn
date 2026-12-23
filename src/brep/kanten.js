@@ -17,11 +17,11 @@
  * Nicht abgedeckt (wirft, der Export nimmt dann das Netz): Stirn unter einem Winkel, Wand am Mund nicht radial, Mundbogen nicht um den
  * Fokus, Wand ohne Traktrix am Throat, Deckel hinter dem Fokus nicht flach (dicke Wände), Fußpunkt auf dem steigenden Prisma.
  */
-import { hasTraktrix, hasClothoid, makeProfile } from "../horn-math.js";
+import { hasTraktrix, makeProfile } from "../horn-math.js";
 import { rimDelta } from "../rim.js";
-import { traktrixForm, transitionForm, LS_APP, EPS_FORM } from "./formen.js";
+import { entrancePieces, LS_APP, EPS_FORM } from "./formen.js";
 import { sideProfile, buildRadial } from "./radial.js";
-import { buildRadialSewnShell } from "./morph.js";
+import { buildRadialSewnShell, shellPlan } from "./morph.js";
 import { createSurfaces } from "./flaeche.js";
 import { innerSide, kehleArc, kehleRounding } from "../edge-limit.js";
 
@@ -130,8 +130,7 @@ export function edgePlan(d) {
   }
 
   // ── Wand in der Draufsicht: Traktrix, Übergang, Gerade bis über den Mund (Bahn über Mund und Throat hinaus) ──
-  const pieces = [{ name: "traktrix", ...traktrixForm(s) }];
-  if (hasClothoid(s)) pieces.push({ name: "übergang", ...transitionForm(s.clothoid) });
+  const pieces = entrancePieces(s, d.rt);
   const a2 = s.alpha2, dir = [Math.sin(a2), Math.cos(a2)], straight = s.Ls > LS_APP;
   const T0 = pieces.at(-1).P(1), M = straight ? [s.xMouth, s.zMouth] : T0;
   const zCut = Math.max(zF + s.arcR, M[1]) + t + L + 5, len = (zCut + L + 2 + t - T0[1]) / dir[1];
@@ -309,26 +308,28 @@ export function buildRadialEdges(kit, d) {
   const Tchain = RH.map(sf => isoV(sf, 1)), dStart = isoU(DK[p.iFlat + 1], 0);
   quarter.push(planeFace([E3(p.tStart, [0, p.hFlat, 0]), E3([0, p.hFlat, 0], vEnd(dStart, false)), ...Tchain.slice(0, p.iFlat + 1), dStart]));
   DK.slice(p.iFlat + 1).forEach(sf => quarter.push(S.faceOfSurface(sf)));
-  // Mund: Stirn, Zylinder um die Fokusachse (Scheitel → M), Kappe
+  // Mund: Kanten der Stirn und der Kappe
   const dEnd = isoU(DK[last], 1), capPt = vEnd(dEnd, false), M = p.M, hcap = p.hcap;
   const pC = vEnd(isoU(RL[last], 1), false), Mlo = [M[0], 0, M[1]], Mhi = [M[0], hcap, M[1]], Elo = [p.Emd[0], 0, p.Emd[1]];
-  quarter.push(planeFace([isoU(SS[p.sideInLast ? last : last - 1], 1), isoU(RL[last], 1), E3(pC, Mhi), E3(Mhi, Mlo), E3(Mlo, Elo)].filter(nonDeg)));
-  const phiM = Math.atan2(M[0], M[1] - zF);
+  const phiM = Math.atan2(M[0], M[1] - zF), capArc = circ(p.arcR + zF, hcap, 0, phiM);
+  const stirn = [E3(Mhi, pC), isoU(RL[last], 1), isoU(SS[p.sideInLast ? last : last - 1], 1)].filter(nonDeg);
+  quarter.push(planeFace([isoU(RH[last], 1), dEnd, E3(capPt, [0, hcap, p.apexZ]), capArc, E3(Mhi, pC)].filter(nonDeg)));
+  const throat = [E3(p.tStart, [0, p.hFlat, 0]), isoU(RH[0], 0), isoU(RL[0], 0), isoU(SS[0], 0)].filter(nonDeg);
+  const log = { kanten: { R: p.kx?.R ?? null, glatt: p.glatt, maxDev: fit.maxDev, gitter: fit.gitter, flaechen: quarter.length } };
+  // mit den Innenflächen und Lamellen der genähten Schale (morph.js) direkt zur Schale genäht
+  let sewn = true;
+  try { shellPlan({ ...d, edgeR: 0 }); } catch { sewn = false; }
+  if (sewn) {
+    const b = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { outer: { faces: quarter, throat, throatX: vEnd(isoU(SS[0], 0), true)[0], capArc, stirn, E: p.Emd } });
+    return { body: b.body, air: b.air, log: { ...b.log, ...log, luft: "genäht" } };
+  }
+  // was shellPlan nicht abdeckt (z. B. Klothoide als Verrundung): voller Außenkörper minus Luft aus radial.js (Draufsicht ∩ gedrehter
+  // Höhenkörper; Bohrungen scheitern daran teils – 38–40 von 406 je Fall, 2026-12-16)
   const cyl = new oc.BRepPrimAPI_MakeRevol(E3([0, 0, p.apexZ], [0, hcap, p.apexZ]), new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), phiM, false).Shape();
-  quarter.push(oc.TopoDS.Face(kit.parts(cyl, "TopAbs_FACE")[0]));
-  quarter.push(planeFace([isoU(RH[last], 1), dEnd, E3(capPt, [0, hcap, p.apexZ]), circ(p.arcR + zF, hcap, 0, phiM), E3(Mhi, pC)].filter(nonDeg)));
-  // Throat-Deckel z = 0 (ganz)
-  const throatEdges = [isoU(SS[0], 0), isoU(RL[0], 0), isoU(RH[0], 0), E3(p.tStart, [0, p.hFlat, 0])].filter(nonDeg);
-  const faces = [...quarter.flatMap(f => S.fourQuarters(f)), S.capOf(throatEdges.flatMap(e => S.fourQuarters(e)))];
-  const outer = S.solidOf(faces);
-  // Luft aus den Formelflächen (morph.js, genähte Schale: die Innenseite hängt nicht vom Kantenradius ab); die Luft aus radial.js (Draufsicht ∩
-  // gedrehter Höhenkörper) ließ Bohrungen scheitern – 38–40 von 406 je Fall, 2026-12-16. Was shellPlan nicht abdeckt (z. B. Klothoide als
-  // Verrundung), nimmt weiter radial.js; log.luft sagt, welche.
-  let rb, luft = "genäht";
-  try { rb = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { airOnly: true }); } catch { rb = buildRadial(kit, d, { airOnly: true }); luft = "radial.js"; }
-  const channel = rb.air();
-  const log = { ...rb.log, luft, kanten: { R: p.kx?.R ?? null, glatt: p.glatt, maxDev: fit.maxDev, gitter: fit.gitter, flaechen: faces.length } };
-  return { body: kit.cut(outer, channel), log, air: () => channel };
+  const full = [...quarter, oc.TopoDS.Face(kit.parts(cyl, "TopAbs_FACE")[0]), planeFace([...stirn, E3(Mhi, Mlo), E3(Mlo, Elo)])];
+  const outer = S.solidOf([...full.flatMap(f => S.fourQuarters(f)), S.capOf(throat.flatMap(e => S.fourQuarters(e)))]);
+  const rb = buildRadial(kit, d, { airOnly: true }), channel = rb.air();
+  return { body: kit.cut(outer, channel), log: { ...rb.log, ...log, luft: "radial.js" }, air: () => channel };
 }
 
 /** Sollform des Deckels in der Ausrundung für die Formelprüfung: w ↦ Außenhöhe im Bogen (wq < w < wb), sonst null; ohne Ausrundung null. */

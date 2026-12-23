@@ -17,6 +17,7 @@ import { deckRamps } from "./wandrippen-rampen.js";
 import { step } from "./fortschritt.js";
 import { flankGeometry, ringGeometry } from "./seitenrippen.js";
 import { morphPlan, rowPoint, shellPlan } from "./morph.js";
+import { meshDefects } from "../mesh-check.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -1070,6 +1071,16 @@ function bossCheck(S, w, b, sides) {
 // ── Prüfung im Export ──
 
 /**
+ * Netz des Körpers dicht, jede Kante genau einmal je Richtung? Findet Häute ohne Dicke: sie haben kein Volumen, OpenCascade meldet den Körper
+ * als gültig, und die Strahlen durch die Wand treffen sie nicht (gemessen 2026-12-23: Haut über der ganzen Mundöffnung der gerundeten Schale).
+ * Abweichung 0,1 mm: geprüft wird der Zusammenhang der Flächen, nicht ihre Form.
+ */
+export function meshTight(kit, body) {
+  const defects = meshDefects([{ name: "stl", triangles: kit.meshTriangles(body, 0.1, 0.3).triangles, oriented: true }]);
+  return { netzFehler: defects.reduce((a, x) => a + x.open + x.flipped + (x.inverted ? 1 : 0), 0) };
+}
+
+/**
  * Körper aus buildBody (export.js) gegen die Formel, mit denselben Grenzen wie die Tests: EPS_FORM, wo die Prüfung gegen eine Hüllkurve
  * aus Punkten misst plus deren eigener Fehler Δ²/(8t) (envelope; Δ = 0,02 mm in der Draufsicht bzw. der Abstand der Profilpunkte im
  * Seitenriss). dense = false: dünne Stufe für den Export (≈ 20–40 Strahlen statt 100–600). Fängt vor allem, was die übrigen Proben nicht
@@ -1129,6 +1140,9 @@ export function formCheck(kit, d, b, dense = false) {
       Object.assign(lim, { seiteLaengs: EPS_FORM, seiteAussen: EPS_FORM, seiteQuerDicke: EPS_FORM, seiteQuerOben: EPS_FORM, seiteZylinderOben: EPS_FORM, seiteZylinderRadius: EPS_FORM, seiteRampe: EPS_FORM, seiteRingOben: EPS_FORM, seiteRingBogen: EPS_FORM });
     }
   }
+  // zuletzt (das Vernetzen legt sein Netz am Körper ab)
+  Object.assign(r, (step("Prüfung: Netz dicht"), meshTight)(kit, b.body));
+  lim.netzFehler = 0;
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }
 

@@ -14,7 +14,7 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { brepUncovered, brepInput, buildBody } from "./export.js";
-import { radialFormulaCheck, radialAirCheck, formCheck } from "./pruefung.js";
+import { radialFormulaCheck, radialAirCheck, formCheck, meshTight } from "./pruefung.js";
 import { EPS_FORM } from "./formen.js";
 
 const engine = createGeometryEngine();
@@ -30,6 +30,7 @@ async function built(d) {
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);
   expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
+  expect(meshTight(kit, b.body).netzFehler).toBe(0);
   return { ...b, kit };
 }
 
