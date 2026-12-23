@@ -445,7 +445,7 @@ function morphRoundZone(d) {
  * nur über der Platte, innen zusätzlich ihre Öffnung auf halber Dicke.
  */
 export function radialMorphShellCheck(kit, d, body, dense = true) {
-  const { p, sections, at } = morphShellForm(d), th = d.flange?.thickness ?? 0, out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
+  const { p, sections, at } = morphShellForm(d), vr = d.vanes?.ok ? vaneReference(d) : null, th = d.flange?.thickness ?? 0, out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
   let q = 0;
   const shootAt = (A, Bp, key, want, what) => { const m = QUADS[q++ % 4]; rays.push({ ray: [quad(A, m), quad(Bp, m)], take: segs => {
     if (!segs.length) throw new Error(`Formelprüfung Übergang: ${what} trifft nichts`);
@@ -455,7 +455,10 @@ export function radialMorphShellCheck(kit, d, body, dense = true) {
   const inside = (sc, w, v) => {
     const u = sc.u0 + (sc.u1 - sc.u0) * w, rw = p.gk({ k: sc.k, u0: 0, u1: 1 }, u), S = morphInner(p, sc.k, u, v), [cx, cz] = rowPoint(rw.P, rw.kappa, rw.r), C = [cx, rw.H - rw.r, cz];
     const dv = S.map((x, i) => x - C[i]), l = Math.hypot(...dv);
-    shootAt(C, S.map((x, i) => x + dv[i] / l * d.wall / 2), "uebergangInnen", l, `innen z ${S[2].toFixed(1)}, v ${v}`);
+    // mit Lamellen: Beginn hinter der äußersten Lamelle, sonst träfe der Strahl zuerst sie; steht sie an der Rundung selbst, kein Strahl
+    let from = 0;
+    if (vr) { for (let i = 0; i <= 200; i++) if (!vr.outside(C[0] + dv[0] * i / 200, C[2] + dv[2] * i / 200)) from = (i + 1) / 200; if (from > 0.95) return; }
+    shootAt(C.map((x, i) => x + from * dv[i]), S.map((x, i) => x + dv[i] / l * d.wall / 2), "uebergangInnen", l * (1 - from), `innen z ${S[2].toFixed(1)}, v ${v}`);
   };
   const rounded = p.sections.filter(p.rounded);
   for (const sc of rounded) for (const w of ws) for (const v of vs) inside(sc, w, v);
@@ -634,9 +637,11 @@ function vaneReference(d) {
     const edges = [-xw, ...bs.flat(), xw], k = edges.indexOf(hit[1]);
     return (hit[1] + edges[k + 1]) / 2;
   };
+  /** Liegt (x, z), x ≥ 0, außerhalb der äußersten Lamelle (zwischen ihr und der Wand)? */
+  const outside = (x, z) => { const bs = bands(z); return !bs.length || x > bs.at(-1)[1]; };
   /** Mitte des äußersten Kanals rechts (zwischen äußerster Lamelle und Wand xw); ohne Lamelle bei z: 0. */
   const outerChannel = (z, xw) => { const bs = bands(z); return bs.length ? (bs.at(-1)[1] + xw) / 2 : 0; };
-  return { vanes, free, outerChannel };
+  return { vanes, free, outside, outerChannel };
 }
 
 /**

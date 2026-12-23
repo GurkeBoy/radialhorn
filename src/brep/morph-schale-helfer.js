@@ -44,6 +44,7 @@ export function itCases(cases) {
     expect(fc.netzFehler).toBe(0);
     // Regressionsgrenze: gemessen höchstens 0,12 % (Wand 5, das Netz mischt an der Ecke anders); Volumen aus dem Feinnetz, nicht aus OpenCascade
     if (d.flange) expect(fc.platteStrahlen).toBeGreaterThan(0);
+    if (d.vanes?.ok) expect(fc.lamellenStrahlen).toBeGreaterThan(0);
     if (d.flange?.ribs) expect(fc.rippenStrahlen).toBeGreaterThan(0);
     const v = Math.abs(signedVolume(kit.meshTriangles(b.body, 0.01, 0.2).triangles)), vNet = netVolume(p);
     expect(Math.abs(v / vNet - 1)).toBeLessThan(0.002);

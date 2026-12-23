@@ -133,10 +133,13 @@ export function morphPlan(d, opts = {}) {
     if (rw.H < rw.r - 1e-12) throw new Error(`Morph: Eckradius ${rw.r.toFixed(3)} größer als die halbe Höhe ${rw.H.toFixed(3)}`);
     // mit Rundung der ganze Eingang: der Deckel steigt sonst hinter dem Übergang über den Knick des Seitenprofils, die Abschnitte sind dort
     // nicht geteilt (gemessen 2026-12-15, Verrundung im Seitenriss: Deckel 1,3·10⁻³ mm neben der Formel). Scharf (r = 0) wird über morphPlan
-    // nichts exportiert; die genähte Schale (shellPlan) teilt selbst an den Höhenlinien.
+    // nichts exportiert; die genähte Schale (shellPlan) teilt selbst an den Höhenlinien. Geprüft wird die Höhe des Deckels gegen die
+    // Baugenauigkeit, nicht die Lage: das Ende des Übergangsbogens liegt um den Rest des Lösers (2·10⁻⁹ … 1,3·10⁻⁸ mm bei Klothoide 60 … 300)
+    // hinter flareStart, der Deckel dort 3·10⁻⁹ mm höher (gemessen 2026-12-23; bis dahin fielen diese Entwürfe auf das Netz zurück).
     if (sc.k !== kStraight && anyRounded) for (let j = 0; j <= 20; j++) {
       const [x, z] = rowPoint(rw.P, rw.kappa, rw.lAx * j / 20);
-      if (wOf(x, z) > flatEnd + 1e-9) throw new Error(`Morph: Deckel im Eingang nicht eben (w ${wOf(x, z).toFixed(3)} > ${flatEnd.toFixed(3)})`);
+      const up = wOf(x, z) > flatEnd ? hp(wOf(x, z)) - d.rt : 0;
+      if (up > EPS_FORM) throw new Error(`Morph: Deckel im Eingang nicht eben (${up.toExponential(1)} mm über dem flachen Teil)`);
     }
   }
 
