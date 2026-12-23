@@ -20,10 +20,10 @@ describe("Schale genäht", () => {
     expect(c.bohrungUeber).toBeGreaterThan(0);
   }, 600000);
 
-  // dicke Wand: Höhenlinien der Außenseite reichen hinter den Fokus (25) bzw. die Höhenkoordinate wächst entlang der Wand nicht mehr (30, 40);
+  // dicke Wand: die Höhenkoordinate wächst entlang der Parallele der Wand nicht mehr; lange Klothoide als Verrundung: der Deckel steigt schon am Throat;
   // der Export nimmt dann radial.js (sewnShellCovered)
-  it("nicht abgedeckt: gerundete Kanten, Mund unter einem Winkel, Wand 25 und 40", () => {
-    for (const p of [{ edgeOn: true, edgeR: 15 }, { rimMode: "angle", rimAngle: 30 }, { wandstaerke: 25 }, { wandstaerke: 40 }])
+  it("nicht abgedeckt: gerundete Kanten, Mund unter einem Winkel, Wand 40, Verrundung Klothoide 600", () => {
+    for (const p of [{ edgeOn: true, edgeR: 15 }, { rimMode: "angle", rimAngle: 30 }, { wandstaerke: 40 }, { filletClothoidOn: true, filletClothoidLength: 600 }])
       expect(() => shellPlan(design(p))).toThrow();
   });
 });

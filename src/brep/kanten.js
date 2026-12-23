@@ -356,7 +356,7 @@ export function buildRadialEdges(kit, d) {
     const b = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { outer: { faces: quarter, throat, throatX: vEnd(isoU(SS[0], 0), true)[0], capArc, stirn, E: p.Emd } });
     return { body: b.body, air: b.air, log: { ...b.log, ...log, luft: "genäht" } };
   }
-  // was shellPlan nicht abdeckt (z. B. Klothoide als Verrundung): voller Außenkörper minus Luft aus radial.js (Draufsicht ∩ gedrehter
+  // was shellPlan nicht abdeckt (z. B. dicke Wand, lange Klothoide als Verrundung): voller Außenkörper minus Luft aus radial.js (Draufsicht ∩ gedrehter
   // Höhenkörper; Bohrungen scheitern daran teils – 38–40 von 406 je Fall, 2026-12-16)
   const cyl = new oc.BRepPrimAPI_MakeRevol(E3([0, 0, p.apexZ], [0, hcap, p.apexZ]), new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), phiM, false).Shape();
   const full = [...quarter, oc.TopoDS.Face(kit.parts(cyl, "TopAbs_FACE")[0]), planeFace([...stirn, E3(Mhi, Mlo), E3(Mlo, Elo)])];

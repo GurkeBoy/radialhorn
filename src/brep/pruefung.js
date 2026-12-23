@@ -1215,9 +1215,10 @@ function sewnShellVolumeN(sp, n) {
     for (const F of X.flat) for (let i = 1; i <= n; i++) pts.push(xz(F(i / n, 0)));
     for (let i = n; i >= 0; i--) pts.push(xz(X.arcs[1][0](0, i / n)));
     let v = Math.abs(shoelace(pts)) * hFlat;
-    X.arcs[1].forEach((F, m) => {
+    X.arcs[1].forEach((_, m) => {
       const [r0, r1] = secs[m];
-      v += simpson(w => { const P = F(w, 1), rho = r0 + (r1 - r0) * w; return P[1] * rho * Math.atan2(P[0], P[2] - zF); }, 0, 1, n) * (r1 - r0);
+      // ∫ h·ρ·φ dρ, φ am Punkt der Wand; liegt er hinter dem Fokus, φ = 90° und dazu die Strecke z + |x| = const (Fläche dx·dρ, x von ρ bis zur Wand)
+      v += simpson(w => { const P = X.arcs[0][m](w, 1), rho = r0 + (r1 - r0) * w; return P[1] * (P[2] >= zF ? rho * Math.atan2(P[0], P[2] - zF) : rho * Math.PI / 2 + P[0] - rho); }, 0, 1, n) * (r1 - r0);
     });
     return v;
   };

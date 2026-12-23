@@ -60,7 +60,7 @@ function morphCovered(d) {
  * denselben Innenflächen), Wandrippen (Draufsicht und Höhenkörper außen aus radial.js, ohne dessen Schale) und Lamellen, ohne gerundete
  * Kanten (die bauen auf Außenkörper und Luft aus radial.js auf). Grund: an der Kante Seitenwand/Deckel der mit Booleans gebauten Schale
  * scheitern in OpenCascade Bohrungen, und ihr Volumen weicht um 5·10⁻⁶ von der Formel ab (entscheidungen.md, 2026-12-15). Was
- * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung, …), wirft dort – dann radial.js.
+ * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung ab dem Throat, …), wirft dort – dann radial.js.
  */
 function sewnShellCovered(d) {
   const s = d.s;
@@ -104,7 +104,7 @@ export function buildBody(kit, d) {
   if (d.flange && d.wall > 0) {
     const shell = b.body, air = b.air();
     step("Bau: Throat-Flansch");
-    b.body = withThroatFlange(kit, shell, air, d.flange);
+    b.body = withThroatFlange(kit, shell, air, d.flange, b.turned);
     if (d.flange.ribs) {
       b.shell = shell;
       b.ribs = ribPlan(kit, shell, d.flange, d.wall);

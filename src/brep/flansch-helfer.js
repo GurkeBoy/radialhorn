@@ -1,7 +1,7 @@
 /**
  * Gemeinsames der Throat-Flansch-Tests (Stufe "occ", flansch*.test.js), Throat-Flansch aus den Formeln (flansch.js): alle Bauformen, mit
  * und ohne Randrundung, zusammen mit dem Mundflansch, rund mit gebohrten Löchern (beim Standard landen dort alle vier in der Schale). Je
- * Fall: gültig, ein Körper, STEP zurückgelesen gleich, Prüfung gegen die Formel dicht (formCheck: Wand wie in rund/quer/radial.test.js, in
+ * Fall: gültig auch exakt (Kurve auf Fläche), ein Körper, STEP zurückgelesen gleich, Prüfung gegen die Formel dicht (formCheck: Wand wie in rund/quer/radial.test.js, in
  * der Plattenzone nur die Innenseite und der Anschluss; Platte: Seiten, Rand, Rundung, Bohrungen; Grenzen EPS_FORM bzw. die der
  * Wandprüfung). Aufgeteilt auf mehrere Dateien, weil Vitest die Fälle einer Datei nacheinander in einem Worker rechnet – so laufen sie
  * parallel.
@@ -23,6 +23,7 @@ async function built(d) {
   const b = buildBody(kit, d), r = kit.report(b.body);
   expect(r.valid).toBe(true);
   expect(r.solids).toBe(1);
+  expect(new kit.oc.BRepCheck_Analyzer(b.body, true, false, true).IsValid()).toBe(true);
   const back = kit.report(kit.readStep(kit.stepText(kit.toCad(b.body), "t.step")));
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);

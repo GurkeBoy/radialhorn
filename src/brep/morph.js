@@ -21,11 +21,11 @@
  * Ein Viertel, gespiegelt, genäht.
  *
  * Nicht abgedeckt (wirft, der Export nimmt das Netz): ohne Traktrix (Linse), ohne gerade Wand, Wand nicht radial, Mundverrundung, Wand,
- * Klothoiden-Verrundung im Seitenriss, Deckel im Eingang nicht eben, Radius größer als die halbe Breite oder Höhe.
+ * Klothoiden-Verrundung im Seitenriss (außer in der scharfen Schale, shellPlan), Deckel im Eingang nicht eben, Radius größer als die halbe Breite oder Höhe.
  */
 import { hasTraktrix, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
 import { entrancePieces, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
-import { sideProfile, buildRadial } from "./radial.js";
+import { sideProfile, buildRadial, filletClothoidForm } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { vanePlanFaces } from "./lamellen.js";
 
@@ -68,7 +68,7 @@ export function morphPlan(d, opts = {}) {
   if (d.wall > 0 && !opts.shell) throw new Error("Morph: mit Wand nicht abgedeckt");
   if (!hasTraktrix(s)) throw new Error("Morph: ohne Traktrix (Linse) nicht abgedeckt");
   if (!(s.Ls > LS_APP)) throw new Error("Morph: ohne gerade Wand nicht abgedeckt");
-  if (d.fillet?.kind === "clothoid") throw new Error("Morph: Klothoiden-Verrundung im Seitenriss nicht abgedeckt");
+  if (d.fillet?.kind === "clothoid" && !(opts.shell && sharp)) throw new Error("Morph: Klothoiden-Verrundung im Seitenriss nicht abgedeckt");
   if (!(a2 < Math.PI / 2)) throw new Error("Morph: Öffnungswinkel ab 180° nicht abgedeckt");
   const hp = sideProfile(d), flatEnd = d.fillet ? d.fillet.zT1 : flareStart(s);
   // Deckel über der Meridiankoordinate w (Abstand zum Fokus + zFocus vor dem Fokus, z + |x| dahinter); am Mundbogen w = zApex
@@ -263,7 +263,8 @@ function maxOn(f, a, b) {
  * Formelteil der genähten Schale (scharf). Gliederung nach der Höhenregel (halbe Höhe = Profil(w), w = zFocus + Abstand zum Fokus vor dem
  * Fokus, z + |x| dahinter):
  *   - flach (Profil = rt innen, rt + t außen): eine ebene Fläche je Seite, vom Throat bis zur Höhenlinie, an der die Höhe zu steigen beginnt;
- *   - steigend: Streifen aus Bögen um den Fokus (dort die Höhenlinien) von der Achse bis zur Wand bzw. ihrer Parallele, Abschnitte in ρ an
+ *   - steigend: Streifen aus Bögen um den Fokus (dort die Höhenlinien) von der Achse bis zur Wand bzw. ihrer Parallele (hinter dem Fokus
+ *     Bogen bis z = zFocus und ein zweiter Streifen aus Strecken z + |x| = const), Abschnitte in ρ an
  *     jedem Knick des Profils und jeder Stückgrenze der Wand – jeder Knick liegt auf einer Flächengrenze;
  *   - außen ab der Deckelbegrenzung hMouth/2 + t eben bis zur Stirn.
  * Seitenwände senkrecht, mit denselben Abschnitten (Oberkante = Deckelrand aus derselben Formel). Außenhöhe nach der Definition „Wandstärke
@@ -285,8 +286,11 @@ export function shellPlan(d) {
   const slope1 = -(-25 * fRaw(z1) + 48 * fRaw(z1 - hq) - 36 * fRaw(z1 - 2 * hq) + 16 * fRaw(z1 - 3 * hq) - 3 * fRaw(z1 - 4 * hq)) / (12 * hq);
   const h1 = hp(z1), hpExt = b => b <= 0 ? rt : b <= z1 ? hp(b) : h1 + slope1 * (b - z1);
   const z0 = flareStart(s);
-  if (fillet && !(fillet.R > t)) throw new Error(`Schale genäht: Verrundung R ${fillet.R} nicht größer als die Wand ${t}`);
-  const brk = fillet ? [fillet.zT1, fillet.zT2, z1] : [z0, z1];
+  // Verrundung: Kreis (R) oder Klothoide (kleinster Radius 1/κmax; in der Mitte springt die Ableitung ihrer Krümmung: Abschnittsgrenze)
+  const fc = fillet?.kind === "clothoid" ? filletClothoidForm(d) : null, Rf = fc ? 1 / fc.kappaMax : fillet?.R;
+  if (fillet && !(Rf > t)) throw new Error(`Schale genäht: Verrundung R ${Rf} nicht größer als die Wand ${t}`);
+  const zKn = fc ? fc.P(fc.uKnick)[1] : null, sinEnd = fc ? (D => D[0] / Math.hypot(D[0], D[1]))(fc.D(1)) : fillet ? (fillet.zT2 - fillet.zc) / fillet.R : 0;
+  const brk = fillet ? [fillet.zT1, ...(fc ? [zKn] : []), fillet.zT2, z1] : [z0, z1];
   const parts = [-Infinity, ...brk, Infinity].slice(0, -1).map((a, i, arr) => [a, i + 1 < arr.length ? arr[i + 1] : Infinity]);
   const envPart = ([a, b], w) => { const lo = Math.max(a, w - t), hi = Math.min(b, w + t); return hi < lo ? -Infinity : maxOn(x => hpExt(x) + Math.sqrt(Math.max(0, t * t - (x - w) ** 2)), lo, hi); };
   const env = w => Math.max(...parts.map(bd => envPart(bd, w)));
@@ -300,8 +304,8 @@ export function shellPlan(d) {
   const wFlatOut = fillet ? fillet.zT1 : bisect(w => envPart(parts[0], w) - envPart(parts[1], w), z0 - t, z1, "Ende flach außen");
   if (!(env(z1) > cap + 1e-12)) throw new Error("Schale genäht: Profil am Scheitel flach, Deckelbegrenzung erst hinter dem Mund – nicht abgedeckt");
   const wCap = bisect(w => env(w) - cap, wFlatOut, z1, "Beginn der Deckelbegrenzung");
-  const innerW = [flatEnd, ...(fillet ? [fillet.zT2] : []), z1];
-  const outerW = [wFlatOut, ...(fillet ? [fillet.zT2 + t * (fillet.zc - fillet.zT2) / fillet.R] : []), nImg(z1, slope1), wCap].filter(w => w >= wFlatOut && w <= wCap);
+  const innerW = [flatEnd, ...(fc ? [zKn] : []), ...(fillet ? [fillet.zT2] : []), z1];
+  const outerW = [wFlatOut, ...(fc ? [zKn - t * Math.sin(fc.thetaKnick)] : []), ...(fillet ? [fillet.zT2 - t * sinEnd] : []), nImg(z1, slope1), wCap].filter(w => w >= wFlatOut && w <= wCap);
 
   // ── Wand und Parallele über τ = Stück + u; Punkt bei der Höhenkoordinate w (w wächst entlang beider, geprüft – ρ allein nicht: am
   // Throat läuft die Wand auf den Fokus zu) ──
@@ -328,22 +332,30 @@ export function shellPlan(d) {
   const cutsOf = (ws, f, a) => {
     const rs = ws.map(w => w - zF), r0 = rs[0], r1 = rs.at(-1);
     for (let k = 1; k < K; k++) { const r = wAt(f(k)) - zF; if (r > r0 + 1e-9 && r < r1 - 1e-9) rs.push(r); }
+    // wo die Wand die Höhe des Fokus kreuzt, ändert die Höhenlinie ihre Form (dahinter Bogen + Strecke)
+    if (f(a)[1] < zF) { const r = f(bisect(tau => f(tau)[1] - zF, a, K, "Wand auf Höhe des Fokus"))[0]; if (r > r0 + 1e-9 && r < r1 - 1e-9) rs.push(r); }
     const us = [...new Set(rs)].sort((x, y) => x - y);
     if (wAt(f(a)) - zF > r0) throw new Error("Schale genäht: steigender Deckel beginnt vor dem Throat");
     return us.slice(0, -1).map((r, i) => [r, us[i + 1]]);
   };
   const inSecs = cutsOf(innerW, wallAt, 0), outSecs = cutsOf(outerW, offAt, tauQ0);
-  // Bogen ρ von der Achse (φ = 0) bis zum Punkt X der Wand bzw. Parallele; φ ≤ 90°: der Bogen liegt ganz vor dem Fokus (Höhenlinie)
-  const arcPt = (rho, X, v) => { const phi = v * Math.atan2(X[0], X[1] - zF); return [rho * Math.sin(phi), zF + rho * Math.cos(phi)]; };
-  for (const [secs, f, a] of [[inSecs, wallAt, 0], [outSecs, offAt, tauQ0]]) for (const [r0] of secs) {
+  // Höhenlinie ρ: vor dem Fokus der Bogen von der Achse (φ = 0) bis zum Punkt X der Wand bzw. Parallele; liegt X hinter dem Fokus, der Bogen bis
+  // φ = 90° und von dort die Strecke z + |x| = zFocus + ρ bis X (Knick der Höhenregel in der Ebene z = zFocus: Flächengrenze)
+  const isBehind = (rho, f, a) => f(tauAt(f, a, rho))[1] < zF - 1e-9;
+  const arcPt = (rho, X, v) => { const phi = v * (X[1] < zF ? Math.PI / 2 : Math.atan2(X[0], X[1] - zF)); return [rho * Math.sin(phi), zF + rho * Math.cos(phi)]; };
+  if (!p.sharp) for (const [secs, f, a] of [[inSecs, wallAt, 0], [outSecs, offAt, tauQ0]]) for (const [r0] of secs) {
     const X = f(tauAt(f, a, r0));
-    if (X[1] < zF - 1e-9) throw new Error(`Schale genäht: Höhenlinie ρ ${r0.toFixed(3)} reicht hinter den Fokus (nicht abgedeckt)`);
+    if (X[1] < zF - 1e-9) throw new Error(`Schale genäht: Höhenlinie ρ ${r0.toFixed(3)} reicht hinter den Fokus (mit rundem Throat nicht abgedeckt)`);
   }
+  const behindOf = (secs, f, a) => secs.map(([r0]) => isBehind(r0, f, a));
   const arcFamily = (secs, f, a, H) => {
     const end = ([r0, r1], w) => { const rho = r0 + (r1 - r0) * w; return [rho, f(tauAt(f, a, rho))]; };
+    const behind = behindOf(secs, f, a);
     return [
       secs.map(sc => (w, v) => { const [rho, X] = end(sc, w); return [X[0], v * H(zF + rho), X[1]]; }),                           // Seite, h 0 → H
       secs.map(sc => (w, v) => { const [rho, X] = end(sc, w), [x, z] = arcPt(rho, X, v); return [x, H(zF + rho), z]; }),           // Deckel, Achse → Wand
+      // Deckel hinter dem Fokus, Strecke von [ρ, zFocus] zur Wand; Abschnitte ganz davor: Platzhalter (eine Ebene, buildRadialSewnShell)
+      ...(behind.some(Boolean) ? [secs.map((sc, i) => behind[i] ? (w, v) => { const [rho, X] = end(sc, w), x = rho + v * (X[0] - rho); return [x, H(zF + rho), zF + rho - x]; } : (w, v) => [v, 0, w])] : []),
     ];
   };
   // flache Seitenwand: τ vom Anfang bis zum Beginn des steigenden Deckels, Abschnitte an den Stückgrenzen
@@ -355,8 +367,8 @@ export function shellPlan(d) {
   };
   let inner, outer, mo = null;
   if (p.sharp) {
-    inner = { arcs: arcFamily(inSecs, wallAt, 0, w => hp(w)), flat: flatSide(wallAt, 0, inSecs[0][0], rt), h: rt };
-    outer = { arcs: arcFamily(outSecs, offAt, tauQ0, hOut), flat: flatSide(offAt, tauQ0, outSecs[0][0], rt + t), h: rt + t };
+    inner = { arcs: arcFamily(inSecs, wallAt, 0, w => hp(w)), flat: flatSide(wallAt, 0, inSecs[0][0], rt), h: rt, behind: behindOf(inSecs, wallAt, 0) };
+    outer = { arcs: arcFamily(outSecs, offAt, tauQ0, hOut), flat: flatSide(offAt, tauQ0, outSecs[0][0], rt + t), h: rt + t, behind: behindOf(outSecs, offAt, tauQ0) };
   } else {
     const sAt = tau => { const [k, u] = at(tau); return pieces[k].sOf(u); }, tauL = p.L >= sAt(K) ? K : bisect(tau => sAt(tau) - p.L, 0, K, "Ende des Übergangs");
     // Beginn und Ende des steigenden Deckels als Stelle der Wand; außen dahinter die Begrenzung (eben)
@@ -431,9 +443,9 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
       quarter.push(...RS, ...RR.filter((_, i) => secs[i].rounded), ...RD.filter((_, i) => secs[i].part === "steigend"));
       return { SD: RS, DK: RD.filter((_, i) => secs[i].part === "steigend"), RS, RR, chain };
     }
-    const [SD, DK] = fitted(shp.arcs, shp.arcs[0].length, vgrid), FL = fitted([shp.flat], shp.flat.length, v2)[0];
-    quarter.push(...SD, ...DK, ...FL);
-    return { SD, DK, FL };
+    const [SD, DK, D0 = []] = fitted(shp.arcs, shp.arcs[0].length, vgrid), FL = fitted([shp.flat], shp.flat.length, v2)[0], DH = D0.filter((_, i) => shp.behind[i]);
+    quarter.push(...SD, ...DK, ...DH, ...FL);
+    return { SD, DK, DH, FL };
   };
   const I = side(sp.inner), innerFaces = [...quarter], X = opts.outer ?? null, O = X ? null : side(sp.outer);
   const faces = quarter.map(sf => S.faceOfSurface(sf));
@@ -442,7 +454,7 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
   const start3 = sf => { const q = sh(sf).Value(0, 1); return [q.X(), q.Y(), q.Z()]; };
   const flatDeck = (X, Pstart, h, rho0) => {
     const Q = X.RR ? start3(X.RR[0]) : [Pstart[0], h, Pstart[1]];
-    return S.capOf([...(Math.hypot(Q[0], Q[2]) > 1e-9 ? [seg([0, h, 0], Q)] : []), ...(X.RR ? X.chain("flach") : X.FL.map(sf => isoV(sf, 1))), isoU(X.DK[0], 0), seg([0, h, zF + rho0], [0, h, 0])]);
+    return S.capOf([...(Math.hypot(Q[0], Q[2]) > 1e-9 ? [seg([0, h, 0], Q)] : []), ...(X.RR ? X.chain("flach") : X.FL.map(sf => isoV(sf, 1))), isoU(X.DK[0], 0), ...(X.DH?.length ? [isoU(X.DH[0], 0)] : []), seg([0, h, zF + rho0], [0, h, 0])]);
   };
   const phiM = Math.atan2(sp.M[0], sp.M[1] - zF), lastI = I.DK.length - 1;
   const Mc = [sp.M[0], cap, sp.M[1]], Mi = [sp.M[0], sp.hMouth / 2, sp.M[1]];
@@ -490,7 +502,7 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
       const qf = [...innerFaces.map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]), S.ruledFace(c0, c1), S.ruledFace(isoU(I.DK[lastI], 1), arc0)];
       return S.solidOf([...qf.flatMap(f => S.fourQuarters(f)), S.capOf(S.fourQuarters(c1))]);
     }
-    const af = [...[...I.SD, ...I.DK, ...I.FL].map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]),
+    const af = [...[...I.SD, ...I.DK, ...I.DH, ...I.FL].map(sf => S.faceOfSurface(sf)), flatDeck(I, Pt, rt, sp.inSecs[0][0]),
       S.capOf([seg([Pt[0], 0, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], 0, 0])]),
       S.capOf([seg([0, rt, 0], [Pt[0], rt, 0]), seg([Pt[0], rt, 0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, rt, 0])]),
       S.capOf([seg([0, 0, z0], [Pt[0], 0, z0]), seg([Pt[0], 0, z0], [Pt[0], rt, z0]), seg([Pt[0], rt, z0], [0, rt, z0]), seg([0, rt, z0], [0, 0, z0])]),

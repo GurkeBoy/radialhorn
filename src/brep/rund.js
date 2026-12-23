@@ -73,9 +73,11 @@ export function buildRound(kit, d) {
     log.mundAufS = Ee.isS ?? false;
     shell2d = cut(shell2d, polygon([q(M, -t, 0), M, Ee, q(Ee, t, 0), q(Ee, t, B), q(M, -t, B)]));
   }
-  let body = revolve(shell2d);
   // Kein ShapeUpgrade_UnifySameDomain: im Prototyp war das Ergebnis mit Mundflansch im Speicher gültig, zurückgelesen ungültig
-  if (mf) body = kit.withMouthFlange(body, mf, revolve(air2d), B);
+  const turn = face => mf ? kit.withMouthFlange(revolve(face), mf, revolve(air2d), B) : revolve(face);
+  const body = turn(shell2d);
   // air: Luft über Throat und Mund hinaus verlängert (Öffnung des Throat-Flanschs, flansch.js)
-  return { body, log, air: () => revolve(air2d) };
+  // turned: Schale ab der Höhe z und Luftquerschnitt für den Throat-Flansch, schon im Meridian begrenzt
+  const above = z => turn(common(shell2d, polygon([[-B, z], [B, z], [B, B], [-B, B]])));
+  return { body, log, air: () => revolve(air2d), turned: { above, air2d } };
 }

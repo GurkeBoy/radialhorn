@@ -21,8 +21,26 @@ import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { wallEdges } from "./rund.js";
 import { vanePlanFaces } from "./lamellen.js";
 
-/** Seitenprofil des Entwurfs (halbe Höhe über z) wie exportDesign – im Worker neu gebaut, die Funktion selbst ist nicht übertragbar. */
-export const sideProfile = d => makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet);
+/**
+ * Seitenprofil des Entwurfs (halbe Höhe über z) wie exportDesign – im Worker neu gebaut, die Funktion selbst ist nicht übertragbar. In einer
+ * Klothoiden-Verrundung die Formel statt der linear verbundenen Tabelle der App (bis 4·10⁻⁵ mm daneben, mit Knicken): u zu z mit Newton (die
+ * Klothoide steigt flach an, z wächst streng), das Ende genau auf der Aufweitung.
+ */
+export function sideProfile(d) {
+  const F = d.fillet, hp = makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, F);
+  if (F?.kind !== "clothoid") return hp;
+  const fc = filletClothoidForm(d), [hE, zE] = fc.P(1), dh = F.hT2 - hE, dz = F.zT2 - zE;
+  return z => {
+    if (!(z > F.zT1 && z < F.zT2)) return hp(z);
+    let u = (z - F.zT1) / (F.zT2 - F.zT1);
+    for (let i = 0; i < 20; i++) {
+      const st = (fc.P(u)[1] + u * dz - z) / (fc.D(u)[1] + dz);
+      u = Math.min(1, Math.max(0, u - st));
+      if (Math.abs(st) < 1e-14) break;
+    }
+    return fc.P(u)[0] + u * dh;
+  };
+}
 
 /**
  * Klothoiden-Verrundung im Seitenriss als Formel [h, z]. Die App (computeFilletClothoid) behält nur eine Tabelle mit 400 Punkten und
@@ -39,7 +57,8 @@ export function filletClothoidForm(d) {
   const theta = u => u <= half ? ka * u * u / l : ka * l / 4 + ka * (u - half) + (kE - ka) * (u - half) ** 2 / l;
   const dtheta = u => u <= half ? 2 * ka * u / l : ka + 2 * (kE - ka) * (u - half) / l;
   // θ von der z-Achse zur Höhe: h += sin θ, z += cos θ – in der Reihenfolge [h, z] wie angleForm
-  return angleForm([rt, F.zT1], l, theta, dtheta);
+  // kappaMax: größte Krümmung (kleinster Radius); uKnick, thetaKnick: Mitte, dort springt die Ableitung der Krümmung
+  return { ...angleForm([rt, F.zT1], l, theta, dtheta), kappaMax: Math.max(ka, kE), uKnick: 0.5, thetaKnick: theta(half) };
 }
 
 /**
