@@ -16,8 +16,8 @@ describe("runder Throat, Schale", () => {
     ["lange Traktrix", { Lt: 250 }],
   ]);
 
-  it("nicht abgedeckt: Wandrippen, Verrundung im Seitenriss, ohne Traktrix", () => {
-    for (const p of [{ wallRibsOn: true }, { filletOn: true }, { Lt: 0 }])
+  it("nicht abgedeckt: Verrundung im Seitenriss, ohne Traktrix", () => {
+    for (const p of [{ filletOn: true }, { Lt: 0 }])
       expect(brepUncovered(design(p)), JSON.stringify(p)).toContain("morph");
   });
 

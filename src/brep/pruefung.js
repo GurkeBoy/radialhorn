@@ -798,7 +798,7 @@ export function ribCheck(kit, d, b, dense = true) {
 /**
  * Wandrippen auf Deckel/Boden gegen ihre Formel, Strahlen gebündelt (wenige Schnitte, siehe unten), beide Seiten (Boden: gespiegelt). Je Rippenstück an
  * Stellen des Wegs (≥ 6 mm von den Enden; nicht an Zylindern, Kreuzungen, Stützrippen):
- * - senkrecht: von oben Oberkante − Fläche (am Körper ohne Rippen, b.plain) = H bzw. bis zur Bauhöhe; quer auf halber Höhe ein Stück der
+ * - senkrecht: von oben Oberkante − Fläche (am Körper ohne Rippen, b.plain) = H bzw. bis zur Bauhöhe (Fläche höher als die Bauhöhe: keine Rippe); quer auf halber Höhe ein Stück der
  *   Breite Dicke.
  * - gekippt: entlang der Normalen der Bezugsfläche vom Fuß (1 mm darunter) Oberkante bei 1 + H (nicht in den Rundungen der Bezugsfläche:
  *   dort steht der Fuß bis ≈ 0,1 mm neben der Wand, die Höhe zählt von der Wand); die Seiten: der Fußpunkt der Seite (Versatz ±Dicke/2 auf
@@ -898,8 +898,10 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   if (!G.tilt) {
     const across = [];
     for (const sg of sides) spots.forEach((q, i) => {
-      const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.min(deck + H * q.f, w.cap) : deck + H * q.f;
+      const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.max(deck, Math.min(deck + H * q.f, w.cap)) : deck + H * q.f;
       r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(top - want));
+      // liegt die Fläche über der Bauhöhe, steht dort keine Rippe (Oberkante = Fläche, eben geprüft); unter 1 mm streifte der Strahl die Wand
+      if (w.cap !== null && want - deck < 1) return;
       const y = sg * (deck + (want - deck) / 2), e = half + 2;   // kurz: Nachbarrippen und Zylinder bleiben außerhalb
       across.push({ ray: [[q.x - e * q.n[0], y, q.z - e * q.n[1]], [q.x + e * q.n[0], y, q.z + e * q.n[1]]], what: `quer ${where(q)}`, take: hs => {
         if (hs.length !== 1) throw new Error(`Wandrippenprüfung: Querstrahl ${where(q)} trifft ${hs.length} Stücke`);

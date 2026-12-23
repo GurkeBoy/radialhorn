@@ -28,8 +28,8 @@ import { meshVolume } from "../volume.js";
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
- * Wandrippen auf Deckel/Boden (wallRibsCovered), mit rundem Throat ohne Wandrippen (morphCovered). Die Netze (bodies.js) nehmen außerdem
- * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch Morph (mit Wandrippen, Mundecken) und gerundete
+ * Wandrippen auf Deckel/Boden (wallRibsCovered), mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
+ * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
  * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
@@ -46,12 +46,11 @@ export function brepUncovered(d) {
 
 /**
  * Runder Throat aus den Formeln (morph.js): Radialhorn, nur der Übergang am Throat – Luftvolumen, Schale scharf (shellPlan) und mit gerundeten
- * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen, noch ohne Wandrippen. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
+ * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
  * Eingang nicht eben, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
   if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
-  if (d.wall > 0 && d.wallRibs) return false;
   try { if (!(d.wall > 0)) morphPlan(d); else if (d.edgeR > 0) edgePlan(d); else shellPlan(d); return true; } catch { return false; }
 }
 

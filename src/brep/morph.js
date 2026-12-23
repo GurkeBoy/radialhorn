@@ -206,6 +206,28 @@ export function outerNormal(p, at, k, u, v) {
 }
 
 /**
+ * Wo die Außenrundung am runden Throat in der Draufsicht liegt: zwischen dem Rand des Deckels (θ = 90°) und der Seitenwand (θ = 0). Für die
+ * Wandrippen (wandrippen.js): außerhalb davon ist die Außenfläche dieselbe wie ohne runden Throat.
+ * @param sp  shellPlan(d) mit rundem Throat
+ * @returns {(x: number, z: number, r: number) => boolean}  berührt der Kreis um (x, z) mit Radius r die Rundung? (rechts und links gleich)
+ */
+export function roundingTouched(sp) {
+  const line = v => sp.mo.sections.flatMap(sc => Array.from({ length: 101 }, (_, i) => { const q = sp.mo.at(sc.k, sc.u0 + (sc.u1 - sc.u0) * i / 100, v); return [q[0], q[2]]; }));
+  const poly = [...line(1), ...line(0).reverse()], n = poly.length;   // der Deckelrand läuft bei langen Übergängen in z ein Stück zurück
+  return (x0, z, r) => {
+    const x = Math.abs(x0);
+    let inside = false;
+    for (let i = 0; i < n; i++) {
+      const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % n], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      const u = l2 > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+      if (Math.hypot(ax + u * dx - x, az + u * dz - z) <= r) return true;
+      if ((az > z) !== (bz > z) && x < ax + dx * (z - az) / dz) inside = !inside;
+    }
+    return inside;
+  };
+}
+
+/**
  * Luftvolumen des Radialhorns mit rundem Throat, App-Koordinaten.
  * @returns {{ body, log }}
  */
@@ -451,6 +473,8 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     return { SD, DK, DH, FL };
   };
   const I = side(sp.inner), innerFaces = [...quarter], X = opts.outer ?? null, O = X ? null : side(sp.outer);
+  const outerFaces = quarter.slice(innerFaces.length);
+  let capEdge = null;   // Mundbogen auf der Deckelbegrenzung (outside)
   const faces = quarter.map(sf => S.faceOfSurface(sf));
   // flache Deckel: Throat-Strecke, Oberkanten der flachen Seitenwand, erste Höhenlinie, Achse
   // runder Throat: statt der Throat-Strecke bis zur Wand der Rand der Rundung (innen beginnt er auf der Achse, außen auf der Throat-Ebene)
@@ -482,6 +506,7 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     const lastO = O.DK.length - 1;
     const capArc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(P3([0, cap, zF + sp.arcR]),
       P3([sp.arcR * Math.sin(phiM / 2), cap, zF + sp.arcR * Math.cos(phiM / 2)]), P3(Mc)).Value()).Edge();
+    capEdge = capArc;
     // (runder Throat: die Seitenwand läuft in ihren Abschnitten bis E durch, der Deckel beginnt an der Rundung)
     if (!O.RR) faces.push(S.capOf([isoU(O.SD[lastO], 1), seg(Oc, Ec), seg(Ec, [sp.E[0], 0, sp.E[1]]), seg([sp.E[0], 0, sp.E[1]], [sp.Ocap[0], 0, sp.Ocap[1]])]));
     faces.push(S.capOf([isoU(O.DK[lastO], 1), ...(O.RR ? O.chain("begrenzt") : [seg(Oc, Ec)]), seg(Ec, Mc), capArc, seg([0, cap, zF + sp.arcR], [0, cap, zF + sp.rCap])]));
@@ -528,8 +553,36 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
     for (const tool of tools) body = kit.fuse(body, kit.common(kit.common(tool, raw), front));
     air = tools.reduce((a, tool) => kit.cut(a, tool), raw);
   }
+  /**
+   * Alles unter der Außenfläche + H (Körper der senkrechten Wandrippen, wandrippen.js) – die Oberkante der Rippe folgt so der Fläche,
+   * auch der Rundung am runden Throat. Gebaut statt geschnitten: Außenflächen der Schale um H gehoben, die Seitenwand (senkrecht) darunter um H
+   * verlängert; an der Seite liegt er damit auf derselben Fläche wie die Schale, nicht auf einer zweiten Anpassung derselben Kurve (an der
+   * scheiterte das Vereinen, entscheidungen.md 2026-12-23). Halb (x ≥ 0) gebaut und gespiegelt.
+   * Unterseite nicht bei h = 0: dort liegen die Nähte der Schale (Viertel), das Zerschneiden gab überlappende Teilflächen. h0 liegt unter dem
+   * tiefsten Beginn der Rundung (Seitenwand mindestens t hoch), vor der Seitenwand also in der Wand, sonst im Kanal (die Luft wird abgezogen).
+   */
+  function ribTop(H) {
+    const h0 = Math.min(t, rt, H) / 2, D = H - h0;
+    const lift = (shape, dy) => { const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, dy, 0)); return new oc.BRepBuilderAPI_Transform(shape, tr, true, false).Shape(); };
+    const lower = (e, dy) => oc.TopoDS.Edge(lift(e, dy)), low = ([x, , z]) => [x, -D, z], ax = zF + sp.arcR;
+    const Q = [sp.Q0[0], 0, 0], E0 = [sp.E[0], 0, sp.E[1]], Ec = [sp.E[0], cap, sp.E[1]], M0 = [sp.M[0], -D, sp.M[1]];
+    const Oc = [sp.Ocap[0], cap, sp.Ocap[1]], O0 = [sp.Ocap[0], 0, sp.Ocap[1]], sides = O.RR ? O.RS : [...O.FL, ...O.SD];
+    // Unterkanten der Seitenwand bei h = 0; scharf ist ihr letztes Stück (unter der Deckelbegrenzung) eine Ebene
+    const foot = [...sides.map(sf => isoV(sf, 0)), ...(O.RR ? [] : [seg(O0, E0)])];
+    const half = [
+      ...outerFaces.map(sf => S.faceOfSurface(sf)), flatDeck(O, sp.Q0, rt + t, sp.outSecs[0][0]),
+      ...(O.RR ? [] : [S.capOf([isoU(O.SD.at(-1), 1), seg(Oc, Ec), seg(Ec, E0), seg(E0, O0)])]),
+      S.capOf([isoU(O.DK.at(-1), 1), ...(O.RR ? O.chain("begrenzt") : [seg(Oc, Ec)]), seg(Ec, Mc), capEdge, seg([0, cap, ax], [0, cap, zF + sp.rCap])]),
+      ...foot.map(e => S.ruledFace(e, lower(e, -D))),
+      S.capOf([seg([0, -D, 0], [0, rt + t, 0]), ...(O.RR ? [seg([0, rt + t, 0], start3(O.RR[0])), isoU(O.RR[0], 0)] : [seg([0, rt + t, 0], [Q[0], rt + t, 0])]), isoU(sides[0], 0), seg(Q, low(Q)), seg(low(Q), [0, -D, 0])]),
+      S.ruledFace(capEdge, lower(capEdge, -D - cap)),
+      S.capOf([seg(M0, Mc), seg(Mc, Ec), seg(Ec, E0), seg(E0, low(E0)), seg(low(E0), M0)]),
+      S.capOf([seg([0, -D, 0], low(Q)), ...foot.map(e => lower(e, -D)), seg(low(E0), M0), lower(capEdge, -D - cap), seg([0, -D, ax], [0, -D, 0])]),
+    ];
+    return lift(S.solidOf(half.flatMap(f => S.fourQuarters(f).slice(0, 2))), H);
+  }
   // deck für die Wandrippen: Draufsicht und Höhenkörper außen aus radial.js (ohne dessen Schale) – die Rippen kreuzen den Deckel quer oder
   // liegen mit ihrer Unterseite in der Wand (wandrippen.js), keine Fläche fällt mit der genähten Außenwand zusammen
   let deck = null;
-  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= buildRadial(kit, d, { deckOnly: true }).deck); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: X ? null : sp.outSecs.length }, w: sp.w } } };
+  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= { ...buildRadial(kit, d, { deckOnly: true }).deck, ...(O ? { ribTop } : {}) }); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: X ? null : sp.outSecs.length }, w: sp.w } } };
 }

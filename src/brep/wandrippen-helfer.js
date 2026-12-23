@@ -12,6 +12,8 @@ import initOC from "replicad-opencascadejs";
 import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
+import { buildShell } from "../bodies.js";
+import { makeProfile } from "../horn-math.js";
 import { brepUncovered, brepInput, buildStep, checkStep } from "./export.js";
 
 const engine = createGeometryEngine();
@@ -22,6 +24,7 @@ export const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false
 export const check = async (built, d, dense) => checkStep(createKit(await initOC()), d, built, dense);
 export const build = async d => buildStep(createKit(await initOC()), d, "t.step");
 
+export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...NEAR, morphOn: true, morphLength: 200 };
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -63,8 +66,31 @@ export const CASES = {
   "Rampe (Stufe): gekippt Bogen am Rand": { wallRibNormal: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round", wallRibCrossRampStartOn: true, wallRibCrossRampStart: 12, wallRibCrossRampShape: "round" },
   "Rampe (Stufe): gekippt Bogen, freies Ende mitten auf dem Deckel": { wallRibNormal: true, wallRibSide: "bottom", wallRibCrossOn: false, wallRibLongStartMode: "z", wallRibLongStart: 60, wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round" },
   "Rampe (Zylinder): senkrecht Ellipse über die Kreuzung, Verrundung": { filletOn: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 200, wallRibLongRampShape: "ellipse" },
+  // nahe am Throat bis zur Seitenwand: am zweiten Anpassen derselben Außenkontur scheiterte das Vereinen (morph.js, ribTop)
+  "Nahe am Throat: senkrecht, Querrippen 30 bis 100": NEAR,
+  "Nahe am Throat: Bauhöhe 55": { ...NEAR, wallRibCapOn: true, wallRibCap: 55 },
+  "Nahe am Throat: Bauhöhe bündig mit dem Mund": { ...NEAR, wallRibCapOn: true, wallRibCap: 120 },
+  // runder Throat: die Enden der Querrippen im Übergang liegen auf der gerundeten Außenkante, die Oberkante folgt ihr
+  "Rund: Querrippen im Übergang 200": ROUND,
+  "Rund: Wand 5": { ...ROUND, wandstaerke: 5 },
+  "Rund: Übergang bis zum Mund": { ...ROUND, morphLength: 5000, wallRibCrossTo: 300 },
+  "Rund: Teilung": { ...ROUND, wallRibSplitOn: true },
+  "Rund: Throat-Flansch, Stützrippen": { ...ROUND, flangeOn: true, ribsOn: true },
+  "Rund: Lamellen": { ...ROUND, vanesOn: true, vaneStart: 0, vaneCount: 3 },
+  // neben der Rundung wie ohne runden Throat
+  "Rund daneben: gekippte Längsrippen": { morphOn: true, wallRibCrossOn: false, wallRibNormal: true },
+  "Rund daneben: Zylinder": { morphOn: true, wallRibCrossBossOn: true },
+  "Rund daneben: Rampen": { morphOn: true, wallRibCrossOn: false, wallRibLongRampStartOn: true, wallRibLongRampEndOn: true },
+  "Rund daneben: Ring, Seitenlängsrippe": { morphOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
+
+/** Werkstoff der Rippen über der Schale: Körper mit minus ohne Rippen gegen das unabhängig gebaute Netz der App (wall-ribs.js). */
+async function ribVolumeError(p, built) {
+  const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, ...RIBS, ...p }, d = exportDesign(q, engine(q).values), kit = createKit(await initOC());
+  const net = buildShell(d.s, d.rt, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet), d.fillet, d.wall, d.flange, d.edgeR, d.morph, undefined, d.vanes, d.wallRibs);
+  return (built.r.volume - kit.volumeOf(kit.readStep(built.parts.plain))) / net.wallRibs.volume - 1;
+}
 
 /** Ein it je genanntem Fall: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
 export function itCases(names) {
@@ -78,6 +104,8 @@ export function itCases(names) {
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
       if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
       if (d.wallRibs.flank) expect(f.r.seiteStrahlen).toBeGreaterThan(0);
+      // Regressionsgrenze: gemessen höchstens 0,7 % (das Netz zählt Kreuzungen über ein Raster); mit Flansch und gekippt zählt es anders
+      if (/^(Nahe|Rund:)/.test(name) && !d.flange) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(0.01);
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
     }, 3600000);
   }
