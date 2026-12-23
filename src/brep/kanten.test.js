@@ -8,7 +8,7 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { brepUncovered, brepInput, buildBody } from "./export.js";
-import { radialEdgeCheck, formCheck } from "./pruefung.js";
+import { radialEdgeCheck, formCheck, meshTight } from "./pruefung.js";
 
 const engine = createGeometryEngine();
 const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
@@ -53,6 +53,20 @@ describe("gerundete Kanten", () => {
     expect(over).toEqual([]);
     expect(r.kantenStrahlen).toBeGreaterThan(0);
   }, 1800000);   // Zeitgrenze nur gegen Hängen (unter voller Last bis 10 min, wie lamellen-helfer.js)
+
+  // Bis 2026-12-23 blieb beim Abziehen der Luft eine Haut ohne Dicke über der Mundöffnung stehen: gültig, ein Körper, Volumen und alle Strahlen
+  // richtig. Hier wird sie nachgestellt: der Körper und dazu die Mundfläche der Luft
+  it("Gegenprobe: Haut über der Mundöffnung fällt in der Netzprüfung auf", async () => {
+    const d = design({ ...wall, edgeOn: true, edgeR: 10 }), kit = createKit(await initOC()), b = buildBody(kit, d), { oc } = kit, s = d.s;
+    expect(meshTight(kit, b.body).netzFehler).toBe(0);
+    const onArc = f => kit.meshTriangles(f, 0.1, 0.3).triangles.flat().every(q => Math.abs(Math.hypot(q[0], q[2] - s.zFocus) - s.arcR) < 1e-3);
+    const skin = kit.parts(b.air(), "TopAbs_FACE").filter(onArc);
+    expect(skin.length).toBeGreaterThan(0);
+    const builder = new oc.TopoDS_Builder(), comp = new oc.TopoDS_Compound();
+    builder.MakeCompound(comp);
+    for (const x of [b.body, ...skin]) builder.Add(comp, x);
+    expect(meshTight(kit, comp).netzFehler).toBeGreaterThan(0);
+  }, 600000);
 
   it("Mutationsprobe: scharfer Körper fällt in den Kantenstrahlen", async () => {
     const d = design({ ...wall, edgeOn: true, edgeR: 15 }), kit = createKit(await initOC());

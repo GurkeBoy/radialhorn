@@ -14,7 +14,7 @@ import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { brepUncovered } from "./export.js";
-import { roundFormulaCheck, roundAirCheck } from "./pruefung.js";
+import { roundFormulaCheck, roundAirCheck, meshTight } from "./pruefung.js";
 import { EPS_FORM } from "./formen.js";
 
 const CHECK_ERR = 0.02 ** 2 / (8 * 20);
@@ -33,6 +33,7 @@ function built(d) {
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);
   expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
+  expect(meshTight(kit, body).netzFehler).toBe(0);
   return body;
 }
 
