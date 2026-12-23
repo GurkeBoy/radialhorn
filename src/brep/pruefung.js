@@ -18,6 +18,7 @@ import { deckRamps } from "./wandrippen-rampen.js";
 import { step } from "./fortschritt.js";
 import { flankGeometry, ringGeometry } from "./seitenrippen.js";
 import { morphPlan, morphInner, outerNormal, rowPoint, shellPlan } from "./morph.js";
+import { meshDefects } from "../mesh-check.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
 /** dicht (Tests) oder dünn (Export, formCheck): Anzahl je Strahlenschar. */
@@ -440,25 +441,37 @@ function morphRoundZone(d) {
 /**
  * Schale des Radialhorns mit rundem Throat gegen die Formel (morph.js, morphTurn): innen Strahlen vom Mittelpunkt des Viertelkreises durch die
  * Rundung (dort beginnt die Wand), außen von 5 mm vor der Rundung entlang ihrer Normalen (dort beginnt sie von außen); am Throat Strahlen
- * entlang der Achse knapp außerhalb des Kreises (Wand ab z = 0). Auf den Flächengrenzen (Knick des Deckels) keine.
+ * entlang der Achse knapp außerhalb des Kreises (Wand ab z = 0). Auf den Flächengrenzen (Knick des Deckels) keine. Mit Throat-Flansch außen
+ * nur über der Platte, innen zusätzlich ihre Öffnung auf halber Dicke.
  */
 export function radialMorphShellCheck(kit, d, body, dense = true) {
-  const { p, sections, at } = morphShellForm(d), out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
+  const { p, sections, at } = morphShellForm(d), th = d.flange?.thickness ?? 0, out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
   let q = 0;
   const shootAt = (A, Bp, key, want, what) => { const m = QUADS[q++ % 4]; rays.push({ ray: [quad(A, m), quad(Bp, m)], take: segs => {
     if (!segs.length) throw new Error(`Formelprüfung Übergang: ${what} trifft nichts`);
     r.uebergangStrahlen++; r[key] = Math.max(r[key], Math.abs(segs[0][0] - want));
   } }); };
   const ws = pick(dense, [0.1, 0.3, 0.5, 0.7, 0.9], [0.3, 0.7]), vs = pick(dense, [0.15, 0.4, 0.6, 0.85], [0.3, 0.7]);
-  for (const sc of p.sections.filter(p.rounded)) for (const w of ws) for (const v of vs) {
+  const inside = (sc, w, v) => {
     const u = sc.u0 + (sc.u1 - sc.u0) * w, rw = p.gk({ k: sc.k, u0: 0, u1: 1 }, u), S = morphInner(p, sc.k, u, v), [cx, cz] = rowPoint(rw.P, rw.kappa, rw.r), C = [cx, rw.H - rw.r, cz];
     const dv = S.map((x, i) => x - C[i]), l = Math.hypot(...dv);
     shootAt(C, S.map((x, i) => x + dv[i] / l * d.wall / 2), "uebergangInnen", l, `innen z ${S[2].toFixed(1)}, v ${v}`);
+  };
+  const rounded = p.sections.filter(p.rounded);
+  for (const sc of rounded) for (const w of ws) for (const v of vs) inside(sc, w, v);
+  // Öffnung der Platte: Stelle w des Abschnitts, der die halbe Dicke enthält
+  if (th > 0) for (const v of vs) {
+    const zAt = (sc, w) => morphInner(p, sc.k, sc.u0 + (sc.u1 - sc.u0) * w, v)[2] - th / 2, sc = rounded.find(c => zAt(c, 0) <= 0 && zAt(c, 1) > 0);
+    if (!sc) throw new Error("Formelprüfung Übergang: Öffnung der Platte liegt hinter dem Übergang");
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (zAt(sc, m) > 0) hi = m; else lo = m; }
+    inside(sc, lo, v);
   }
   for (const sc of sections) for (const w of ws) for (const v of vs) {
     const u = sc.u0 + (sc.u1 - sc.u0) * w, O = at(sc.k, u, v);
     if (O[2] < 1) continue;   // vor bzw. an der Throat-Ebene
     const N = outerNormal(p, at, sc.k, u, v);
+    if (th > 0 && O[2] + Math.min(0, out * N[2]) < th + 1) continue;   // in bzw. aus der Platte
     shootAt(O.map((x, i) => x + out * N[i]), O.map((x, i) => x - d.wall / 2 * N[i]), "uebergangAussen", out, `außen z ${O[2].toFixed(1)}, v ${v}`);
   }
   for (const a of pick(dense, [10, 35, 60, 85], [20, 70])) {
@@ -1108,6 +1121,16 @@ function bossCheck(S, d, G, b, sides) {
 // ── Prüfung im Export ──
 
 /**
+ * Netz des Körpers dicht, jede Kante genau einmal je Richtung? Findet Häute ohne Dicke: sie haben kein Volumen, OpenCascade meldet den Körper
+ * als gültig, und die Strahlen durch die Wand treffen sie nicht (gemessen 2026-12-23: Haut über der ganzen Mundöffnung der gerundeten Schale).
+ * Abweichung 0,1 mm: geprüft wird der Zusammenhang der Flächen, nicht ihre Form.
+ */
+export function meshTight(kit, body) {
+  const defects = meshDefects([{ name: "stl", triangles: kit.meshTriangles(body, 0.1, 0.3).triangles, oriented: true }]);
+  return { netzFehler: defects.reduce((a, x) => a + x.open + x.flipped + (x.inverted ? 1 : 0), 0) };
+}
+
+/**
  * Körper aus buildBody (export.js) gegen die Formel, mit denselben Grenzen wie die Tests: EPS_FORM, wo die Prüfung gegen eine Hüllkurve
  * aus Punkten misst plus deren eigener Fehler Δ²/(8t) (envelope; Δ = 0,02 mm in der Draufsicht bzw. der Abstand der Profilpunkte im
  * Seitenriss). dense = false: dünne Stufe für den Export (≈ 20–40 Strahlen statt 100–600). Fängt vor allem, was die übrigen Proben nicht
@@ -1171,6 +1194,9 @@ export function formCheck(kit, d, b, dense = false) {
       Object.assign(lim, { seiteLaengs: EPS_FORM, seiteAussen: EPS_FORM, seiteQuerDicke: EPS_FORM, seiteQuerOben: EPS_FORM, seiteZylinderOben: EPS_FORM, seiteZylinderRadius: EPS_FORM, seiteRampe: EPS_FORM, seiteRingOben: EPS_FORM, seiteRingBogen: EPS_FORM });
     }
   }
+  // zuletzt (das Vernetzen legt sein Netz am Körper ab)
+  Object.assign(r, (step("Prüfung: Netz dicht"), meshTight)(kit, b.body));
+  lim.netzFehler = 0;
   return { r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) };
 }
 

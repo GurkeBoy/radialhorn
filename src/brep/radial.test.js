@@ -14,7 +14,7 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { brepUncovered, brepInput, buildBody } from "./export.js";
-import { radialFormulaCheck, radialAirCheck, formCheck } from "./pruefung.js";
+import { radialFormulaCheck, radialAirCheck, formCheck, meshTight } from "./pruefung.js";
 import { EPS_FORM } from "./formen.js";
 
 const engine = createGeometryEngine();
@@ -30,6 +30,7 @@ async function built(d) {
   expect(back.valid).toBe(true);
   expect(back.solids).toBe(1);
   expect(Math.abs(back.volume / r.volume - 1)).toBeLessThanOrEqual(r.volumeError + back.volumeError);
+  expect(meshTight(kit, b.body).netzFehler).toBe(0);
   return { ...b, kit };
 }
 
@@ -98,10 +99,10 @@ describe("nicht abgedeckt", () => {
     expect(brepUncovered(design({ ...e, wandstaerke: 40 }))).toEqual(["edges"]);
   });
 
-  it("Rund → eckig mit Throat-Flansch, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch, Stützrippen und runder Throat ohne Anbauten (morph.test.js, morph-schale*.test.js) nicht", () => {
+  it("Rund → eckig mit Lamellen, Mundecken, gerundete Stützrippen und Radial-Ellipse werden gemeldet; Lamellen, Throat-Flansch, Stützrippen und runder Throat ohne Lamellen und Wandrippen (morph.test.js, morph-schale*.test.js) nicht", () => {
     expect(brepUncovered(design({ ...wall, vanesOn: true }))).toEqual([]);
     expect(brepUncovered(design({ morphOn: true }))).toEqual([]);
-    expect(brepUncovered(design({ ...wall, morphOn: true, flangeOn: true }))).toContain("morph");
+    expect(brepUncovered(design({ ...wall, morphOn: true, vanesOn: true }))).toContain("morph");
     expect(brepUncovered(design({ mouthRoundOn: true }))).toEqual(["mouthRound"]);
     expect(brepUncovered(design({ ...wall, flangeOn: true }))).toEqual([]);
     expect(brepUncovered(design({ ...wall, flangeOn: true, ribsOn: true }))).toEqual([]);

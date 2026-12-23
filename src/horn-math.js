@@ -27,6 +27,9 @@ import { crossSectionOval, ovalMouthArea } from "./oval.js";
 /** Unterhalb dieser Traktrix-Länge [mm] gilt der Eingang als abgeschaltet (konisches Horn). */
 export const LT_MIN = 0.5;
 
+/** Genauigkeit [mm], mit der solveHorn die Länge des Eingangs trifft (Klothoide: Suche an der Grenze, an der sie am Throat beginnt). */
+export const SOLVE_TOL = 1e-6;
+
 /** Standard-Öffnungswinkel [°]. */
 export const DEFAULT_OPENING_ANGLE = 140;
 
@@ -283,7 +286,7 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
     // Die Suche endet auch an einer Sprungstelle (Klothoide passt gerade so, beginnt am Throat,
     // ist aber schon länger als Lt) – dann gibt es keine Lösung.
     const e = entranceFor(r0, rt);
-    return e && Math.abs(e.zTrans - Lt) < 1e-6 ? e : null;
+    return e && Math.abs(e.zTrans - Lt) < SOLVE_TOL ? e : null;
   }
 
   /** Fokuspunkt (Schnitt der verlängerten Wand mit der Achse) und Abstand Übergang–Fokus. */
