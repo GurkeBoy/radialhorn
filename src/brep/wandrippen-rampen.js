@@ -384,7 +384,8 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const vT = ridge ? [[0, 0.5, 1], [0, 0.5, 1]] : [[0, 0.25, 0.5, 0.75, 1]], vB = ridge ? [[0, 1], [0, 1]] : [[0, 0.5, 1]];
     const spanT = ridge ? [[half, 0], [0, -half]] : [[half, -half]], spanB = ridge ? [[-half, 0], [0, half]] : [[-half, half]];
     const vTe = vT.map((vs, k) => gridFor(vs, topEdge, ...spanT[k])), vBe = vB.map((vs, k) => gridFor(vs, lowEdge, ...spanB[k]));
-    const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, [0, 1], ...vBe, [0, 1]], ms.map(m => round && (m < nR ? round.rough : round.roughDeck) ? ROUGH_EPS : RAMP_EPS)));
+    const rough = m => !!round && (m < nR ? round.rough : round.roughDeck);
+    const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, [0, 1], ...vBe, [0, 1]], ms.map(m => rough(m) ? ROUGH_EPS : RAMP_EPS), ms.map(rough)));
     const iB = tops.length + 1;   // erste Unterseite (nach den Oberseiten und Seite −)
     const faces = r.surfaces.flat().map(S.faceOfSurface);
     const edgeOf = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();

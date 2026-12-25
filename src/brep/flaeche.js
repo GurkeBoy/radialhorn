@@ -21,6 +21,8 @@ export function quarterCs(v) {
   return [(n0 + n1) / den, (n1 + n2) / den];
 }
 
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
 export function createSurfaces(kit) {
   const { oc, parts, volumeOf } = kit;
   const P3 = ([x, y, z]) => new oc.gp_Pnt(x, y, z);
@@ -76,8 +78,11 @@ export function createSurfaces(kit) {
    * Formelpunkte zu denselben Parametern, also dieselbe Kurve. Fehler = |S(w, v) − F(w, v)| bei gleichen Parametern: Kantenmitte in w (auf
    * einer Gitterlinie v) zählt für w, Kantenmitte in v für v, die Zellmitte nur, wenn beide Kanten genau genug sind (dann für beide).
    * eps: Grenze, eine für alle oder je Abschnitt m eine (Liste). Ergebnis: surfaces[k][m], maxDev, gitter.
+   * shapeOnly[m]: im Abschnitt m zählt nur der Abstand senkrecht zur Fläche, nicht die Lage der Punkte in ihr. Für Rippen auf der Rundung über
+   * einem Knick des Deckels: gekippt laufen ihre Richtungen dort zusammen, die Punkte der glatten Oberseite springen in ihrem Abstand –
+   * bei gleichen Parametern geprüft, gab das 45 statt 5 Stützstellen quer und eine wellige Fläche (gemessen 2026-12-25).
    */
-  function fitPatches(Fs, wss, vss, eps = EPS_FORM) {
+  function fitPatches(Fs, wss, vss, eps = EPS_FORM, shapeOnly = []) {
     wss = wss.map(ws => [...ws]); vss = vss.map(vs => [...vs]);
     const epsOf = m => Array.isArray(eps) ? eps[m] : eps;
     // Fehler je Zelle in Vielfachen der Grenze ihres Abschnitts
@@ -91,7 +96,12 @@ export function createSurfaces(kit) {
       const note = (d, k, m, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, k, m, w, v, P: Fs[k][m](w, v) }; };
       surfs.forEach((row, k) => row.forEach((S, m) => {
         const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k], lim = epsOf(m);
-        const err = (w, v) => { const p = S.Value(w, v), q = F(w, v); return Math.hypot(p.X() - q[0], p.Y() - q[1], p.Z() - q[2]); };
+        const err = (w, v) => {
+          const p = S.Value(w, v), q = F(w, v), e = [p.X() - q[0], p.Y() - q[1], p.Z() - q[2]], l = Math.hypot(...e);
+          if (!shapeOnly[m] || l <= lim) return l;
+          const D = (a, b) => a.map((x, i) => x - b[i]), h = 1e-4, n = cross3(D(F(Math.min(1, w + h), v), F(Math.max(0, w - h), v)), D(F(w, Math.min(1, v + h)), F(w, Math.max(0, v - h)))), ln = Math.hypot(...n);
+          return ln > 0 ? Math.abs(e[0] * n[0] + e[1] * n[1] + e[2] * n[2]) / ln : l;
+        };
         for (let i = 0; i + 1 < ws.length; i++) for (let j = 0; j + 1 < vs.length; j++) {
           const wm = (ws[i] + ws[i + 1]) / 2, vm = (vs[j] + vs[j + 1]) / 2, ew = err(wm, vs[j]), ev = err(ws[i], vm);
           dw[i] = Math.max(dw[i], ew / lim); dv[j] = Math.max(dv[j], ev / lim); over ||= ew > lim || ev > lim; maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);

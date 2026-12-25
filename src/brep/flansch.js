@@ -10,7 +10,7 @@
  * begann bei z = Dicke: die Naht teilte Kanalwand und Lamellen, neben den Lamellenspitzen blieben Kanten ab 0,01 mm. Die Rückseite z = 0 wird
  * danach zu einer Fläche zusammengefasst (oneBack).
  * Bohrungen nur aus der Platte geschnitten (die Bohrer reichen über die Platte hinaus, die Schale darüber bleibt heil).
- * Rundes Horn: Schale und Platte im Meridian bei z = Dicke geteilt (siehe turned); es hat keine Lamellen.
+ * Rundes Horn: Schale und Platte schon im Meridian zu einem Umriss vereint, dann gedreht (siehe turned).
  */
 import { flangeRounds } from "../flange-round.js";
 
@@ -119,25 +119,22 @@ function oneBack(kit, body) {
  * @param shell  Schale ab z = 0 (App-Koordinaten)
  * @param t      Wandstärke der Schale
  * @param fl     aufgelöster Flansch (flangeLayout): diameter, thickness, holes.diameter, centers, round, loop
- * @param turned rundes Horn (rund.js): { above(z), air2d } – Schale ab z und Luftquerschnitt im Meridian. Platte und Schale werden dann schon
- *   als Querschnitt begrenzt und gedreht: die Ränder bei z = Dicke sind exakte Kreise. Der Schnitt der gedrehten Körper mit der Ebene gab dort
- *   eine angenäherte Kurve, 1,05·10⁻⁵ mm neben der Fläche bei eingetragener Toleranz 5·10⁻⁶ (gültig, aber nicht exakt gültig, 2026-12-23)
+ * @param turned rundes Horn (rund.js): Querschnitt der Platte → Schale mit Platte, als ein Umriss gedreht. Der Rand der Platte auf der
+ *   Schale ist so ein exakter Kreis. Der Schnitt der gedrehten Körper mit der Ebene gab dort eine angenäherte Kurve, 1,05·10⁻⁵ mm neben der
+ *   Fläche bei eingetragener Toleranz 5·10⁻⁶ (gültig, aber nicht exakt gültig, 2026-12-23)
  */
 export function withThroatFlange(kit, shell, t, fl, turned = null) {
   const { oc, segment, faceOfAny, revolve, cut, fuse } = kit;
-  const R = fl.diameter / 2, th = fl.thickness, rr = flangeRim(fl), B = 10 * (R + th);
+  const R = fl.diameter / 2, th = fl.thickness, rr = flangeRim(fl), B = 10 * (R + th), rh = fl.holes.diameter / 2;
   // Profil in der Meridianebene (Abstand von der Achse, z), um die Achse gedreht
   const corner = rr > 0
     ? [segment([R, 0], [R, th - rr]), kit.arcEdge([R, th - rr], [R - rr + rr * Math.SQRT1_2, th - rr + rr * Math.SQRT1_2], [R - rr, th]), segment([R - rr, th], [0, th])]
     : [segment([R, 0], [R, th]), segment([R, th], [0, th])];
   const plate2d = faceOfAny([segment([0, 0], [R, 0]), ...corner, segment([0, th], [0, 0])]);
-  let plate = revolve(turned ? cut(plate2d, turned.air2d) : plate2d);
-  const rh = fl.holes.diameter / 2;
-  for (const [cx, cy] of fl.centers) {
-    const drill = new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(cx, cy, -1), new oc.gp_Dir(0, 0, 1)), rh, th + 2).Shape();
-    plate = cut(plate, drill);
-  }
-  if (turned) return fuse(turned.above(th), plate);
-  plate = openingTools(kit, shell, 0, th, t, B).reduce(cut, plate);
+  // Bohrer bis über die Platte; am fertigen runden Horn enden sie in der Ebene der Vorderseite, darüber kann die Schale über die Bohrung ragen
+  const drilled = (body, top) => fl.centers.reduce((b, [cx, cy]) =>
+    cut(b, new oc.BRepPrimAPI_MakeCylinder(new oc.gp_Ax2(new oc.gp_Pnt(cx, cy, -1), new oc.gp_Dir(0, 0, 1)), rh, top + 1).Shape()), body);
+  if (turned) return drilled(turned(plate2d), th);
+  const plate = openingTools(kit, shell, 0, th, t, B).reduce(cut, drilled(revolve(plate2d), th + 1));
   return oneBack(kit, fuse(shell, plate));
 }

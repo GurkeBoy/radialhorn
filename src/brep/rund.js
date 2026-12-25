@@ -77,7 +77,15 @@ export function buildRound(kit, d) {
   const turn = face => mf ? kit.withMouthFlange(revolve(face), mf, revolve(air2d), B) : revolve(face);
   const body = turn(shell2d);
   // air: Luft über Throat und Mund hinaus verlängert (Öffnung des Throat-Flanschs, flansch.js)
-  // turned: Schale ab der Höhe z und Luftquerschnitt für den Throat-Flansch, schon im Meridian begrenzt
-  const above = z => turn(common(shell2d, polygon([[-B, z], [B, z], [B, B], [-B, B]])));
-  return { body, log, air: () => revolve(air2d), turned: { above, air2d } };
+  // turned: Schale zusammen mit einer Platte außen herum (Querschnitt im Meridian, reicht bis zur Achse), als EIN Umriss gedreht: die
+  // Halbebene z ≥ 0 ohne alles, was weder Schale noch Platte ist – zwischen beiden bleibt keine Naht. Von der Platte zählt nur das Stück
+  // außerhalb der Schale; das im Kanal (es liegt an der Achse) fällt weg, sonst teilte sein Rand die Kanalwand.
+  const turned = plate2d => {
+    const half = polygon([[0, 0], [B, 0], [B, B], [0, B]]);
+    const outside = kit.parts(cut(plate2d, shell2d), "TopAbs_FACE")
+      .filter(f => !kit.parts(f, "TopAbs_VERTEX").some(v => Math.abs(kit.oc.BRep_Tool.Pnt(kit.oc.TopoDS.Vertex(v)).X()) < 1e-9));
+    if (outside.length !== 1) throw new Error(`Throat-Flansch: Platte außerhalb der Schale aus ${outside.length} Stücken`);
+    return turn(cut(half, cut(cut(half, shell2d), outside[0])));
+  };
+  return { body, log, air: () => revolve(air2d), turned };
 }

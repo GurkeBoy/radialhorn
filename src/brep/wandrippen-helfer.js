@@ -87,6 +87,11 @@ export const CASES = {
   "Rund: gekippt, Rampen Bogen bündig": { ...ROUND, ...RAMPS, wallRibNormal: true, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" },
   "Rund: über einer Grenze der Wand": { ...ROUND, wallRibCrossFrom: 100, wallRibCrossTo: 160 },
   "Rund: über einer Grenze der Wand, gekippt": { ...ROUND, wallRibNormal: true, wallRibCrossFrom: 100, wallRibCrossTo: 160 },
+  // Bauhöhe: waagerecht abgeschnitten, auch über der Rundung
+  "Rund: Bauhöhe 55": { ...ROUND, wallRibLongOn: true, wallRibCapOn: true, wallRibCap: 55 },
+  "Rund: Bauhöhe 120": { ...ROUND, wallRibLongOn: true, wallRibCapOn: true, wallRibCap: 120 },
+  "Rund: Bauhöhe 55, Rampen": { ...ROUND, ...RAMPS, wallRibLongOn: true, wallRibCapOn: true, wallRibCap: 55 },
+  "Rund: Bauhöhe 55, Seitenrippen": { ...ROUND, ...SIDES, wallRibCapOn: true, wallRibCap: 55 },
   // Seitenrippen auf der Rundung: eigene Enden bzw. mit der Deckelrippe durchgehend
   "Rund: Seitenrippen stumpf": { ...ROUND, ...SIDES },
   "Rund: Seitenrippen allein, bündig": { ...ROUND, ...SIDES, ...SIDE_RAMPS, wallRibCrossOn: false, wallRibFlankCrossMode: "own", wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 100 },
@@ -126,6 +131,7 @@ const PROBES = {
   "Seite: Zylinder an allen Kreuzungen": [["Zylinder 0,02 zu dick", d => flank(d, { bosses: slimmer(d.wallRibs.flank.bosses) }), ["seiteZylinderRadius"]]],
   "Seite: Rampen gerade an allen freien Enden": [["Rampen 0,1 zu lang", d => { const r = d.wallRibs.flank.ramps; return flank(d, { ramps: { long: shorter(r.long), cross: shorter(r.cross) } }); }, ["seiteRampe"]]],
   "Ring: nur Querrippen": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["seiteRingOben"]]],
+  "Rund: Bauhöhe 55": [["Bauhöhe 0,02 zu hoch", d => ribs(d, { cap: d.wallRibs.cap - 0.02 }), ["rundungHoehe"]]],
   "Rampe: gerade an allen freien Enden, nur unten": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
   "Rampe (Stoß): gekippt gerade an beiden Enden längs": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
 };

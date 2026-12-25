@@ -61,8 +61,8 @@ function onRounding(d, G, touched) {
 /**
  * Wandrippen mit rundem Throat: freie Enden der Querrippen auf der Rundung der Außenkanten (wandrippen-rundung.js), übrige senkrechte Rippen
  * auch über ihr (deck.ribTop); alles, was die Lage aus der Formel der ungerundeten Außenfläche nimmt
- * (Rampen, Zylinder, Seitenrippen), nur neben der Rundung, wo beide gleich sind. Auch mit Bauhöhe nicht auf der Rundung: OpenCascade verlor beim Vereinen das Stück über dem Deckel (offen,
- * entscheidungen.md 2026-12-23).
+ * (Rampen, Zylinder, Seitenrippen), nur neben der Rundung, wo beide gleich sind. Gekippte Rippen auf der Rundung nicht mit Bauhöhe: der
+ * Schnitt an ihr verlor je nach Höhe alle Rippen (offen, entscheidungen.md 2026-12-25).
  */
 function roundThroatCovered(d) {
   const w = d.wallRibs, half = w.thickness / 2;
@@ -72,7 +72,7 @@ function roundThroatCovered(d) {
   // freie Enden der Querrippen auf der Rundung aus deren Formel (wandrippen-rundung.js); was sie nicht abdeckt, wirft
   let ends, sides;
   try { const rounds = roundEnds(d, G); ends = new Set(rounds.map(X => X.rib)); sides = roundSides(d, G, rounds).skip; } catch { return false; }
-  if (ends.size && w.cap !== null) return false;
+  if (ends.size && w.normal && w.cap !== null) return false;
   if ((w.normal || w.cap !== null || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) && w.ribs.some(r => !ends.has(r) && ribOn(r))) return false;
   // gekippt wandert der Zylinder mit der Höhe (höchstens um die Rippenhöhe)
   if (w.bosses.some(b => touched(...b.center, b.d / 2 + (w.normal ? w.height : 0)))) return false;

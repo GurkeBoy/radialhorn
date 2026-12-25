@@ -62,8 +62,8 @@ export function itCases(names) {
       expect(d.flange).toBeTruthy();
       const { b, kit } = await built(d), f = formCheck(kit, d, b, true);
       expect(f.over).toEqual([]);
-      // der Flansch umschließt das Horn nur außen; rund ist im Meridian bei z = Dicke geteilt (flansch.js)
-      if (!d.s.round) expect(channelSeams(kit, b.body, d)).toBe(0);
+      // der Flansch umschließt das Horn nur außen (flansch.js)
+      expect(channelSeams(kit, b.body, d)).toBe(0);
       expect(f.r.platteStrahlen).toBeGreaterThan(0);
       expect(f.r.bohrungStrahlen).toBe(d.flange.centers.length);
     }, 600000);

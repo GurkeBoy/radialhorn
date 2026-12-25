@@ -941,16 +941,18 @@ export function roundCheck(kit, d0, b, dense = true) {
   // ebenso in einer Seitenlängsrippe
   const FG = w.flank ? flankGeometry(d) : null, longs = (FG?.long ?? []).map(L => Array.from({ length: 1001 }, (_, i) => { const t = L.a + (L.b - L.a) * i / 1000; return { P: FG.frame(t).P, yc: L.yc(t) }; }));
   const inLong = q => longs.some(pts => pts.some(s => Math.hypot(Math.abs(q[0]) - s.P[0], q[2] - s.P[1]) <= FG.Hs && Math.abs(q[1] - s.yc) <= FG.t / 2));
+  // Bauhöhe: Deckelrippen (und mit ihnen durchgehende) reichen entlang der Höhenrichtung nur bis zur Ebene; unter ihr steht nichts (h ≤ 0)
+  const capped = (X, f) => { const top = X.rib && w.cap !== null && f.N[1] > 1e-9 ? (w.cap - f.P[1]) / f.N[1] : Infinity; return top < f.h ? { ...f, h: top, flat: true } : f; };
   const START = 0.8 * JOINT_GAP, plus = (p, n, k) => p.map((v, i) => v + k * n[i]), dist = (p, q) => Math.hypot(...p.map((v, i) => v - q[i]));
   for (const X of all) for (const sc of X.secs) for (const x of pick(dense, [0.15, 0.5, 0.85], [0.5])) {
-    const f = X.foot(sc, x, 0);
-    if (f.h < 0.3 || bosses.some(o => Math.hypot(Math.abs(f.P[0]) - o.P[0], Math.abs(f.P[1]) - Math.abs(o.yc), f.P[2] - o.P[1]) < o.R + f.h + 2)) continue;
-    const dx = 1e-4, a = X.foot(sc, x - dx, 0), c = X.foot(sc, x + dx, 0), k = (c.h - a.h) / Math.max(1e-12, dist(plus(a.P, a.N, f.h), plus(c.P, c.N, f.h)));
+    const f = capped(X, X.foot(sc, x, 0));
+    if ((f.flat ? Math.abs(f.h) : f.h) < 0.3 || bosses.some(o => Math.hypot(Math.abs(f.P[0]) - o.P[0], Math.abs(f.P[1]) - Math.abs(o.yc), f.P[2] - o.P[1]) < o.R + Math.max(0, f.h) + 2)) continue;
+    const dx = 1e-4, a = X.foot(sc, x - dx, 0), c = X.foot(sc, x + dx, 0), k = f.flat ? 0 : (c.h - a.h) / Math.max(1e-12, dist(plus(a.P, a.N, f.h), plus(c.P, c.N, f.h)));
     const note = (key, dev) => { const q = X.rough(sc) ? "rundungGlatt" : key; if (dev > r[q]) { r[q] = dev; r[`${q}Ort`] = `${X.what}, w ${x}, Winkel ${sc.deck ? "Deckel" : sc.at ? sc.at(x).v.toFixed(3) : "Wand"}`; } };
     for (const m of X.maps) {
-      list.push({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + f.h)) / Math.hypot(1, k)) });
+      list.push({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + Math.max(0, f.h))) / Math.hypot(1, k)) });
       if (f.h >= 1) for (const e of [1, -1]) {
-        const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = plus(q.P, q.N, q.h / 2);
+        const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = plus(q.P, q.N, Math.min(q.h, f.h) / 2);
         list.push({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => { if (hs[0][0] > 1e-9 || !(inOther(X, plus(Q, n, START)) || inLong(m(plus(Q, n, START))))) note("rundungSeiten", Math.abs(hs[0][0] - START)); } });
       }
     }
