@@ -36,7 +36,9 @@ const CASES = {
   "ab dem Throat, Spitzen": { vaneStart: 0, vaneCount: 3, vaneTipStart: true, vaneTipEnd: true },
   "gestaffelt, 2 Stufen": { vaneStart: 0, vaneCount: 1, vaneStagger: true, vaneStages: 2 },
   "Klothoide 150 (ohne Knick)": { vaneStart: 0, vaneCount: 3, clothoidOn: true, clothoidLength: 150 },
+  "Klothoide 150, Spitzen": { vaneStart: 0, vaneCount: 3, clothoidOn: true, clothoidLength: 150, vaneTipStart: true, vaneTipEnd: true },
   "Throat-Flansch, 5 Lamellen": { vaneStart: 0, vaneCount: 5, flangeOn: true },
+  "Throat-Flansch, 5 Lamellen, Spitzen": { vaneStart: 0, vaneCount: 5, flangeOn: true, vaneTipStart: true },
   "Mund 30°": { vaneStart: 0, vaneCount: 3, rimMode: "angle", rimAngle: 30 },
   "Ende bei z 300": { vaneStart: 0, vaneCount: 3, vaneEndMode: "z", vaneEnd: 300 },
 };
@@ -53,6 +55,9 @@ export function itCases(names) {
       expect(f.over).toEqual([]);
       expect(f.r.lamellenStrahlen).toBeGreaterThan(0);
       expect(f.r.durchgehend).toBeGreaterThan(0);
+      // keine Splitter: kürzeste Kante ist die Stirn einer Spitze (0,2 mm), sonst die Lamellendicke (vorher 0,007 mm am Beginn der geraden Wand). Erst nach
+      // formCheck: ohne die Lamellen fehlten auch ihre kurzen Kanten
+      expect(kit.slivers(b.body).kante).toBeGreaterThan(0.19);
       // Mund senkrecht zur Wand: genähte Schale (export.js, sewnShellCovered; Mund unter Winkel deckt shellPlan nicht ab → radial.js)
       expect(b.log.schaleGenaeht !== undefined).toBe(CASES[name].rimMode !== "angle");
       // Zeitgrenze nur gegen Hängen: gestaffelt allein 324 s, mit allen OCC-Dateien parallel 613 s (2026-12-16)

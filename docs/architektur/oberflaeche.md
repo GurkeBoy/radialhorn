@@ -17,7 +17,7 @@ Ausgelagert aus CLAUDE.md am 2026-12-10. Verlauf und Messungen: `docs/entscheidu
 
 **Seitenleiste (3 Tabs, Breite per Splitter ziehbar):**
 - **Form:** Bauform → Throat → Horizontales Profil (bzw. Oval/Rechteck) → Vertikales Profil → Ecken & Übergang (`Rund → eckig` + `Mundecken verrunden`) → Treiber & Aufstellung (`dw`, `dh`, Raumecke).
-- **Körper:** Wandstärke (Toggle im Header + integrierte Wandstärke-Empfehlung + Kanten + Mundabschluss inkl. Mundflansch) → Flansch am Throat (Toggle im Header direkt mit allen Reglern & Stützrippen) → Lamellen (Toggle im Header) → Wand-/Mantelrippen (kausale Reihenfolge: Basis → Längsrippen → Querrippen/Ringe → Seitenwände mit `Quer verbinden` vor Kreuzungs-Zylindern → Zylinder & Knoten).
+- **Körper:** Wandstärke (Toggle im Header + integrierte Wandstärke-Empfehlung + Kanten + Mundabschluss inkl. Mundflansch) → Flansch am Throat (Toggle im Header direkt mit allen Reglern & Stützrippen) → Lamellen (Toggle im Header) → Wand-/Mantelrippen (kausale Reihenfolge: Basis → Längsrippen → Querrippen (mit „Über die Seiten verbinden“)/Ringe → Seitenwände → Zylinder & Knoten).
 - **Akustik:** Frequenzgang (1D, Toggle im Header) → Wellenfront & Querschnitt A(z) → Treiber (Thiele-Small, inkl. 4 typischer Kompressionstreiber-Presets + eigene gespeicherte Presets) → Updates (Tauri).
 
 **Live-KPI-Leiste (32 px unten):** Zeigt Mundmaß, Fläche, f_c, Luftvolumen und Wand-Ampel permanent an; Klick öffnet das vollständige Kennwerte- & Volumen-Drawer. Zwischen Seitenleiste/Ansichten und oberer/unterer Ansichtsreihe sitzen ziehbare **Splitter** (Doppelklick setzt zurück).

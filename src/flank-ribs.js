@@ -19,12 +19,14 @@
 // Koordinaten wie horn-mesh.js: [x, h, z]; Kontur der rechten Seite [[x, z], …] vom Throat (bzw. Flansch) bis zum
 // Seitenwandende am Mund (shellPlanOutline). Die linke Seite ist das Spiegelbild.
 import { wavefrontAtAxis } from "./horn-math.js";
-import { plateBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFit, rowValues, shapeRow } from "./plate-body.js";
+import { cornerAngles, cornerStations, flushBreak, flushHeight, rampAt, rampGap, SIDE_END } from "./rib-corner.js";
+import { plateBody, chainBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFit, rowValues, shapeRow } from "./plate-body.js";
 
 export const FLANK_CROSS_MODES = ["own", "deck"];
 
 const STEP = 4;               // Stützstellen der Längsrippen entlang der Kontur [mm]
 const Y_STEP = 1;             // Stützstellen der Querrippen über die Höhe [mm]
+const MIN_JOIN = 0.05;        // gerades Stück bis zur Rundung einer durchgehenden Rippe mindestens so lang [mm], sonst beginnt sie am Zylinder
 const MIN_RUN = 3;            // kürzestes Rippenstück [mm]
 const BISECTIONS = 26;
 const END_GAP = 0.3;          // freie Enden der Querrippen so weit unter der Deckelkante [mm]
@@ -41,6 +43,9 @@ const ARC_TOL = 0.02;         // … Ausdünnen der Höhen dort höchstens [mm] 
 const ROOT_STEP = 1;          // … Stützstellen der Längsrippen mit Kehle [mm]
 const ROOT_TOL = 0.01;        // Ausdünnen mit Kehle: Fußlinien (in der Welt) höchstens so weit neben den Stützstellen [mm] – mit 0,2
                               // standen sie auf der gekrümmten Seitenwand zwischen zwei Stützstellen über der Wand, die Kante wellte sich
+
+const JOINT_STEP = 0.5;       // Säulen beim Messen der gemeinsamen Stücke an Kreuzungen, höchstens [mm]
+const JOINT_MARGIN = 1;       // … so weit über Dicke und Kehlen hinaus [mm]
 
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 
@@ -110,7 +115,7 @@ export function resolveFlankRibs(s, spec, outline, deck) {
     const bore = b.boss.bore > 0 ? b.boss.bore : 0;
     bosses.push({ ...x, d: Math.max(b.boss.d, bore + 2 * BOSS_MIN_WALL), h: b.boss.h, bore, depth: b.boss.depth });
   }
-  const ramp = r => ({ start: r?.start > 0 ? r.start : 0, end: r?.end > 0 ? r.end : 0, through: !!r?.through, shape: RAMP_SHAPES.includes(r?.shape) ? r.shape : "linear" });
+  const ramp = r => ({ start: r?.start > 0 ? r.start : 0, end: r?.end > 0 ? r.end : 0, through: !!r?.through, flush: !!r?.flush, shape: RAMP_SHAPES.includes(r?.shape) ? r.shape : "linear" });
   return {
     height: spec.height, corner: Math.max(0, spec.corner ?? 0), outline, total, long, cross,
     ramps: { long: ramp(spec.ramps?.long), cross: ramp(spec.ramps?.cross) }, crossings, bosses,
@@ -223,15 +228,18 @@ export function embedded(path, rows, t) {
  * @param probe   Höhenabfrage des Außenkörpers (heightIndex)
  * @param wall    Wandstärke [mm]
  * @param o       { thickness, embed, cap (Bauhöhe oder null), edgeRound (z ↦ Radius der äußeren Längskante, sonst gemessen),
+ *                 cornerRound (z ↦ davon runder Throat bzw. Mundecke), normal (senkrecht zur Wand gekippt), mate (z, ±1 ↦ Deckel- bzw. Bodenrippe dort: { line, lo } oder null),
  *                 edges ({ head, root }: Kopfradius und Kehle [mm], wie auf dem Deckel) };
  *                 Rampen und Zylinder aus flank (ramps, bosses).
  *                 Verbundene Querrippen baut wall-ribs.js als Ring (die Deckelrippe läuft die Seite hinunter).
  * @returns {{ surfaces, count, volume, overlap, bosses, droppedBosses, limitedBores, cylinders }}  volume: Rauminhalt der Körper;
  *   overlap: davon in Wand, Deckelrippe bzw. Zylinder; cylinders: gebaute Zylinder [{ …Kreuzung, yc, rc }] (Höhe der Achse,
- *   Radius, bis zu dem eine Rippe hineinreicht) – der Ring einer verbundenen Querrippe wird dort ausgespart (wall-ribs.js)
+ *   Radius, bis zu dem eine Rippe hineinreicht) – der Ring einer verbundenen Querrippe wird dort ausgespart (wall-ribs.js);
+ *   joints: Kreuzungen ohne Zylinder [{ O, N, T, half, ribHalf, wallAt }] für jointOverlap;
+ *   links, corners: Stücke und Rundungen, die mit einer Deckelrippe eine durchgehende Rippe bilden (rib-corner.js, joinedCorner)
  */
 export function flankRibBodies(flank, probe, wall, o) {
-  const out = { surfaces: [], count: 0, volume: 0, overlap: 0, bosses: 0, droppedBosses: 0, limitedBores: 0, cylinders: [] };
+  const out = { surfaces: [], count: 0, volume: 0, overlap: 0, bosses: 0, droppedBosses: 0, limitedBores: 0, cylinders: [], joints: [], links: [], corners: new Map() };
   if (!flank || !(wall > 0)) return out;
   const t = o.thickness, e = o.embed, Hs = flank.height, frame = frameOf(flank.outline);
   // verrundete Kanten: Kehle an der Wand, Rundung am Kopf (außen); Zeilen in lokalen Koordinaten, Höhe = Abstand von der Wand
@@ -259,10 +267,10 @@ export function flankRibBodies(flank, probe, wall, o) {
     }
     return null;
   };
-  const push = (name, faces, path, rows, ruled, widths = t) => {
+  const push = (name, faces, path, rows, ruled, widths = t, along = false) => {
     for (const [suffix, f, r] of [["R", faces, ruled], ["L", mirrorFaces(faces), mirrorRuled(ruled)]]) {
       const triangles = f.flat();
-      out.surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, triangles, faces: f, ruled: r });
+      out.surfaces.push({ name: `${name}${suffix}`, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, along, triangles, faces: f, ruled: r });
       out.volume += volumeOf(triangles);
       out.overlap += embedded(path, rows, widths);
       out.count++;
@@ -337,6 +345,16 @@ export function flankRibBodies(flank, probe, wall, o) {
     built.push({ ...b, yc, ...cutRadius(b, bore, W) });
   }
   out.cylinders = built;
+  // Kreuzungen ohne Zylinder: dort stecken Längs- und Querrippe ineinander (auch der Ring einer verbundenen Querrippe)
+  for (const x of flank.long ? flank.crossings ?? [] : []) {
+    if (built.some(b => b.id === x.id)) continue;
+    const { P, N, T } = frame(x.s), dk = deckAt(P, N, T), ly = dk && longY(dk, x.f);
+    if (!ly) continue;
+    for (const m of [1, -1]) out.joints.push({
+      O: [m * P[0], ly.y, P[1]], N: [m * N[0], 0, N[1]], T: [m * T[0], 0, T[1]], ribHalf: t / 2, half: t / 2 + rW + JOINT_MARGIN,
+      wallAt: (a, y) => wallAt([P[0] + a * T[0], P[1] + a * T[1]], N, y),
+    });
+  }
 
   // ---- Längsrippen: lokal [y, d, s] (Höhe, nach außen, Lauflänge)
   if (flank.long) {
@@ -416,16 +434,127 @@ export function flankRibBodies(flank, probe, wall, o) {
         // Wand dicker als eingestellt (Steigung 0,3: 4,19 statt 4 mm) und anders als der STEP-Export aus den Formeln (seitenrippen.js)
         const widths = pathNormals(kept.path).map(n => t * Math.abs(n[0]));
         const { faces, ruled } = plateBody(kept.path, widths, kept.rows, { map, flip });
-        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled, widths);
+        push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled, widths, true);
       }
     });
   }
+
+  // ---- Querrippen an der Kantenrundung (runder Throat, Mundecken): gerades Stück der Wand, darüber und darunter der Rundung nach bis kurz
+  // vor ihre Mitte (SIDE_END); Höhe überall Hs entlang der Flächennormalen, das Ende stumpf und senkrecht zur Wand. Rampen zählen
+  // entlang der Fläche. Lauflänge l: auf der Wand die Höhe, auf der Rundung cu + φ·rv (nach unten negativ).
+  // Früher am Deckel mitten in der Rundung gemessen und ab der Ebene der Seitenwand gerechnet: die Außenkante sank in die Fläche
+  // Überlappt sie dort die Deckel- bzw. Bodenrippe derselben Stelle (Rampe „bündig“, mate), baut wall-ribs.js die Rundung als Teil der
+  // Deckelrippe (corners); hier bleibt das gerade Stück, das über Schlüssel an sie anschließt (links)
+  const onCorner = (c, P0, N0) => {
+    if (c.z === undefined || !o.edgeRound || !(o.cornerRound?.(c.z) > 0)) return false;
+    const re = o.edgeRound(c.z);
+    if (re < e + 1) return false;
+    // überlappt sie dort die Deckelrippe derselben Stelle, deren Fußpunkt und Richtung an der Außenkontur: beide liegen dann in einer Spur (gekippt bleibt die
+    // Wandnormale: auf sie dreht sich dort auch die Zeile der Rundung)
+    const r = flank.ramps?.cross ?? { start: 0, end: 0, through: false }, flush = [r.flush && r.start > 0, r.flush && r.end > 0], endAt = flush.map(f => f ? Math.PI / 2 : SIDE_END);
+    const mates = [-1, 1].map(sg => o.mate?.(c.z, sg) ?? null), line = mates.find((q, i) => q?.lo.some(lo => lo !== null && lo < endAt[i]))?.line ?? null;
+    const P = line?.P ?? P0, N = (o.normal ? null : line?.N) ?? N0, T = [-N[1], N[0]];
+    const hs = probe(P[0] - (re + 1) * N[0], P[1] - (re + 1) * N[1]);
+    if (!hs) return false;
+    const sides = [-hs.bottom, hs.top].map(ref => { const cu = Math.max(0, ref - re); return { cu, rv: ref - cu }; });   // unten, oben
+    // Rampe „bündig“: über die ganze Rundung bis in die Ebene von Deckel bzw. Boden (unten: Beginn, oben: Ende)
+    const lenOf = sides.map((q, i) => q.cu + endAt[i] * q.rv), lo = -lenOf[0], hi = lenOf[1];
+    // Zylinder: Grenzen als Höhe → Lauflänge (auf der Rundung an der Stelle, an der die Rippe auf halber Höhe die Grenze trifft)
+    const lengthAt = y => { const { cu, rv } = sides[y > 0 ? 1 : 0], a = Math.abs(y); return Math.sign(y) * (a <= cu ? a : cu + rv * Math.asin(Math.min(1, (a - cu) / (rv + (Hs - e) / 2)))); };
+    const cuts = built.filter(b => b.cross === c.id).map(b => ({ a: lengthAt(b.yc - b.rc), b: lengthAt(b.yc + b.rc), fit: b.fit })).sort((p, q) => p.a - q.a);
+    let from = lo;
+    const pieces = [];
+    for (const q of cuts) { pieces.push([from, q.a]); from = q.b; }
+    pieces.push([from, hi]);
+    const across = [-t / 2, 0, t / 2].map(a => [P[0] + a * T[0], P[1] + a * T[1]]), feetAt = rW > 0 ? [-t / 2 - rW, t / 2 + rW].map(a => [P[0] + a * T[0], P[1] + a * T[1]]) : [];
+    for (const m of [1, -1]) for (const piece of pieces) {   // rechts, links
+      const world = (a, d, y) => [m * (P[0] + a * T[0] + d * N[0]), y, P[1] + a * T[1] + d * N[1]];
+      let [p0, p1] = piece;
+      if (p1 - p0 < MIN_RUN) continue;
+      // Rampen an den freien Enden dieses Stücks bzw. durch die Zylinder über die ganze Rippe
+      const [a0, a1] = r.through ? [lo, hi] : [p0, p1];
+      let Ls = a0 <= lo + 1e-9 ? r.start : 0, Le = a1 >= hi - 1e-9 ? r.end : 0;
+      if (Ls + Le > a1 - a0) { const k = (a1 - a0) / (Ls + Le); Ls *= k; Le *= k; }
+      const start = { length: Ls, shape: r.shape }, stop = { length: Le, shape: r.shape };
+      // Abstand zum Ende: entlang der Fläche, bündig quer zu Deckel bzw. Boden (Höhe über der Achse)
+      const yOf = l => { const { cu, rv } = sides[l > 0 ? 1 : 0], a = Math.abs(l); return Math.sign(l) * (a <= cu ? a : cu + rv * Math.sin(Math.min(Math.PI / 2, (a - cu) / rv))); };
+      const heightAt = l => Hs * Math.min(rampAt(start, flush[0] ? yOf(l) + sides[0].cu + sides[0].rv : l - a0, Hs), rampAt(stop, flush[1] ? sides[1].cu + sides[1].rv - yOf(l) : a1 - l, Hs));
+      // Kreisbogen größer als die Rippenhöhe: das freie Ende liegt dort, wo er die Fläche erreicht
+      const trim = (i, ramp, end) => {
+        const { cu, rv } = sides[i], gap = rampGap(ramp, Hs);
+        if (!gap || Math.abs(end) < lenOf[i] - 1e-9) return end;
+        const y = cu + rv - gap, l = !flush[i] ? lenOf[i] - gap : y <= cu ? y : cu + rv * Math.asin((y - cu) / rv);
+        return i ? l : -l;
+      };
+      p0 = trim(0, start, p0);
+      p1 = trim(1, stop, p1);
+      if (p1 - p0 < MIN_RUN) continue;
+      const stations = [], keys = [null, null];
+      let under = 0;
+      // Höhe und Winkel der Rippe auf der Rundung (i: 0 unten, 1 oben) von near bis far
+      const profile = (i, near, far) => {
+        const { cu, rv } = sides[i], sg = i ? 1 : -1, f0 = Math.max(0, (near - cu) / rv), f1 = (far - cu) / rv, free = i ? stop : start;
+        const knick = flush[i] ? flushBreak(rv, Hs, free) : null;
+        const angles = cornerAngles(f0, f1, { rv, H: Hs, root: rW > 0, ramp: flush[i] ? null : free, end: f1, extra: knick === null ? [] : [Math.PI / 2 - knick] });
+        return { hi: f1, angles, height: phi => flush[i] ? flushHeight(Math.PI / 2 - phi, { rv, H: Hs, ramp: free }) : heightAt(sg * (cu + phi * rv)) };
+      };
+      // Überlappung mit der Deckel- (oben) bzw. Bodenrippe: Rundung abgeben, hier nur bis zu ihrem Beginn
+      for (const i of [0, 1]) {
+        const lo2 = mates[i]?.lo[m > 0 ? 0 : 1] ?? null, { cu, rv } = sides[i], near = Math.max(0, i ? p0 : -p1), far = i ? p1 : -p0;
+        if (lo2 === null || Math.abs(far - (i ? trim(1, stop, hi) : -trim(0, start, lo))) > 1e-9 || far <= cu || (far - cu) / rv <= lo2) continue;
+        const key = `${c.z.toFixed(6)}:${i ? 1 : -1}:${m}`, straight = cu - near > MIN_JOIN || (near === 0 && !cuts.length);
+        out.corners.set(key, { from: straight ? 0 : Math.max(0, (near - cu) / rv), key: straight ? key : null, full: Hs, rW, rK, ...profile(i, near, far) });
+        keys[i] = key;
+        if (i) p1 = straight ? cu : p0; else p0 = straight ? -cu : p1;
+      }
+      if (keys[0] === null && keys[1] === null ? p1 - p0 < MIN_RUN : p1 < p0 || (p1 === p0 && cuts.length)) continue;
+      const corner = sg => {   // sg +1 oben, −1 unten; Zeilen von der Wand zum Ende
+        const { cu, rv } = sides[sg > 0 ? 1 : 0], near = Math.max(0, sg > 0 ? p0 : -p1), far = sg > 0 ? p1 : -p0;
+        if (far <= cu + 1e-6) return [];
+        const { angles: phis, height } = profile(sg > 0 ? 1 : 0, near, far);
+        const res = cornerStations((a, d, u) => has([P[0] + a * T[0] + d * N[0], P[1] + a * T[1] + d * N[1]], sg * u), (a, d, u) => world(a, d, sg * u), phis,
+          height, { rv, cu, t, e, rW, rK, dip, normal: o.normal, limit: o.cap ?? Infinity, H: Hs, tip: phis.at(-1) });
+        under += res.embedded;
+        return near <= cu && !stub ? res.stations.slice(1) : res.stations;   // die erste Zeile (φ = 0) stellt das gerade Stück
+      };
+      // gerades Stück zwischen Zylinder und Rundung praktisch ohne Länge: der Körper beginnt mit der Rundung (zwei fast gleiche Zeilen
+      // geben der Stirnfläche keine Richtung)
+      const y0 = Math.max(p0, -sides[0].cu), y1 = Math.min(p1, sides[1].cu), stub = y1 >= y0 && y1 - y0 < MIN_JOIN && keys[0] === null && keys[1] === null;
+      stations.push(...corner(-1).reverse());
+      if (y1 >= y0 && !stub) {
+        const n = Math.max(1, Math.ceil((y1 - y0) / (r.shape !== "linear" && (Ls > 0 || Le > 0) ? ARC_STEP : Y_STEP)));
+        const ys = y1 - y0 < 1e-6 ? [y0] : Array.from({ length: n + 1 }, (_, i) => y0 + (y1 - y0) * i / n);
+        const rows = ys.map(y => {
+          const ws = across.map(p => wallAt(p, N, y) ?? 0), feet = feetAt.map(p => wallAt(p, N, y) ?? ws[1]);
+          const cut = cuts.find(q => Math.abs(q.a - y) < 1e-9 || Math.abs(q.b - y) < 1e-9);
+          return { w: ws[1], bottom: Math.min(...ws, ...feet) - e, top: ws[1] + Math.max(1e-3, heightAt(y)), ...edgesOf(feet, cut?.fit ?? 1, [ws[0], ws[2]]) };
+        });
+        stations.push(...rows.map((row, i) => ({ row, width: t, place: (a, d) => world(a, d, ys[i]) })));
+        under += embedded(ys.map(y => [0, y]), rows, t);
+      }
+      stations.push(...corner(1));
+      const name = `flankCross${c.id}_${pieces.length > 1 ? `${p0.toFixed(0)}_` : ""}${m > 0 ? "R" : "L"}`;
+      if (keys[0] !== null || keys[1] !== null) {
+        const added = stations.length > 1 ? volumeOf(chainBody(stations).triangles) - under : 0;
+        out.links.push({ stations, startKey: keys[0], endKey: keys[1], extra: added, name });
+        continue;
+      }
+      if (stations.length < 2) continue;
+      const { triangles, faces, ruled } = chainBody(stations);
+      out.surfaces.push({ name, section: "wandrippen", oriented: true, rib: true, wallRib: true, flank: true, triangles, faces, ruled });
+      out.volume += volumeOf(triangles);
+      out.overlap += under;
+      out.count++;
+    }
+    return true;
+  };
 
   // ---- Querrippen: lokal [a, d, y] (entlang der Wand, nach außen, Höhe) – affin, die Flächen bleiben eben
   for (const c of flank.cross) {
     if (c.connect.top || c.connect.bottom) continue;   // verbunden: die Deckelrippe läuft als Ring die Seite hinunter (wall-ribs.js)
     const { P, N, T } = frame(c.s), dk = deckAt(P, N, T);
     if (!dk) continue;
+    if (onCorner(c, P, N)) continue;
     const W = wallAt(P, N, 0) ?? 0;
     const across = [-t / 2, 0, t / 2].map(a => [P[0] + a * T[0], P[1] + a * T[1]]);
     const feetAt = rW > 0 ? [-t / 2 - rW, t / 2 + rW].map(a => [P[0] + a * T[0], P[1] + a * T[1]]) : [];
@@ -496,6 +625,49 @@ export function flankRibBodies(flank, probe, wall, o) {
     }
   }
   return out;
+}
+
+/**
+ * Gemeinsames Stück von Längs- und Querrippe an einer Kreuzung über der Wand [mm³]. Gemessen an den gebauten Netzen mit
+ * Säulen entlang der Wandnormalen – Rampen, Kehlen, Kopfrundung und Ringe gelten damit ohne eigene Formel. Unter der Wand zählt die
+ * Einbettung je Platte (embedded).
+ * @param joint   Eintrag aus flankRibBodies().joints
+ * @param along   geschlossene Dreiecksnetze der Längsrippen der Seite, across: die der übrigen Rippen. Je Gruppe die Vereinigung: die beiden
+ *                Hälften eines Rings überlappen sich an der Achshöhe, das zählt wall-ribs.js schon selbst nur einmal
+ */
+export function jointOverlap({ O, N, T, half, ribHalf, wallAt }, along, across) {
+  const local = p => { const d = [p[0] - O[0], p[1] - O[1], p[2] - O[2]]; return [d[0] * T[0] + d[2] * T[2], d[1], d[0] * N[0] + d[2] * N[2]]; };
+  const near = [along, across].map(group => group.map(tris => tris.map(tri => tri.map(local)).filter(tri => [0, 1].every(k => Math.min(...tri.map(p => p[k])) < half && Math.max(...tri.map(p => p[k])) > -half))).filter(list => list.length));
+  if (near.some(group => !group.length)) return 0;
+  // Zellgrenzen auf den Flanken der Rippen; Säule knapp neben der Zellmitte: sie träfe sonst genau auf Netzkanten
+  const cells = [[-half, -ribHalf], [-ribHalf, ribHalf], [ribHalf, half]].flatMap(([lo, hi]) => {
+    const n = Math.ceil((hi - lo) / JOINT_STEP), w = (hi - lo) / n;
+    return Array.from({ length: n }, (_, i) => ({ at: lo + (i + 0.5137) * w, w }));
+  });
+  const hits = (tris, a, y) => {
+    const list = [];
+    for (const [p, q, r] of tris) {
+      const det = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+      if (Math.abs(det) < 1e-12) continue;
+      const u = ((a - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / det, v = ((q[0] - p[0]) * (y - p[1]) - (a - p[0]) * (q[1] - p[1])) / det;
+      if (u >= 0 && v >= 0 && u + v <= 1) list.push(p[2] + u * (q[2] - p[2]) + v * (r[2] - p[2]));
+    }
+    return list.sort((x, z) => x - z);
+  };
+  let sum = 0;
+  for (const a of cells) for (const y of cells) {
+    const spans = near.map(group => group.map(tris => hits(tris, a.at, y.at)).filter(h => h.length > 1));
+    if (spans.some(group => !group.length)) continue;
+    const wall = wallAt(a.at, O[1] + y.at);
+    if (wall === null) continue;
+    const ev = spans.flatMap((group, g) => group.flatMap(h => Array.from({ length: h.length >> 1 }, (_, i) => [Math.max(h[2 * i], wall), h[2 * i + 1]])
+      .filter(([lo, hi]) => hi > lo).flatMap(([lo, hi]) => [[lo, 1, g], [hi, -1, g]])));
+    ev.sort((p, q) => p[0] - q[0]);
+    const count = [0, 0];
+    let last = 0;
+    for (const [d, step, g] of ev) { if (count[0] && count[1]) sum += (d - last) * a.w * y.w; count[g] += step; last = d; }
+  }
+  return sum;
 }
 
 /** Umrisse in der Draufsicht (h = 0): Querrippen als Rechteck an der Wand, Längsrippen als Band entlang der Kontur, beide Seiten. */

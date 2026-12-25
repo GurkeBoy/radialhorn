@@ -37,6 +37,7 @@ import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { shellPlan } from "./morph.js";
 import { createSurfaces } from "./flaeche.js";
+import { ROUGH_EPS } from "./wandrippen-rampen.js";
 
 /** Freie Enden der Querrippen so weit unter dem Deckel [mm] (wie flank-ribs.js: END_GAP). */
 export const END_GAP = 0.3;
@@ -107,7 +108,7 @@ export function flankGeometry(d) {
     const foot = [];
     for (const a of [-t / 2, t / 2]) for (const dd of [0, -e]) foot.push(sp.hOut(sp.wOf(P[0] + a * T[0] + dd * N[0], P[1] + a * T[1] + dd * N[1])));
     const yTop = Math.min(Yc, ...foot) - END_GAP, Ro = Math.min(fl.corner ?? 0, Hs);
-    return { id: c.id, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, connect: !!(c.connect?.top || c.connect?.bottom) };
+    return { id: c.id, z: c.z, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, connect: !!(c.connect?.top || c.connect?.bottom) };
   });
   // Zylinder an Kreuzungen (wie flank-ribs.js): Achse entlang N durch die Kreuzung auf Höhe yc = f·Y; entfällt, wenn er über den Deckel
   // reichte; von der Wand (tiefste Stelle unter dem Kreis, die Wand ist gekrümmt) − e bis h außen; Bohrung von außen bis h − Tiefe, höchstens
@@ -296,9 +297,10 @@ export function rampCurve(shape, L, H) {
 
 /**
  * Seitenrippen als Körper (rechte Seite; die linke spiegelt der Aufrufer an x = 0).
+ * @param round  Querrippen auf der gerundeten Außenkante (wandrippen-rundung.js: roundSides)
  * @returns {{ solids: TopoDS_Shape[], log }}
  */
-export function flankRibSolids(kit, d) {
+export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   const { oc, pnt, segment, arcEdge, faceOfAny, fitForm } = kit;
   const F = createSurfaces(kit), G = flankGeometry(d), { Hs, t, e, frame, Y } = G;
   const log = { laengs: G.long.length, quer: G.cross.length, anpassung: 0, gitter: [] };
@@ -394,6 +396,7 @@ export function flankRibSolids(kit, d) {
 
   // ── Querrippen: Profil in der Ebene (d nach außen = X, Höhe = Z) bei Y = −t/2, entlang Y um t ausgezogen, dann an die Stelle gesetzt ──
   for (const c of G.cross) {
+    if (round.skip.has(c.id)) continue;   // auf der Rundung: unten
     if (c.connect) continue;   // verbunden: der Ring ersetzt die Querrippe (ringSolids)
     const { Ro, cy, yTop } = c, x0 = -e;
     const arcX = y => Hs - Ro + Math.sqrt(Math.max(0, Ro * Ro - (y - cy) ** 2));
@@ -415,6 +418,17 @@ export function flankRibSolids(kit, d) {
       new oc.gp_Ax3(new oc.gp_Pnt(c.P[0], 0, c.P[1]), new oc.gp_Dir(0, 1, 0), new oc.gp_Dir(c.N[0], 0, c.N[1])));
     solids.push(new oc.BRepBuilderAPI_Transform(plate, tr, true, false).Shape());
   }
+  // ── Querrippen über die gerundete Außenkante: Flächen über Lauf und Querlage aus der Formel, Stirn quer als Regelfläche ──
+  for (const X of round.own) {
+    const { secs, half, depth, foot } = X, top = (m, w, q) => { const f = foot(secs[m], w, q); return f.P.map((v, k) => v + f.h * f.N[k]); }, low = (m, w, q) => { const f = foot(secs[m], w, q); return f.P.map((v, k) => v - depth * f.N[k]); };
+    const mix = (a, b, v) => a.map((x, k) => x + (b[k] - x) * v), rows = [
+      (m, w, v) => top(m, w, half - 2 * half * v), (m, w, v) => mix(top(m, w, -half), low(m, w, -half), v),
+      (m, w, v) => low(m, w, -half + 2 * half * v), (m, w, v) => mix(low(m, w, half), top(m, w, half), v)];
+    const fit = F.fitPatches(rows.map(f => secs.map((_, m) => (w, v) => f(m, w, v))), secs.map(() => [0, 0.25, 0.5, 0.75, 1]), [[0, 0.25, 0.5, 0.75, 1], [0, 1], [0, 0.5, 1], [0, 1]], X.rough ? ROUGH_EPS : EPS_FORM / 2);
+    log.anpassung = Math.max(log.anpassung, fit.maxDev);
+    const cap = (m, u) => F.ruledFace(oc.TopoDS.Edge(F.isoEdgeU(fit.surfaces[2][m], u).Reversed()), F.isoEdgeU(fit.surfaces[0][m], u));
+    solids.push(F.solidOf([...fit.surfaces.flat().map(F.faceOfSurface), cap(0, 0), cap(secs.length - 1, 1)]));
+  }
   log.querOben = G.cross.map(c => +c.yTop.toFixed(3));
   // ── Zylinder: entlang N von bottom bis top; die Rippen laufen durch (das Netz endet sie in der Zylinderwand – vereint gleich), die Bohrung
   // zieht der Aufrufer nach dem Vereinen ab (bores) ──
@@ -425,5 +439,7 @@ export function flankRibSolids(kit, d) {
     if (b.r > 0) bores.push(new oc.BRepPrimAPI_MakeCylinder(along(b, b.bore), b.r, b.top + 1 - b.bore).Shape());
   }
   log.zylinder = G.bosses.length;
-  return { solids, bores, log };
+  // Bohrungen als Maße (beide Seiten): Punkt O auf der Achse, Richtung A, Radius, von–bis entlang A
+  const holes = G.bosses.filter(b => b.r > 0).flatMap(b => [1, -1].map(m => ({ O: [m * b.P[0], b.yc, b.P[1]], A: [m * b.N[0], 0, b.N[1]], r: b.r, from: b.bore, to: b.top + 1 })));
+  return { solids, bores, holes, log };
 }

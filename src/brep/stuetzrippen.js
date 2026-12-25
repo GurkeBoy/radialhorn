@@ -7,8 +7,9 @@
  * Flanschrand, endet die Rippe tiefer, an der ersten Höhe, wo sie das tut (wie die App, dort in 24 Stufen, hier stufenlos).
  *
  * Gebaut wird nicht das Dreieck bis zur Wand, sondern ein Vieleck bis zur Achse (1 mm in die Platte hinein): die Schräge läuft über T
- * hinaus um die Wandstärke nach innen weiter, von dort waagerecht zur Achse; um die Rippendicke ausgedehnt, davon der Luftkanal
- * abgezogen, dann mit dem Körper vereint. Wo die Rippe an die Wand stößt, legt so das Vereinen fest – exakt an der gekrümmten Außenwand,
+ * hinaus bis in die Wand nach innen weiter (höchstens um die Wandstärke), von dort waagerecht zur Achse; um die Rippendicke ausgedehnt, davon eine Öffnung
+ * abgezogen, die in der Wand liegt (openingTools; bis 2026-12-25 der Luftkanal – die Rippen zeichneten dort ihre Umrisse in Kanalwand und
+ * Lamellen), dann mit dem Körper vereint. Wo die Rippe an die Wand stößt, legt so das Vereinen fest – exakt an der gekrümmten Außenwand,
  * auch seitlich, wo die Wand an gerundeten Ecken zurückweicht (dort um weniger als die halbe Rippendicke, solange die Ecke nicht spitzer
  * als 90° ist; die Wandstärke ist mehr). Einbettung, seitliche Wandmessung und Überlapp der App entfallen. Innerhalb der Außenwand liegt
  * unterhalb der Spitze und bis zur Höhe des Vielecks nur Wand oder Luft, solange die Wand mit der Höhe nach außen läuft (alle Bauformen).
@@ -21,7 +22,7 @@
  *
  * Koordinaten wie die App: [x, h, z], OpenCascade (X, Y, Z) = (x, h, z).
  */
-import { flangeRim } from "./flansch.js";
+import { flangeRim, openingTools } from "./flansch.js";
 import { RIB_TOP_MARGIN, RIB_EMBED_PLATE, taperOf } from "../flange-ribs.js";
 
 const SCAN = 24;   // Höhenstufen für die Suche nach der ersten Höhe, an der die Wand dem Rand zu nahe kommt (danach Bisektion)
@@ -74,7 +75,7 @@ export function wallSections(kit, body, phis, zMax, far) {
  * Boden zb in der Platte, Dicke w und Verjüngung (taper: Dicke a·ρ + b·z + c, oder null).
  * @param shell  Schale ohne Flansch (Außenwand ab z = 0)
  * @param fl     aufgelöster Flansch (flangeLayout) mit ribs
- * @param wall   Wandstärke: so weit läuft die Schräge über die Spitze hinaus nach innen
+ * @param wall   Wandstärke: höchstens so weit läuft die Schräge über die Spitze hinaus nach innen
  */
 export function ribPlan(kit, shell, fl, wall) {
   const { ribs, holes, thickness: th } = fl, w = ribs.thickness, count = holes.count;
@@ -83,7 +84,7 @@ export function ribPlan(kit, shell, fl, wall) {
   const endOf = v => v == null ? w : Math.max(0, Math.min(w, v));
   const wRim = endOf(ribs.end?.rim), wTip = endOf(ribs.end?.tip), tapered = Math.min(wRim, wTip) < w - 1e-9;
   const phis = Array.from({ length: count }, (_, i) => (holes.angle + 360 * (i + 0.5) / count) * Math.PI / 180);
-  const reaches = wallSections(kit, shell, phis, th + ribs.length + 1, far), out = [];
+  const reaches = wallSections(kit, shell, phis, th + ribs.length + wall + 1, far), out = [];
   for (let i = 0; i < count; i++) {
     const phi = phis[i], reach = reaches[i];
     const r0 = reach(th);
@@ -101,8 +102,15 @@ export function ribPlan(kit, shell, fl, wall) {
       lo = z;
     }
     const T = [reach(zT), zT], E = [rEnd, th], R = [r0, th];
-    // um die Wandstärke entlang der Schräge über T hinaus (waagerechter Anteil)
-    const inner = Math.max(0, T[0] - wall * (E[0] - T[0]) / Math.hypot(E[0] - T[0], T[1] - E[1]));
+    // Schräge über T hinaus, bis sie waagerecht drei Viertel der Wandstärke unter der Außenwand liegt (tiefer als die Öffnung, openingTools:
+    // was darüber hinausginge, fiele ohnehin weg), höchstens um die Wandstärke. Immer um die ganze Wandstärke reichte sie bei fast
+    // achsparalleler Schräge (Länge 200) 20 mm weiter, bis dorthin, wo der Mund die Schale öffnet (2026-12-25)
+    const len = Math.hypot(E[0] - T[0], T[1] - E[1]), rhoAlong = q => T[0] - q * (E[0] - T[0]) / len;
+    const shallow = q => { const r = reach(T[1] + q * (T[1] - E[1]) / len); return r !== null && r - rhoAlong(q) < 0.75 * wall; };
+    let q0 = 0, q1 = wall;
+    if (shallow(wall)) q0 = wall;
+    else for (let j = 0; j < 40; j++) { const m = (q0 + q1) / 2; if (shallow(m)) q0 = m; else q1 = m; }
+    const inner = Math.max(0, rhoAlong(q0));
     out.push({ phi, E, T, R, zb, w, inner, taper: tapered ? taperOf(R, E, T, w, wRim, wTip) : null });
   }
   return out;
@@ -121,7 +129,7 @@ function planar(kit, pts) {
   return new oc.BRepBuilderAPI_MakeFace(w.Wire(), true).Face();
 }
 
-/** Körper einer Rippe vor dem Abzug der Luft: Vieleck bis zur Achse, um die Dicke ausgedehnt (mit Verjüngung beschnitten). */
+/** Körper einer Rippe vor dem Abzug der Öffnung: Vieleck bis zur Achse, um die Dicke ausgedehnt (mit Verjüngung beschnitten). */
 export function ribSolid(kit, rib) {
   const { oc } = kit, { phi, E, zb, w } = rib, v = [-Math.sin(phi), Math.cos(phi), 0];
   const zIn = slopeAt(rib, rib.inner), poly = [[0, zb], [E[0], zb], E, [rib.inner, zIn], ...rib.inner > 0 ? [[0, zIn]] : []];
@@ -138,8 +146,13 @@ export function ribSolid(kit, rib) {
   return solid;
 }
 
-/** Rippen an den Körper: je Rippe Luft abziehen, dann vereinen. */
-export function withFlangeRibs(kit, body, air, plan) {
-  for (const rib of plan) body = kit.fuse(body, kit.cut(ribSolid(kit, rib), air));
+/** Rippen an den Körper: je Rippe die Öffnung in der Wand (Schale ohne Flansch, Wandstärke wall) abziehen, dann vereinen. */
+export function withFlangeRibs(kit, body, shell, wall, plan) {
+  if (!plan.length) return body;
+  const top = Math.max(...plan.map(rib => slopeAt(rib, rib.inner)));
+  // Richtungen, die eine Rippe überdeckt: am weitesten offen am Fuß (dort liegt die Wand der Achse am nächsten)
+  const at = plan.flatMap(({ phi, R, w }) => Array.from({ length: 17 }, (_, i) => { const f = phi + (i / 8 - 1) * Math.atan2(w / 2, R[0] - wall); return Math.atan2(Math.sin(f), Math.cos(f)); }));
+  const tools = openingTools(kit, shell, Math.min(...plan.map(rib => rib.zb)), top, wall, 10 * (plan[0].E[0] + top), at);
+  for (const rib of plan) body = kit.fuse(body, tools.reduce(kit.cut, ribSolid(kit, rib)));
   return body;
 }

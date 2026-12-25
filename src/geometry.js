@@ -56,14 +56,14 @@ export const GEOMETRY_KEYS = [
   "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "ribsOn", "ribThickness", "ribLength", "ribTaperOn", "ribEndRim", "ribEndTip", "ribHeadR", "ribRootR", "roundOn", "roundR", "edgeOn", "edgeR",
   "vanesOn", "vaneCount", "vaneThickness", "vaneStartMode", "vaneStart", "vaneEndMode", "vaneEnd", "vaneTipStart", "vaneTipEnd", "vaneTipLength",
   "vaneStagger", "vaneStages", "vaneStagesAuto", "vaneStageMode", "vaneStageChannel", "vaneStageZ1", "vaneStageZ2", "vaneStageZ3",
-  "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCapOn", "wallRibCap", "wallRibNormal", "wallRibBossNormal",
+  "wallRibsOn", "wallRibSide", "wallRibThickness", "wallRibHeight", "wallRibLongRampStartOn", "wallRibLongRampStart", "wallRibLongRampEndOn", "wallRibLongRampEnd", "wallRibCrossRampStartOn", "wallRibCrossRampStart", "wallRibCrossRampEndOn", "wallRibCrossRampEnd", "wallRibLongRampThrough", "wallRibCrossRampThrough", "wallRibCrossRampFlush", "wallRibCapOn", "wallRibCap", "wallRibNormal", "wallRibBossNormal",
   "wallRibLongOn", "wallRibLongCount", "wallRibLongStartMode", "wallRibLongStart", "wallRibLongEndMode", "wallRibLongEnd",
   "wallRibSplitOn", "wallRibSplitZ", "wallRibSplitInto", "wallRibSplitLength",
   "wallRibCrossBossOn", "wallRibCrossBossAll", "wallRibCrossBossIds", "wallRibCrossBossD", "wallRibCrossBossH", "wallRibCrossBoreD", "wallRibCrossBoreDepth",
   "wallRibCrossOn", "wallRibCrossCount", "wallRibCrossFrom", "wallRibCrossTo", "wallRibCrossSpan", "wallRibNodes", "wallRibMantleLong", "wallRibRingMode",
   "wallRibFlankHeight", "wallRibFlankLongOn", "wallRibFlankLongCount", "wallRibFlankLongStartMode", "wallRibFlankLongStart", "wallRibFlankLongEndMode", "wallRibFlankLongEnd", "wallRibFlankCrossOn", "wallRibFlankCrossMode", "wallRibFlankCrossCount", "wallRibFlankCrossFrom", "wallRibFlankCrossTo", "wallRibConnectOn", "wallRibCornerR",
   "wallRibLongHeadR", "wallRibLongRootR", "wallRibCrossEdgesLikeLong", "wallRibCrossHeadR", "wallRibCrossRootR", "wallRibFlankEdgesLikeLong", "wallRibFlankHeadR", "wallRibFlankRootR",
-  "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape",
+  "wallRibFlankLongRampStartOn", "wallRibFlankLongRampStart", "wallRibFlankLongRampEndOn", "wallRibFlankLongRampEnd", "wallRibFlankLongRampThrough", "wallRibFlankCrossRampStartOn", "wallRibFlankCrossRampStart", "wallRibFlankCrossRampEndOn", "wallRibFlankCrossRampEnd", "wallRibFlankCrossRampThrough", "wallRibFlankCrossRampFlush", "wallRibFlankBossOn", "wallRibFlankBossAll", "wallRibFlankBossIds", "wallRibFlankBossD", "wallRibFlankBossH", "wallRibFlankBoreD", "wallRibFlankBoreDepth", "wallRibLongRampShape", "wallRibCrossRampShape", "wallRibFlankLongRampShape", "wallRibFlankCrossRampShape",
   "mouthFlangeOn", "mouthFlangeT", "mouthFlangeW", "mouthFlangeR", "mouthHoleMode", "mouthHolesX", "mouthHolesY", "mouthHoles", "mouthHoleAngle", "mouthHoleD", "mouthHoleEdge", "mouthSinkOn", "mouthSinkD",
 ];
 
@@ -91,7 +91,7 @@ const flangeSpec = (p, fallback) => ({
 export const wallRibSpec = (p, wall) => ({
   side: p.wallRibSide, thickness: p.wallRibThickness, height: p.wallRibHeight, ramps: {
     long: { start: p.wallRibLongRampStartOn ? p.wallRibLongRampStart : 0, end: p.wallRibLongRampEndOn ? p.wallRibLongRampEnd : 0, through: p.wallRibLongRampThrough, shape: p.wallRibLongRampShape },
-    cross: { start: p.wallRibCrossRampStartOn ? p.wallRibCrossRampStart : 0, end: p.wallRibCrossRampEndOn ? p.wallRibCrossRampEnd : 0, through: p.wallRibCrossRampThrough, shape: p.wallRibCrossRampShape },
+    cross: { start: p.wallRibCrossRampStartOn ? p.wallRibCrossRampStart : 0, end: p.wallRibCrossRampEndOn ? p.wallRibCrossRampEnd : 0, through: p.wallRibCrossRampThrough, flush: p.wallRibCrossRampFlush, shape: p.wallRibCrossRampShape },
   },
   cap: p.wallRibCapOn ? p.wallRibCap ?? p.hMouth / 2 + wall : null,
   normal: !!p.wallRibNormal, bossNormal: !!p.wallRibBossNormal,
@@ -117,7 +117,7 @@ export const wallRibSpec = (p, wall) => ({
   flank: p.wallRibFlankLongOn || p.wallRibFlankCrossOn || p.wallRibConnectOn ? {
     height: p.wallRibFlankHeight, corner: p.wallRibCornerR, connect: p.wallRibConnectOn, ramps: {
       long: { start: p.wallRibFlankLongRampStartOn ? p.wallRibFlankLongRampStart : 0, end: p.wallRibFlankLongRampEndOn ? p.wallRibFlankLongRampEnd : 0, through: p.wallRibFlankLongRampThrough, shape: p.wallRibFlankLongRampShape },
-      cross: { start: p.wallRibFlankCrossRampStartOn ? p.wallRibFlankCrossRampStart : 0, end: p.wallRibFlankCrossRampEndOn ? p.wallRibFlankCrossRampEnd : 0, through: p.wallRibFlankCrossRampThrough, shape: p.wallRibFlankCrossRampShape },
+      cross: { start: p.wallRibFlankCrossRampStartOn ? p.wallRibFlankCrossRampStart : 0, end: p.wallRibFlankCrossRampEndOn ? p.wallRibFlankCrossRampEnd : 0, through: p.wallRibFlankCrossRampThrough, flush: p.wallRibFlankCrossRampFlush, shape: p.wallRibFlankCrossRampShape },
     },
     bosses: p.wallRibFlankBossOn ? {
       all: p.wallRibFlankBossAll, ids: p.wallRibFlankBossIds ?? [],

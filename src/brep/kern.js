@@ -72,7 +72,9 @@ export function createKit(oc) {
   const cut = (a, b) => run(new oc.BRepAlgoAPI_Cut(a, b, P));
   const common = (a, b) => run(new oc.BRepAlgoAPI_Common(a, b, P));
   const fuse = (a, b) => run(new oc.BRepAlgoAPI_Fuse(a, b, P));
-  /** Körper a mit vielen Werkzeugen in EINER Operation vereinen (die Werkzeuge dürfen sich gegenseitig durchdringen). Je Einzelvereinigung
+  /** Körper a mit vielen Werkzeugen in EINER Operation vereinen (statt nacheinander). Die Werkzeuge dürfen sich nicht
+   *  gegenseitig durchdringen: mit Längsrippe, Querrippen und Zylindern der Seite zugleich blieben von 51 776 mm³ still 7037 übrig, Ergebnis
+   *  gültig (gemessen 2026-12-24) – erst untereinander vereinen, danach mit missing prüfen. Je Einzelvereinigung
    *  wuchs der wasm-Speicher um die Datenstruktur des ganzen Horns (Ring mit drei Seitenlängsrippen und Zylindern: 42 Schritte, bis an die
    *  Grenze von 4,3 GB, gemessen 2026-12-20). */
   const fuseMany = (a, tools) => {
@@ -103,6 +105,27 @@ export function createKit(oc) {
     op.SetArguments(args); op.SetTools(tools); op.SetNonDestructive(true); op.Build(new oc.Message_ProgressRange());
     if (!op.IsDone()) { op.delete(); throw new Error("Kontrollschnitt gescheitert"); }
     return parts(run(op), "TopAbs_SOLID");
+  }
+  /**
+   * Körper untereinander vereinen: je zusammenhängender Gruppe ein Körper. Getrennte Gruppen bleiben getrennt – als ein Verbund (Compound)
+   * weiter vereint, fehlten danach Stücke (gemessen 2026-12-24, drei Seitenlängsrippen mit Querrippen). Verlorenes wirft.
+   */
+  function fuseConnected(solids) {
+    let groups = [];
+    for (const so of solids) {
+      let cur = { shape: so, members: [so] };
+      const rest = [];
+      for (const g of groups) {
+        const f = parts(fuse(cur.shape, g.shape), "TopAbs_SOLID");
+        if (f.length === 1) cur = { shape: f[0], members: [...cur.members, ...g.members] }; else rest.push(g);
+      }
+      groups = [...rest, cur];
+    }
+    for (const g of groups) if (g.members.length > 1) {
+      const lost = g.members.map(m => missing(m, g.shape).length);
+      if (lost.some(n => n > 0)) throw new Error(`Vereinen: Stücke gehen verloren (${lost.join(", ")})`);
+    }
+    return groups.map(g => g.shape);
   }
   /**
    * Gerade Kanten aus den eigenen Eckpunkten neu: eine Kante aus einem Boolean erbt die Gerade des Werkzeugs samt Ursprung (bei den
@@ -151,6 +174,29 @@ export function createKit(oc) {
     const props = new oc.GProp_GProps();
     oc.BRepGProp.SurfaceProperties(shape, props, 1e-7, false);
     return props.Mass();
+  }
+  function lengthOf(shape) {
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.LinearProperties(shape, props, false, false);
+    return props.Mass();
+  }
+  /**
+   * Splitter: schmalste Fläche (mittlere Breite 2 · Fläche / Umfang) und kürzeste Kante [mm] mit Ort (Schwerpunkt, x, h, z). Schmaler als ein
+   * üblicher Verrundungsradius heißt: in CAD an dieser Stelle nicht zu verrunden.
+   */
+  function slivers(shape) {
+    const place = f => { const p = new oc.GProp_GProps(); f(p); const c = p.CentreOfMass(); return [c.X(), c.Y(), c.Z()].map(v => v.toFixed(1)).join(", "); };
+    const r = { breite: Infinity, breiteOrt: "", kante: Infinity, kanteOrt: "" };
+    for (const f of parts(shape, "TopAbs_FACE")) {
+      const b = 2 * areaOf(f) / lengthOf(f);
+      if (b < r.breite) Object.assign(r, { breite: b, breiteOrt: place(p => oc.BRepGProp.SurfaceProperties(f, p, 1e-7, false)) });
+    }
+    for (const e of parts(shape, "TopAbs_EDGE")) {
+      if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(e))) continue;
+      const l = lengthOf(e);
+      if (l < r.kante) Object.assign(r, { kante: l, kanteOrt: place(p => oc.BRepGProp.LinearProperties(e, p, false, false)) });
+    }
+    return r;
   }
   function report(shape) {
     const types = {};
@@ -211,6 +257,19 @@ export function createKit(oc) {
     }
     return { triangles, flat };
   }
+  /** Genauer Abstand eines Punkts zur Oberfläche eines Körpers (auch von innen): p → mm. */
+  function distToFaces(shape) {
+    const builder = new oc.TopoDS_Builder(), comp = new oc.TopoDS_Compound();
+    builder.MakeCompound(comp);
+    for (const f of parts(shape, "TopAbs_FACE")) builder.Add(comp, f);
+    return p => {
+      const op = new oc.BRepExtrema_DistShapeShape(new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt(...p)).Vertex(), comp);
+      if (!op.IsDone()) throw new Error("Abstand zur Oberfläche gescheitert");
+      const v = op.Value();
+      op.delete();
+      return v;
+    };
+  }
   /** Umkehrung von toCad: CAD → App-Koordinaten (Prüfung am zurückgelesenen STEP). */
   function fromCad(shape) {
     const rot = (axis, ang) => { const t = new oc.gp_Trsf(); t.SetRotation(new oc.gp_Ax1(new oc.gp_Pnt(0, 0, 0), axis), ang); return t; };
@@ -260,7 +319,8 @@ export function createKit(oc) {
   function fitForm(form, a, b, eps = EPS_FORM, ends = {}) {
     const dirAt = u => { const d = form.D(u), l = Math.hypot(d[0], d[1]); return [d[0] / l, d[1] / l]; };
     const dense = Array.from({ length: 4001 }, (_, j) => a + (b - a) * j / 4000);
-    let knots = [0, 0.25, 0.5, 0.75, 1].map(f => a + (b - a) * f);
+    let knots = [...[0, 0.25, 0.5, 0.75, 1].map(f => a + (b - a) * f), ...(ends.knots ?? [])].sort((p, q) => p - q);
+    knots = knots.filter((u, k) => k === 0 || u - knots[k - 1] > 1e-9 * (b - a));
     for (let it = 0; it < 30; it++) {
       const n = knots.length - 1;
       const pts = knots.map((u, k) => k === 0 && ends.p0 ? ends.p0 : k === n && ends.p1 ? ends.p1 : form.P(u));
@@ -461,8 +521,8 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, missing, parts, revolve,
-    volumeOf, sameVolume, areaOf, report, meshTriangles, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
+    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, missing, parts, revolve,
+    volumeOf, sameVolume, areaOf, slivers, report, meshTriangles, distToFaces, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };
 }

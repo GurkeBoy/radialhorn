@@ -18,6 +18,7 @@ export function MmSlider({ label, value, lo, hi, onChange }) {
  * mit Form (linear, Kreisbogen, Viertelellipse) für beide Enden.
  */
 export function Ramps({ kind, v, set, max, hasBosses, t }) {
+  const rounded = v.morphOn || v.mouthRoundOn;   // gerundete Außenkante: runder Throat oder Mundecken
   const key = end => `wallRib${kind}Ramp${end}`;
   const any = v[key("Start") + "On"] || v[key("End") + "On"], shape = v[key("Shape")];
   return <>
@@ -33,6 +34,8 @@ export function Ramps({ kind, v, set, max, hasBosses, t }) {
     </Group>}
     {any && hasBosses &&
       <Toggle label={t("wallRibs.rampThrough")} checked={v[key("Through")]} onChange={set[key("Through")]} info={t("wallRibs.rampThroughInfo")} />}
+    {any && rounded && key("Flush") in v &&
+      <Toggle label={t(`wallRibs.rampFlush${kind}`)} checked={v[key("Flush")]} onChange={set[key("Flush")]} info={t("wallRibs.rampFlushInfo")} />}
   </>;
 }
 
@@ -116,11 +119,13 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
         <MmSlider label={t(v.wallRibCrossCount > 1 ? "wallRibs.crossFrom" : "wallRibs.crossAt")} value={v.wallRibCrossFrom} lo={0} hi={zMouth} onChange={set.wallRibCrossFrom} />
         {v.wallRibCrossCount > 1 && <MmSlider label={t("wallRibs.crossTo")} value={v.wallRibCrossTo} lo={0} hi={zMouth} onChange={set.wallRibCrossTo} />}
         <SegmentedButtons options={WALL_RIB_CROSS_SPANS} labels={{ wall: t("wallRibs.span.wall"), ribs: t("wallRibs.span.ribs") }} value={v.wallRibCrossSpan} onChange={set.wallRibCrossSpan} />
+        <Toggle label={t("wallRibs.connect")} checked={v.wallRibConnectOn} onChange={set.wallRibConnectOn} info={t("wallRibs.connectInfo")} />
+        {v.wallRibConnectOn && v.wallRibCrossSpan !== "wall" && <Note>{t("wallRibs.connectNeedsWall")}</Note>}
         <Ramps kind="Cross" v={v} set={set} max={rampMax} hasBosses={hasBosses} t={t} />
         <Edges kind="Cross" v={v} set={set} t={t} />
       </Group>
 
-      {/* 3. Seitenwände (Quer verbinden VOR den seitlichen Kreuzungs-Zylindern) */}
+      {/* 3. Seitenwände */}
       <Group title={t("wallRibs.flank")} info={t("wallRibs.flankInfo")}>
         <Slider label={t("wallRibs.flankHeight")} value={v.wallRibFlankHeight} min={1} max={80} step={0.5} unit="mm" onChange={set.wallRibFlankHeight} />
         <Toggle label={t("wallRibs.flankLong")} checked={v.wallRibFlankLongOn} onChange={set.wallRibFlankLongOn} />
@@ -142,10 +147,6 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
           </>}
           {v.wallRibFlankCrossMode === "deck" && !v.wallRibCrossOn && <Note>{t("wallRibs.flankNoDeckCross")}</Note>}
           <Ramps kind="FlankCross" v={v} set={set} max={Math.max(50, Math.ceil(capAuto * 2))} hasBosses={hasFlankBosses} t={t} />
-        </>}
-        {v.wallRibCrossOn && <>
-          <Toggle label={t("wallRibs.connect")} checked={v.wallRibConnectOn} onChange={set.wallRibConnectOn} info={t("wallRibs.connectInfo")} />
-          {v.wallRibConnectOn && v.wallRibCrossSpan !== "wall" && <Note>{t("wallRibs.connectNeedsWall")}</Note>}
         </>}
         {v.wallRibFlankLongOn && (v.wallRibFlankCrossOn || (v.wallRibConnectOn && v.wallRibCrossOn && v.wallRibCrossSpan === "wall")) && <>
           <Toggle label={t("wallRibs.flankBossOn")} checked={v.wallRibFlankBossOn} onChange={set.wallRibFlankBossOn} info={t("wallRibs.flankBossInfo")} />

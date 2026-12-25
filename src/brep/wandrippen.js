@@ -6,7 +6,7 @@
  * (fitForm, EPS_FORM), Enden gerade quer; Enden auf dem Rand des Deckels (rib.rim) um RIM_EXT über den Rand verlängert, der Umriss der
  * Draufsicht schneidet dort quer. Teilungen (Stamm mit Ästen) als ein konstruierter Umriss (forkFace), nicht vereint.
  * - Senkrecht: Rippen = Körper unter der um H gehobenen Außenfläche der Schale (morph.js, ribTop) ∩ Prisma über dem vereinten Grundriss; mit
- *   Rampen der Höhenkörper außen um H nach oben (ab h = 0) über dem auf die Draufsicht außen beschnittenen Grundriss.
+ *   Rampen der Höhenkörper außen um H nach oben (von der halben Wandstärke darunter) über dem auf die Draufsicht außen beschnittenen Grundriss.
  * - Gekippt (senkrecht zur Wand, wallRibNormal): Schicht von −δ (δ = Wand/2, in der Wand) bis +H über der Außenfläche (Seitenriss-Versatz,
  *   radial.js: Höhenkörper) ∩ Werkzeug. Werkzeug je Schleife des Grundriss-Umrisses: jede Umrisskante (Fußlinie) auf die Bezugsfläche
  *   gehoben und entlang ihrer Normalen ausgezogen; Löcher (Felder zwischen sich kreuzenden Rippen) abgezogen. Bezugsfläche = Außenfläche,
@@ -27,6 +27,7 @@ import { createSurfaces } from "./flaeche.js";
 import { flankRibsCovered, flankGeometry, flankRibSolids, ringGeometry } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
+import { roundEnds, roundSides } from "./wandrippen-rundung.js";
 import { step } from "./fortschritt.js";
 import { shellPlan, roundingTouched } from "./morph.js";
 
@@ -51,25 +52,35 @@ export function wallRibsCovered(d) {
   return !(d.morph?.r > 0) || roundThroatCovered(d);
 }
 
+/** Rippen, die die Rundung berühren: rib → bool. */
+function onRounding(d, G, touched) {
+  const N = 400, half = d.wallRibs.thickness / 2;
+  return rib => { const c = G.curveOf(rib, false); return Array.from({ length: N + 1 }, (_, i) => c.P(c.a + (c.b - c.a) * i / N)).some(([x, z]) => touched(x, z, half)); };
+}
+
 /**
- * Wandrippen mit rundem Throat: senkrechte Rippen auf Deckel/Boden überall (ihre Oberkante folgt der Rundung der Außenkanten, deck.ribTop);
- * alles, was die Lage aus der Formel der ungerundeten Außenfläche nimmt (gekippte Rippen, Rampen, Zylinder, Seitenrippen), nur neben der
- * Rundung, wo beide gleich sind. Auch mit Bauhöhe nicht auf der Rundung: OpenCascade verlor beim Vereinen das Stück über dem Deckel (offen,
+ * Wandrippen mit rundem Throat: freie Enden der Querrippen auf der Rundung der Außenkanten (wandrippen-rundung.js), übrige senkrechte Rippen
+ * auch über ihr (deck.ribTop); alles, was die Lage aus der Formel der ungerundeten Außenfläche nimmt
+ * (Rampen, Zylinder, Seitenrippen), nur neben der Rundung, wo beide gleich sind. Auch mit Bauhöhe nicht auf der Rundung: OpenCascade verlor beim Vereinen das Stück über dem Deckel (offen,
  * entscheidungen.md 2026-12-23).
  */
 function roundThroatCovered(d) {
-  const w = d.wallRibs, half = w.thickness / 2, N = 400;
+  const w = d.wallRibs, half = w.thickness / 2;
   let sp, touched, G;
   try { sp = shellPlan(d); touched = roundingTouched(sp); G = deckGeometry(d); } catch { return false; }
-  const ribOn = rib => { const c = G.curveOf(rib, false); return Array.from({ length: N + 1 }, (_, i) => c.P(c.a + (c.b - c.a) * i / N)).some(([x, z]) => touched(x, z, half)); };
-  if ((w.normal || w.cap !== null || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) && w.ribs.some(ribOn)) return false;
+  const ribOn = onRounding(d, G, touched);
+  // freie Enden der Querrippen auf der Rundung aus deren Formel (wandrippen-rundung.js); was sie nicht abdeckt, wirft
+  let ends, sides;
+  try { const rounds = roundEnds(d, G); ends = new Set(rounds.map(X => X.rib)); sides = roundSides(d, G, rounds).skip; } catch { return false; }
+  if (ends.size && w.cap !== null) return false;
+  if ((w.normal || w.cap !== null || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) && w.ribs.some(r => !ends.has(r) && ribOn(r))) return false;
   // gekippt wandert der Zylinder mit der Höhe (höchstens um die Rippenhöhe)
   if (w.bosses.some(b => touched(...b.center, b.d / 2 + (w.normal ? w.height : 0)))) return false;
   if (!w.flank) return true;
   // Seitenwände: im Übergang endet die ebene Seite r unter dem Deckel; dort nur Längsrippen auf halber Hornhöhe
   const F = flankGeometry(d), { tauL } = sp.mo, sEnd = tau => F.Y(tau) - d.morph.r;
   const past = tau => { const a = sp.offAt(tau), b = sp.offAt(tauL); return tau >= tauL && Math.hypot(a[0] - b[0], a[1] - b[1]) > half; };
-  return F.cross.every(c => past(c.tau)) && F.bosses.every(b => { const a = sp.offAt(b.tau), e = sp.offAt(tauL); return b.tau >= tauL && Math.hypot(a[0] - e[0], a[1] - e[1]) > b.R; })
+  return F.cross.every(c => sides.has(c.id) || past(c.tau)) && F.bosses.every(b => { if (sides.has(b.cross)) return true; const a = sp.offAt(b.tau), e = sp.offAt(tauL); return b.tau >= tauL && Math.hypot(a[0] - e[0], a[1] - e[1]) > b.R; })
     && F.long.every(L => past(L.a) || (Math.abs(L.f) < 1e-12 && sEnd(L.a) > half));
 }
 
@@ -170,7 +181,8 @@ export function deckGeometry(d) {
     return { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
-  const g = { tilt, log, curveOf, formOf: rib => ribCurve(s, rib.form), nearest, outer: () => (outerMemo ??= outerForm()) };
+  // EMBED: so tief (lotrecht) reichen die senkrechten Rippen in die Wand; gekippt entsprechend DELTA entlang der Normalen
+  const g = { tilt, log, curveOf, EMBED: d.wall / 2, formOf: rib => ribCurve(s, rib.form), nearest, outer: () => (outerMemo ??= outerForm()) };
   if (!tilt) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
@@ -388,19 +400,24 @@ export function withWallRibs(kit, d0, body, deck, air) {
   step(`Wandrippen: Rippen (${tilt ? "gekippt" : "senkrecht"})`);
 
   let ribs = null;
+  const rounds = plan ? roundEnds(d, G) : [];   // Enden der Querrippen auf der gerundeten Außenkante
   if (!plan) { /* nur Seitenrippen */ } else if (!tilt) {
-    // ── senkrecht: Höhenkörper außen um H nach oben, oberhalb h = 0, über dem beschnittenen Grundriss ──
+    // ── senkrecht: Schicht von G.EMBED unter der Außenfläche bis H darüber, über dem beschnittenen Grundriss. Unten in der Wand, nicht bis zur
+    // Achse: sonst bildet sich beim Abziehen der Luft jeder Rippenumriss auf der Innenwand ab (bis 2026-12-23: 390 statt rund 100 Flächen,
+    // Streifen von 0,2 mm – in CAD nicht zu verrunden) ──
     // Körper unter der Außenfläche + H (morph.js, ribTop), er begrenzt den Grundriss selbst
-    const ramped = ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
-    if (deck.ribTop && !ramped) ribs = common(deck.ribTop(H), upright(unify(plan)));
+    const ramped = rounds.length > 0 || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
+    if (deck.ribTop && !ramped) ribs = cut(common(deck.ribTop(H), upright(unify(plan))), deck.ribTop(-G.EMBED));
     plan = unify(common(plan, planOuter));
-    const top = ribs ? null : common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B));
+    // steht neben den Enden auf der Rundung noch eine Rippe auf ihr (Längsrippe am Throat bei dünner Wand): Körper, der ihr folgt
+    const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
+    const top = ribs ? null : over ? cut(deck.ribTop(H), deck.ribTop(-G.EMBED)) : cut(moveY(deck.outerHeight(), H), moveY(deck.outerHeight(), -G.EMBED));
     if (ramped) {   // Rampen: wandrippen-rampen.js
-      const r = withDeckRamps(kit, S, d, G, { top, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+      const r = withDeckRamps(kit, S, d, G, { top, rounds, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
       ribs = r.ribs; Object.assign(log, r.log);
     } else ribs ??= common(top, upright(plan));
-  } else if (["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
-    const r = withDeckRamps(kit, S, d, G, { tilt: true, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+  } else if (rounds.length || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
+    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
     ribs = r.ribs; Object.assign(log, r.log);
   } else {
     ribs = common(tiltLayer(), tiltTool());
@@ -573,13 +590,20 @@ export function withWallRibs(kit, d0, body, deck, air) {
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
   if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
   // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)
-  let flankBores = [];
+  let flankBores = [], flankParts = [], holes = [];
   if (w.flank) {
     step("Wandrippen: Seitenrippen");
-    const fr = flankRibSolids(kit, d), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
-    body = kit.fuseMany(body, fr.solids.flatMap(so => [so, mirrorX(so)]));   // eine Operation statt zwei je Rippe (Speicher, kern.js)
+    const fr = flankRibSolids(kit, d, roundSides(d, G, rounds)), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
+    // Erst das Netz einer Seite für sich: Körper, die sich gegenseitig durchdringen, dürfen nicht gemeinsam Werkzeuge sein (kern.js, fuseMany)
+    // (leer, wenn Deckelrippen oder Ringe alle Seitenrippen mitbauen)
+    const nets = kit.fuseConnected(fr.solids).flatMap(n => [n, mirrorX(n)]);
+    // Ob alle Rippen und Zylinder ganz im fertigen Körper stecken, prüft keepCheck (pruefung.js) – an den einzelnen Körpern: das vereinte Netz
+    // kann eine entartete Fläche in der Wand haben, die im Horn verschwindet, aber Vernetzen und STEP nicht übersteht (gemessen 2026-12-24)
+    flankParts = fr.solids.flatMap(so => [so, mirrorX(so)]);
+    body = kit.fuseMany(body, nets);
     log.seitenrippen = fr.log;
     flankBores = fr.bores;
+    holes = fr.holes;
   }
   // Ring: Grundriss ∩ (Profil in der Ebene durch dir: von −cRing − 1 bis Hs, oben T = ref + H mit dem Eckbogen Ro außen, unten bis −T bzw.
   // low; quer weit ausgezogen) ∪ Deckel + H über der Draufsicht – oben wie das Netz max(Deckel, ref) + H. Was im Horn liegt, nimmt die Luft.
@@ -611,5 +635,5 @@ export function withWallRibs(kit, d0, body, deck, air) {
   for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
   log.speicher.ende = memMB();
   step("Wandrippen: fertig");
-  return { body, log };
+  return { body, ribParts: flankParts, holes, log };
 }

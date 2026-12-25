@@ -182,6 +182,24 @@ describe("seitliche Wandrippen", () => {
     expect(Math.abs(g.wallRibs.volume / V - 1)).toBeLessThan(0.002);
   }, 120000);
 
+  // Referenz ohne die Messung selbst: an der geraden Wand ist das gemeinsame Stück ein Quader t × t × Höhe (je Kreuzung rechts und links)
+  it("Kreuzungen ohne Zylinder zählen einfach: Längs- und Querrippe zusammen = einzeln − t² · Höhe je Kreuzung", () => {
+    const long = { ...FLANK_LONG, count: 2 }, cross = { mode: "own", count: 2, from: 200, to: 280 }, vol = f => build(resolve({}, f)).wallRibs.volume;
+    const lost = vol({ long }) + vol({ cross }) - vol({ long, cross });
+    expect(lost / (2 * 4 * T * T * HS)).toBeCloseTo(1, 2);
+    // Querrippe mit gerader Rampe über die halbe Wandhöhe: an der Kreuzung niedriger, das gemeinsame Stück auch
+    const ramps = { cross: { start: 60, end: 60 } }, less = vol({ long, ramps }) + vol({ cross, ramps }) - vol({ long, cross, ramps });
+    expect(less).toBeLessThan(0.95 * lost);
+    expect(less).toBeGreaterThan(0.2 * lost);
+  }, 120000);
+
+  it("Ring × Seitenlängsrippe ohne Zylinder: auch hier zählt das gemeinsame Stück einfach", () => {
+    const deck = { cross: { count: 1, from: 250, to: 250, span: "wall" } }, long = { ...FLANK_LONG, count: 1 };
+    const vol = (d, f) => build(resolve(d, { corner: HS, ...f })).wallRibs.volume;
+    const lost = vol(deck, { connect: true }) + vol({}, { long }) - vol(deck, { connect: true, long });
+    expect(lost / (2 * T * T * HS)).toBeCloseTo(1, 2);
+  }, 120000);
+
   it("Ring × Seitenlängsrippe: Zylinder an der Kreuzung, der Ring ist dort ausgespart (Bohrung frei), Stücke darunter eigene Körper", () => {
     const cross = { count: 1, from: 250, to: 250, span: "wall" };
     const bosses = { all: true, ids: [], boss: { d: 14, h: 15, bore: 5.6, depth: 8 } };

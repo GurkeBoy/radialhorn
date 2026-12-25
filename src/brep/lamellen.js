@@ -18,6 +18,7 @@ import { TIP_WIDTH, TIP_MAX_SHARE } from "../vanes.js";
 import { entrancePieces, EPS_FORM } from "./formen.js";
 
 const EXTRA = 1;   // Überstand über Throat und Mund [mm], siehe vanePaths
+const JOIN_OVER = 5;   // so weit läuft die angepasste Seitenfläche über den Beginn der geraden Wand hinaus [mm]
 const H = 1e-6;   // Schritt für die Ableitung der Normalen (aus der analytischen Tangente; nur im Krümmungsglied der Seitenlinie)
 
 /** Wellenfront durch einen Wandpunkt (Form w bei u): Mittelpunkt auf der Achse, Radius, Halbwinkel θ, Achsenstelle. */
@@ -144,22 +145,39 @@ export function vanePlanFaces(kit, d, log) {
     const lineAt = (p, sg) => { const len = p.s1 - p.s0; return [p.A[0] + (p.B[0] - p.A[0]) * (sg - p.s0) / len, p.A[1] + (p.B[1] - p.A[1]) * (sg - p.s0) / len]; };
 
     let prev = null;   // gemeinsame Endpunkte { 1: links, -1: rechts } am Übergang zum nächsten Teilstück
+    // Beginn der geraden Wand: Deckel und Boden wechseln dort auf dem Bogen der Wellenfront die Fläche. Wechselte auch die Seitenfläche dort,
+    // quer zur Mittellinie, blieb je Seite eine Kante von w²/8R (0,0067 mm bei Dicke 2, in CAD nicht zu verrunden); genau auf dem Bogen verlor
+    // das Vereinen ganze Lamellen. Deshalb läuft die angepasste Seitenfläche über ihn hinweg und noch JOIN_OVER die Gerade entlang, erst dann
+    // beginnt die Ebene. Formel dort: Seitenlinie der Geraden, u im Maß von |C′(u1)| weiter gezählt
+    const beyond = (p, next, fm, sg) => {
+      const cut = [next.s1, ...path.breaks].filter(x => x > next.s0 + 1e-9).sort((x, y) => x - y)[0], far = Math.min(JOIN_OVER, (cut - next.s0) / 2);
+      const speed = Math.hypot(...p.dC(p.u1)), n = normal([next.B[0] - next.A[0], next.B[1] - next.A[1]]), at = u => next.s0 + (u - p.u1) * speed;
+      const P = u => side(lineAt(next, at(u)), n, path.width(at(u)), sg), ue = p.u1 + far / speed, A = P(p.u1), E = P(ue), dir = [(E[0] - A[0]) / (ue - p.u1), (E[1] - A[1]) / (ue - p.u1)];
+      return { ue, P: u => u <= p.u1 ? fm.P(u) : P(u), D: u => u <= p.u1 ? fm.D(u) : dir };
+    };
+    // Überstand am Throat: die erste Gerade beginnt schon dort. Als eigenes Stück blieb der Rest zwischen der Stirn quer zur Lamelle und der
+    // Ebene z = 0 als Kante von 0,05–0,2 mm stehen. Eine Spitze läuft dabei höchstens bis auf ihre halbe Breite weiter zu; reicht das nicht
+    // hinter z = 0 (sehr kurze Spitze), bleibt der Überstand ein eigenes Stück
+    const over = Math.min(path.extraStart, path.slope(0) > 0 ? path.width(0) / 2 / path.slope(0) : Infinity);
+    const tail = over > 0 && ps[0].kind === "line" ? [1, -1].map(sg => side(lineAt(ps[0], -over), normal([ps[0].B[0] - ps[0].A[0], ps[0].B[1] - ps[0].A[1]]), path.width(-over), sg)) : null;
+    const inOne = !!tail && tail.every(q => q[1] < 0);
     for (const p of ps) {
       subs(p).forEach(([sa, sb], j) => {
         if (p.kind === "line") {
           const n = normal([p.B[0] - p.A[0], p.B[1] - p.A[1]]), end = sg => ({ 1: side(lineAt(p, sg), n, path.width(sg), 1), [-1]: side(lineAt(p, sg), n, path.width(sg), -1) });
-          const a = prev ?? end(sa), b = end(sb);
+          const a = prev ?? end(p === ps[0] && inOne && j === 0 ? -over : sa), b = end(sb);
           for (const sg of [1, -1]) edges.push(segment(a[sg], b[sg]));
           prev = b;
           return;
         }
         const last = j === subs(p).length - 1, ua = j === 0 ? p.u0 : uOf(p, sa), ub = last ? p.u1 : uOf(p, sb), ws = path.slope((sa + sb) / 2), b = {};
+        const after = last ? ps[ps.indexOf(p) + 1] : null;
         for (const sg of [1, -1]) {
-          const fm = curveSide(p, sg, ws);
-          const r = fitForm(fm, ua, ub, EPS_FORM, { p0: prev ? prev[sg] : undefined });
+          const own = curveSide(p, sg, ws), fm = after?.kind === "line" ? beyond(p, after, own, sg) : { ...own, ue: ub };
+          const r = fitForm(fm, ua, fm.ue, EPS_FORM, { p0: prev ? prev[sg] : undefined, knots: fm.ue > ub ? [ub] : [] });
           log.lamellen = Math.max(log.lamellen, r.maxDev);
           edges.push(r.edge);
-          b[sg] = fm.P(ub);
+          b[sg] = fm.P(fm.ue);
         }
         prev = b;
       });
@@ -171,8 +189,8 @@ export function vanePlanFaces(kit, d, log) {
     const start = first.kind === "line" ? first.A : first.C(first.u0);
     let L0 = side(start, n0, w0, 1), R0 = side(start, n0, w0, -1), L1 = prev[1], R1 = prev[-1];
     if (path.extraStart > 0) {
-      const back = q => [q[0] - path.extraStart * t0[0], q[1] - path.extraStart * t0[1]], bl = back(L0), br = back(R0);
-      edges.push(segment(bl, L0), segment(br, R0));
+      const [bl, br] = inOne ? tail : [L0, R0].map(q => [q[0] - path.extraStart * t0[0], q[1] - path.extraStart * t0[1]]);
+      if (!inOne) edges.push(segment(bl, L0), segment(br, R0));
       [L0, R0] = [bl, br];
     }
     if (path.extraEnd > 0) {

@@ -13,6 +13,7 @@ import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { createKit } from "./kern.js";
 import { brepUncovered, brepInput, buildBody } from "./export.js";
 import { formCheck } from "./pruefung.js";
+import { rhoAt } from "./flansch.js";
 
 const engine = createGeometryEngine();
 export const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, flangeOn: true, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
@@ -41,6 +42,16 @@ export const CASES = {
   "rechteckig, Mundflansch": { hornShape: "box", mouthFlangeOn: true },
 };
 
+/** Kanten in der Ebene der Plattenvorderseite innerhalb der Wandmitte: Nähte, die der Flansch in den Kanal trägt. */
+function channelSeams({ oc, parts }, body, d) {
+  const th = d.flange.thickness, loop = d.flange.loop.map(([x, h]) => [Math.hypot(x, h), Math.atan2(h, x)]).sort((a, b) => a[1] - b[1]);
+  return parts(body, "TopAbs_EDGE").filter(e => {
+    const c = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e)), a = c.FirstParameter(), b = c.LastParameter();
+    const P = [a, (a + b) / 2, b].map(u => c.Value(u)), m = P[1];
+    return P.every(p => Math.abs(p.Z() - th) < 1e-6) && Math.hypot(m.X(), m.Y()) < rhoAt(loop, Math.atan2(m.Y(), m.X())) - d.wall / 2;
+  }).length;
+}
+
 /** Ein it je genanntem Fall. */
 export function itCases(names) {
   for (const name of names) {
@@ -51,6 +62,8 @@ export function itCases(names) {
       expect(d.flange).toBeTruthy();
       const { b, kit } = await built(d), f = formCheck(kit, d, b, true);
       expect(f.over).toEqual([]);
+      // der Flansch umschließt das Horn nur außen; rund ist im Meridian bei z = Dicke geteilt (flansch.js)
+      if (!d.s.round) expect(channelSeams(kit, b.body, d)).toBe(0);
       expect(f.r.platteStrahlen).toBeGreaterThan(0);
       expect(f.r.bohrungStrahlen).toBe(d.flange.centers.length);
     }, 600000);

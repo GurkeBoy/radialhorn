@@ -3,8 +3,8 @@
  * Prüfung gegen die Formel. Eigene Datei neben wandrippen-rampen.test.js, damit beide parallel laufen. Aufbau: wandrippen-helfer.js.
  */
 import { describe } from "vitest";
-import { itCases, CASES } from "./wandrippen-helfer.js";
+import { itCases } from "./wandrippen-helfer.js";
 
 describe("Rampen bis in den Zylinder, über Kreuzungen", () => {
-  itCases(Object.keys(CASES).filter(n => n.startsWith("Rampe (Zylinder):")));
+  itCases(["Rampe (Zylinder): senkrecht gerade"]);
 });

@@ -33,6 +33,7 @@ src/
   plate-body.js            — senkrechte Platte entlang eines Wegs als geschlossener Körper aus ebenen Flächen (plateBody, plateOutline), für STEP auch aus Regelflächen (ruledFaces, ruledCuts), Höhenabfrage gegen ein Netz (heightsAt, heightIndex), Zylinder mit Bohrung um eine beliebige Achse (cylinderBody), Rampenformen (rampShape), verrundete Querschnitte (Kehle, Kopf: profileBody, shapeRow, profileTop): gemeinsam für Lamellen, Wand- und Stützrippen
   wall-ribs.js             — Wandrippen auf Deckel und Boden (Radialhorn): Wege (resolveWallRibs: Längs-, Quer-, Abzweigrippen, Zylinder), Körper (wallRibBodies), Umrisse für Zeichnung/DXF/PDF (wallRibOutlines), Prüfung der Knoten (checkRibNodes)
   mantle-ribs.js          — Wandrippen der übrigen Bauformen (Oval, Rechteck, Rund, Radial-Ellipse) auf dem Mantel: Längsrippen unter Winkeln, Ringe (Wellenfront/eben), Zylinder an Kreuzungen (resolveMantleRibs, mantleRibBodies, mantleRibSpec, checkMantleLong, spreadMantleLong, rayIndex); Mantel je Bauform: ovalMantle (oval-mesh.js), roundMantle (round-mesh.js), ellipseMantle (ellipse-mesh.js)
+  rib-corner.js           — Rippen auf der gerundeten Außenkante (runder Throat, Mundecken): Zeilen um den Mittelpunkt der Rundung, Enden, Rampen entlang der Fläche
   flank-ribs.js           — seitliche Wandrippen (Seitenwände, beide Seiten): Längsrippen hochkant auf einem Anteil der Wandhöhe, Querrippen mit Eckbogen am freien Ende, eigene Rampen und Zylinder an Kreuzungen (resolveFlankRibs, flankRibBodies, flankOutlines); Achsenstellen der Querrippen (crossAxes); den Ring der verbundenen Deckel-Querrippen baut wall-ribs.js (ringOf)
   flange-round.js          — Randverrundung der Throat-Flanschplatte: wirksamer Radius (flangeRounds), auch für den STEP-Bau aus den Formeln
   flange-ribs.js           — Stützrippen am Flansch: Schnitt mit dem Außenkörper, ein geschlossener Körper je Rippe, Überlapp für das Volumen
@@ -71,7 +72,8 @@ src/
                              Luftvolumen: Rundung in den Zeilen – morphPlan, rowPoint –, Streifen, Nähen; genähte scharfe Schale nach Höhenlinien – shellPlan,
                              buildRadialSewnShell; äußere Rundung am runden Throat – morphTurn), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
                              den Wandformeln, Grundriss mit Knick und Spitzen), wandrippen.js (Wandrippen auf Deckel/Boden des
-                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), zylinder.js (Zylinder der Wandrippen als Formel), wandrippen-rampen.js (Rampen der
+                             Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), zylinder.js (Zylinder der Wandrippen als Formel), wandrippen-rundung.js (Querrippen
+                             auf der gerundeten Außenkante am runden Throat, ohne OpenCascade), enthalten.js (steckt ein Teil ganz im Körper, an Netzen), wandrippen-rampen.js (Rampen der
                              Deckelrippen: angepasste Flächen, deckRamps ohne OpenCascade, withDeckRamps), seitenrippen.js (Seitenrippen auf der
                              genähten Schale: Längsrippen als angepasste Flächen, Querrippen als exaktes Profil – flankGeometry, flankRibSolids,
                              flankRibsCovered), export.js (brepUncovered, buildBody, brepStep mit

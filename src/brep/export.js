@@ -84,7 +84,7 @@ function edgesCovered(d) {
  * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js), die Schale ohne
  * Anbauten genäht (morph.js, sewnShellCovered).
  * Wandrippen (wandrippen.js) zuletzt, an Schale, Flansch und Stützrippen.
- * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js); plain:
+ * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribParts?, holes?, ribs? }}  w, F, sec, plain, shell, ribParts (Seitenrippen und ihre Zylinder einzeln) und holes (ihre Bohrungen), ribs für die Formelprüfung (pruefung.js); plain:
  *   Körper ohne Stütz- und Wandrippen
  */
 export function buildBody(kit, d) {
@@ -101,15 +101,15 @@ export function buildBody(kit, d) {
   // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand); Stützrippen danach (stuetzrippen.js) – plain: Körper ohne Rippen
   // für die Formelprüfung der Schale und des Flanschs, shell: Schale ohne Flansch (Wandlage), ribs: Lage der Rippen
   if (d.flange && d.wall > 0) {
-    const shell = b.body, air = b.air();
+    const shell = b.body;
     step("Bau: Throat-Flansch");
-    b.body = withThroatFlange(kit, shell, air, d.flange, b.turned);
+    b.body = withThroatFlange(kit, shell, d.wall, d.flange, b.turned);
     if (d.flange.ribs) {
       b.shell = shell;
       b.ribs = ribPlan(kit, shell, d.flange, d.wall);
       b.plain = b.body;
       step("Bau: Stützrippen");
-      b.body = withFlangeRibs(kit, b.body, air, b.ribs);
+      b.body = withFlangeRibs(kit, b.body, shell, d.wall, b.ribs);
     }
   }
   if (d.wallRibs) {
@@ -117,6 +117,8 @@ export function buildBody(kit, d) {
     b.plain ??= b.body;
     const r = withWallRibs(kit, d, b.body, { ...b.deck, shell: shell0 }, b.air());
     b.body = r.body;
+    b.ribParts = r.ribParts;
+    b.holes = r.holes;
     b.log.wandrippen = r.log;
   }
   return b;
@@ -132,7 +134,7 @@ export const brepInput = d => ({
 /**
  * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
  * die Prüfung in einer frischen Instanz (checkStep).
- * @returns {{ step, r, parts: { plain?, shell? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
+ * @returns {{ step, r, parts: { plain?, shell?, ribParts, holes? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
  */
 export function buildStep(kit, d, fileName) {
   const b = buildBody(kit, d);
@@ -141,7 +143,7 @@ export function buildStep(kit, d, fileName) {
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
   return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, faces: r.faces },
-    parts: { plain: text(b.plain), shell: text(b.shell) }, ribs: b.ribs, log: b.log };
+    parts: { plain: text(b.plain), shell: text(b.shell), ribParts: (b.ribParts ?? []).map(text), holes: b.holes }, ribs: b.ribs, log: b.log };
 }
 
 /**
@@ -157,8 +159,10 @@ export function checkStep(kit, d, built, dense = false) {
   if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
     throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);
   const read = text => text && kit.fromCad(kit.readStep(text));
-  const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribs: built.ribs };
-  return formCheck(kit, d, b, dense);
+  const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribParts: built.parts.ribParts.map(read), holes: built.parts.holes, ribs: built.ribs };
+  const fc = formCheck(kit, d, b, dense);
+  if (dense && fc.over.length) return fc;
+  return { ...fc, r: { ...fc.r, splitter: kit.slivers(b.body) } };
 }
 
 /**

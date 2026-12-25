@@ -1,6 +1,6 @@
 /**
- * Throat-Flansch mit runder Öffnung (Stufe "occ"): Schale mit rundem Throat (morph.js, kanten.js) und Platte (flansch.js, Öffnung aus der Luft
- * mit dem verlängerten Kreis). Mit Stützrippen: morph-schale-rippen.test.js. Aufbau: morph-schale-helfer.js.
+ * Throat-Flansch mit runder Öffnung (Stufe "occ"): Schale mit rundem Throat (morph.js, kanten.js) und Platte (flansch.js, Öffnung in der
+ * Wand). Mit Stützrippen: morph-schale-rippen.test.js. Aufbau: morph-schale-helfer.js.
  */
 import { describe, it, expect } from "vitest";
 import { buildBody } from "./export.js";
@@ -20,11 +20,10 @@ describe("runder Throat mit Throat-Flansch", () => {
     ["bis zum Mund, Kantenradius = Wand", { ...F, morphLength: 1e5, edgeOn: true }],
   ]);
 
-  // nur die Öffnung der Platte ist falsch (Luft eines längeren Übergangs), die Schale darüber richtig
-  it("Gegenprobe: Öffnung der Platte aus Übergang + 0,5 mm fällt auf", async () => {
+  // nur die Öffnung der Platte ist falsch (zu weit nach innen gelegt, die Platte ragt in den Kanal), die Schale richtig
+  it("Gegenprobe: zu enge Öffnung der Platte fällt auf", async () => {
     const d = design(F), kit = await newKit(), shell = buildBody(kit, { ...d, flange: null });
-    const air = buildBody(kit, { ...d, flange: null, morph: { ...d.morph, length: d.morph.length + 0.5 } }).air();
-    const { over } = formCheck(kit, d, { ...shell, body: withThroatFlange(kit, shell.body, air, d.flange) }, false);
+    const { over } = formCheck(kit, d, { ...shell, body: withThroatFlange(kit, shell.body, 8 * d.wall, d.flange) }, false);
     expect(over.some(x => x.startsWith("uebergangInnen"))).toBe(true);
   }, 1200000);
 });

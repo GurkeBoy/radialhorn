@@ -24,8 +24,9 @@
 //
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { wavefrontAtAxis } from "./horn-math.js";
-import { resolveFlankRibs, flankRibBodies, flankOutlines, crossAxes } from "./flank-ribs.js";
+import { resolveFlankRibs, flankRibBodies, jointOverlap, flankOutlines, crossAxes } from "./flank-ribs.js";
 import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFit, tiltPoint, tiltOf, framePoint, stationPlaces, chainBody } from "./plate-body.js";
+import { cornerAngles, cornerStations, DECK_END, edgeFrame, flushBreak, flushHeight, joinedCorner, rampAt, rampGap } from "./rib-corner.js";
 
 export const WALL_RIB_SIDES = ["both", "top", "bottom"];
 export const WALL_RIB_START_MODES = ["throat", "z"];
@@ -76,7 +77,6 @@ const WALL_BISECTIONS = 18;   // … Halbierungen für die Lage der Wand
 const fractions = n => Array.from({ length: n }, (_, i) => -1 + 2 * (i + 1) / (n + 1));
 const smooth = u => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
 
 /**
@@ -519,7 +519,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       // über die Seite verbunden: die Rippe läuft als Ring über die Kante die Seite hinunter (ringOf)
       const connected = spec.flank?.connect && cross.span === "wall" && spec.flank.height > 0;
       const corner = connected ? { side: spec.flank.height, r: Math.max(0, spec.flank.corner ?? 0) } : null;
-      for (const r of runs) ribs.push({ id: `Q${i + 1}`, kind: "cross", ...r, form, ...(corner ? { corner, z } : {}) });
+      for (const r of runs) ribs.push({ id: `Q${i + 1}`, kind: "cross", ...r, form, ...(corner ? { corner, z } : tied ? {} : { rimZ: z }) });
     });
   }
 
@@ -628,11 +628,12 @@ export function wallRibOutlines(resolved) {
 /**
  * Rampen je Rippenart: { long: { start, end, through, shape }, cross: { … } } – Längen [mm], fehlend oder ≤ 0 = keine Rampe;
  * through: über die ganze Rippe gemessen, Zylinder schneiden nur aus (sonst endet die Rampe am Zylinder); shape: Form
- * (RAMP_SHAPES: linear, Kreisbogen mit Radius = Länge, Viertelellipse Länge × Rippenhöhe).
+ * (RAMP_SHAPES: linear, Kreisbogen mit Radius = Länge, Viertelellipse Länge × Rippenhöhe); flush: auf der gerundeten Außenkante bis bündig
+ * zur Seitenwand (rib-corner.js).
  */
 function rampsOf(ramps) {
   const len = v => v > 0 ? v : 0;
-  const one = r => ({ start: len(r?.start), end: len(r?.end), through: !!r?.through, shape: RAMP_SHAPES.includes(r?.shape) ? r.shape : "linear" });
+  const one = r => ({ start: len(r?.start), end: len(r?.end), through: !!r?.through, flush: !!r?.flush, shape: RAMP_SHAPES.includes(r?.shape) ? r.shape : "linear" });
   return { long: one(ramps?.long), cross: one(ramps?.cross) };
 }
 
@@ -691,12 +692,13 @@ export function bossEndReach({ boss: b, t, hm, np, ny, dir, ring, root: rW }) {
  * @param wall       Wandstärke [mm]
  * @param edgeRound  z ↦ Radius der äußeren Längskante an der Wellenfront mit Achsenstelle z [mm] (Kantenradius, runder
  *                   Throat, Mundverrundung); ohne: aus dem Netz gemessen (Deckel voll hoch)
+ * @param cornerRound z ↦ davon der Eckradius aus rundem Throat bzw. Mundverrundung [mm]; dort folgen freie Enden der Querrippen der Rundung
  * @returns {{ surfaces: object[], overlap: number, count: number, bosses: number, volume: number, limitedBores: number, droppedBosses: number }}
  *   surfaces: Rippen (section "wandrippen", rib: true, faces eben) und Zylinder (body: Kennung, Flächen wie die Schale);
  *   overlap: Volumen [mm³], das doppelt im Netz steckt (Einbettung in die Wand, Kreuzungen, Abzweige, Zylinder);
  *   volume: Werkstoff, den die Rippen der Schale hinzufügen [mm³]
  */
-export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
+export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, cornerRound = null) {
   const none = { surfaces: [], overlap: 0, count: 0, bosses: 0, volume: 0, limitedBores: 0, droppedBosses: 0 };
   if (!resolved || !(wall > 0)) return none;
   const probe = heightIndex(outerTris);
@@ -806,12 +808,75 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
     return { pts, ends };
   };
 
+  // Freie Enden der Querrippen auf der Kantenrundung (runder Throat, Mundecken), ohne „Verbinden“: das Deckelstück endet, wo die Rundung
+  // beginnt (rv vor der Außenkontur), der Rest folgt ihr bis kurz vor ihre Mitte (DECK_END) – senkrecht zur Wand, Höhe entlang der
+  // Flächennormalen. whole: Lauflängen für die Rampen, auf der Rundung entlang der Fläche gezählt
+  const zFlange = resolved.zShell > 0 ? resolved.zShell : 0;
+  const wrapOf = (rib, sign) => {
+    const same = { rib, wraps: [null, null], whole: w => w };
+    if (rib.rimZ === undefined || !edgeRound || !(cornerRound?.(rib.rimZ) > 0)) return same;
+    const re = edgeRound(rib.rimZ), cum = cumulative(rib.path), len = cum.at(-1);
+    if (re < e + 1) return same;   // Rundung kleiner als die Einbettung: kein eigener Mittelpunkt, Ende wie an scharfer Kante
+    // Enden an der Throat-Ebene bzw. im Flansch liegen nicht auf der Außenkontur
+    const rims = [0, 1].map(end => rib.free[end] && rib.path[end === 0 ? 0 : rib.path.length - 1][1] > zFlange + 1e-3), n = rims.filter(Boolean).length, rv = Math.min(re, (len - MIN_RUN) / n);
+    if (!n || rv < re / 2) return same;   // das Stück beginnt erst auf der Rundung (Zylinder dort)
+    // Länge der Rippe auf der Rundung: entlang der Fläche bis zum stumpfen Ende, bündig quer zur Seitenwand
+    const cr = resolved.ramps.cross, flushAt = end => cr.flush && (end === 0 ? cr.start : cr.end) > 0, arcOf = (end, r) => flushAt(end) ? r : (Math.PI / 2 - DECK_END) * r;
+    const wraps = rims.map((rim, end) => {
+      if (!rim) return null;
+      const at = d => along(rib.path, end === 0 ? d : len - d).point, p0 = at(0), p1 = at(1), l = dist(p0, p1) || 1;
+      const ref = surfaceU(sign, ...at(Math.min(rv + 1, n === 2 ? len / 2 : len)));
+      if (ref === null) return null;
+      const curve = rib.path.map((p, k) => ({ p, s: end === 0 ? cum[k] : len - cum[k] })).filter(c => c.s < rv - 1e-6).sort((x, y) => y.s - x.s).map(c => c.p);
+      return { rv, ref, curve, dir: [(p0[0] - p1[0]) / l, (p0[1] - p1[1]) / l], arc: arcOf(end, rv), flush: flushAt(end) };
+    });
+    if (rims.some((rim, end) => rim && !wraps[end])) return same;
+    const a = wraps[0] ? rv : 0, b = len - (wraps[1] ? rv : 0), arcs = wraps.map(w => w?.arc ?? 0);
+    const path = [along(rib.path, a).point, ...rib.path.filter((_, k) => cum[k] > a + 1e-6 && cum[k] < b - 1e-6), along(rib.path, b).point];
+    // auf der ganzen Rippe (Rampen durch Zylinder) sind beide Enden gleich lang gekürzt
+    const both = rib.whole?.free ?? rib.free, cutAt = end => both[end] ? rv : 0, arcAt = end => both[end] ? arcOf(end, rv) : 0;
+    const full = w => ({ free: w.free, offset: w.offset + a - cutAt(0) + arcAt(0), length: w.length - cutAt(0) - cutAt(1) + arcAt(0) + arcAt(1) });
+    const own = { free: rib.free, offset: arcs[0], length: b - a + arcs[0] + arcs[1] };
+    const whole = w => w ? full(w) : own;
+    for (const [end, w] of wraps.entries()) if (w) w.rest = (ramps => ramps.length - arcs[end])(resolved.ramps.cross.through && rib.whole ? full(rib.whole) : own);
+    return { rib: { ...rib, path }, wraps, whole };
+  };
+
+  // Rampe und Beginn (Winkel lo) der Rippe auf der Rundung an einem Ende; zu lange Rampen anteilig gekürzt wie in taperFactors
+  const endRamp = (rib, w, end) => {
+    const r = resolved.ramps.cross, own = { length: end === 0 ? r.start : r.end, shape: r.shape }, total = w.arc + w.rest;
+    const other = rib.free[1 - end] || (r.through && rib.whole?.free[1 - end]) ? (end === 0 ? r.end : r.start) : 0;
+    if (own.length + other > total) own.length *= total / (own.length + other);
+    const gap = rampGap(own, H);
+    return { own, lo: w.flush ? Math.acos(Math.max(-1, 1 - gap / w.rv)) : DECK_END + gap / w.rv };
+  };
+  // Deckel- bzw. Bodenrippe an der Wellenfront z: Punkt und Richtung an der Außenkontur (rechts), Beginn auf der Rundung [rechts, links]
+  const mate = (z, sign) => {
+    if (!sides.includes(sign)) return null;
+    let line = null;
+    const lo = [1, -1].map(m => {
+      for (const rib of resolved.ribs) {
+        if (rib.rimZ === undefined || Math.abs(rib.rimZ - z) > 1e-6) continue;
+        for (const [end, w] of wrapOf(rib, sign).wraps.entries()) {
+          if (!w) continue;
+          const p = rib.path[end === 0 ? 0 : rib.path.length - 1];
+          if (Math.sign(p[0]) !== m) continue;
+          if (m > 0) line = { P: p, N: w.dir };
+          const at = endRamp(rib, w, end).lo;
+          return at < Math.PI / 2 - 1e-3 && (cap === null || cap > w.ref + CAP_FLUSH) ? at : null;
+        }
+      }
+      return null;
+    });
+    return line && { line, lo };
+  };
+
   // Seitenwände zuerst: ihre Zylinder an den Kreuzungen mit dem Ring sparen diesen aus
-  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, edges: resolved.edges?.flank });
+  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, cornerRound, normal: resolved.normal, edges: resolved.edges?.flank, mate });
   let ringAdded = 0;   // Werkstoff der Ringe über der Wand (außerhalb des Rasters)
   // Ring über die Kante: Ketten je Hälfte (Deckelstück mit Ecken und Seiten), startKey/endKey: Ende an der Achshöhe, an dem die
   // Kette der anderen Hälfte anschließt
-  const links = [];
+  const links = [...flank.links];
   const stationsOf = sec => { const pl = stationPlaces(sec.path, sec.rows, sec.map); return sec.rows.map((row, k) => ({ row, width: t, place: pl[k] })); };
   // Querrichtung einer Zeilenfolge an die vorige Zeile angleichen: die Stücke eines Rings haben je eigene Rahmen (am hinteren
   // Ende ist die Ecke quer gegen das Deckelstück gespiegelt) – sonst läge Profilpunkt k am Stoß auf der Gegenseite, das Band
@@ -819,8 +884,10 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
   const mirrorStation = st => ({ ...st, row: { ...st.row, ...(st.row.root ? { root: [st.row.root[1], st.row.root[0]] } : {}), ...(st.row.head ? { head: [st.row.head[1], st.row.head[0]] } : {}) }, place: (o, h) => st.place(-o, h) });
   const aligned = (prev, list) => {
     if (!prev || !list.length) return list;
-    const o = t / 2, h = (prev.row.top + prev.row.bottom) / 2, a = prev.place(o, h), b = list[0].place(o, h), c = list[0].place(-o, h);
-    return dist3(a, c) < dist3(a, b) ? list.map(mirrorStation) : list;
+    // Richtungen vergleichen, nicht Punkte: die Höhe zählt je Stück von einem anderen Bezug, gekippt verschob das die Punkte quer
+    const across = s => { const h = (s.row.top + s.row.bottom) / 2, a = s.place(t / 2, h), b = s.place(-t / 2, h); return a.map((v, i) => v - b[i]); };
+    const p = across(prev), q = across(list[0]);
+    return p[0] * q[0] + p[1] * q[1] + p[2] * q[2] < 0 ? list.map(mirrorStation) : list;
   };
   for (const sign of sides) {
     // Zylinder bei senkrecht zur Wand gekippten Rippen: beide Mittelebenen enthalten die Wandnormale im Kreuzungspunkt, die
@@ -871,7 +938,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       return { ...rib, path, whole, endFade };
     };
     resolved.ribs.forEach((ribIn, ri) => {
-      const rib0 = fitEnds(ribIn);
+      const { rib: rib0, wraps, whole: wrapWhole } = wrapOf(fitEnds(ribIn), sign);
       const ring = rib0.corner ? ringOf(rib0, sign) : null;
       const ramp = resolved.ramps[rib0.kind === "long" ? "long" : "cross"];   // Abzweige wie Querrippen
       // gebogene Rampe: an den Enden dicht abtasten (der Bogen steht am Ende senkrecht)
@@ -879,7 +946,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
       const rib = ring ? { ...rib0, path: ring.pts.map(q => q.p) } : curved ? { ...rib0, path: densifyEnds(rib0.path, Math.max(ramp.start, ramp.end) + 1) } : rib0;
       const normals = pathNormals(rib.path);
       const ringCuts = ring ? flank.cylinders.filter(b => b.cross === rib0.id).map(b => [sign * b.yc - b.rc, sign * b.yc + b.rc, b.d / 2, b.rc]).sort((a, b) => a[0] - b[0]) : [];
-      const factors = taperFactors(rib.path, rib.free, ramp.start, ramp.end, ramp.through ? rib.whole : null, ramp.shape, H);
+      const factors = taperFactors(rib.path, rib.free, ramp.start, ramp.end, wrapWhole(ramp.through ? rib.whole : null), ramp.shape, H);
       // verrundete Kanten: Kehle (Wurzel) und Kopfrundung je Rippenart
       const edge = resolved.edges?.[rib0.kind === "long" ? "long" : "cross"] ?? { head: 0, root: 0 };
       const rW = edge.root, rK = Math.min(edge.head, t / 2), dip = Math.min(ROOT_DIP, e / 2);
@@ -910,7 +977,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // übergibt Ecke und Seite seine Endzeile, deren Querschnitte in senkrechten Ebenen liegen – auf den Wellenfronten steigt
         // der Deckel entlang der Querrippe ohnehin kaum)
         const sn = slopeOf(u(-TILT_PROBE), c, u(TILT_PROBE), TILT_PROBE);
-        const st = ring ? 0 : slopeOf(u(0, -TILT_PROBE), c, u(0, TILT_PROBE), TILT_PROBE);
+        const st = ring || wraps[0] || wraps[1] ? 0 : slopeOf(u(0, -TILT_PROBE), c, u(0, TILT_PROBE), TILT_PROBE);
         const len = Math.hypot(1, sn, st);
         const tl = fixed ? tiltOf({ tilt: fixed.tilt ?? 0, lean: fixed.lean ?? 0, pivot: c }) : tiltOf({ tilt: -sn / len, lean: -st / len, pivot: c });
         if (!tl) return sides(d => u(d) ?? c);
@@ -942,24 +1009,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         const rv = end.rv, hw = t / 2;
         // Lage in der Draufsicht: d entlang des Wegs J … p0 (d = −Länge … 0), dahinter gerade weiter; a quer zur dort
         // gemittelten Richtung (an J genau die des Deckelstücks – der gemeinsame Querschnitt liegt dann genau auf dessen Zeile)
-        const Q = [J, ...end.curve.filter((p, i) => i > 0 || dist(p, J) > 1e-6)];
-        const D = Q.slice(1).map((p, i) => { const l = dist(p, Q[i]) || 1; return [(p[0] - Q[i][0]) / l, (p[1] - Q[i][1]) / l]; });
-        const unit = ([x, z]) => { const l = Math.hypot(x, z) || 1; return [x / l, z / l]; };
-        const V = Q.map((_, i) => i === 0 ? (tJ ?? D[0] ?? end.dir) : i === Q.length - 1 ? D[i - 1] : unit([D[i - 1][0] + D[i][0], D[i - 1][1] + D[i][1]]));
-        const cumQ = cumulative(Q), Lq = cumQ.at(-1), dv = cumQ.map(c => c - Lq);
-        const pt = (a, d) => {
-          let base, tan;
-          if (Q.length < 2 || d <= dv[0]) { tan = V[0]; base = [Q[0][0] + (d - dv[0]) * tan[0], Q[0][1] + (d - dv[0]) * tan[1]]; }
-          else if (d >= 0) { tan = V.at(-1); base = [Q.at(-1)[0] + d * tan[0], Q.at(-1)[1] + d * tan[1]]; }
-          else {
-            let i = 0;
-            while (i + 2 < Q.length && d > dv[i + 1]) i++;
-            const w = (d - dv[i]) / (dv[i + 1] - dv[i] || 1);
-            base = lerp2(Q[i], Q[i + 1], w);
-            tan = unit([V[i][0] + (V[i + 1][0] - V[i][0]) * w, V[i][1] + (V[i + 1][1] - V[i][1]) * w]);
-          }
-          return [base[0] - a * tan[1], base[1] + a * tan[0]];
-        };
+        const pt = edgeFrame(J, end.curve, tJ, end.dir);
         const has = (a, d, u) => (surfaceU(sign, ...pt(a, d)) ?? -Infinity) >= u;
         // äußerste Stelle mit inside() auf [lo, hi] (inside(lo) wahr), null sonst
         const reach = (lo, hi, inside) => {
@@ -1199,6 +1249,8 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
         // Ring: Bogen fein lassen (Höhen auf 0,02 mm), sonst sind seine Sehnen als Facetten zu sehen
         const kept = simplifyPlate(piece.filter((_, q) => keep[q]), pieceRows.filter((_, q) => keep[q]), undefined, ring || curved ? RING_TOL : undefined);
         const part = kept.path, partRows = kept.rows;
+        // Enden auf der Kantenrundung (wrapOf): Zeilen um ihren Mittelpunkt, mit dem Deckelstück ein Körper
+        const wrapped = [start === 0 ? wraps[0] : null, m === rows.length - 1 ? wraps[1] : null];
         const attached = ringEnds.map((end, j) => {
           // Deckelstück davor (Seitenzeilen vorn: Ende 0 des Stücks) – sein Endpunkt und seine Richtung dort, nach außen
           const i = pieceRows.findIndex(r => r.side && r.end === end), first = i === 0;
@@ -1236,7 +1288,30 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
           }
           if (stations) links.push({ stations, startKey, endKey, extra, name });
         } else if (!deckOk) continue;
-        else if (!rounded) {
+        else if (wrapped[0] || wrapped[1]) {
+          let stations = stationsOf({ path: part, rows: partRows, map: sign > 0 ? p => p : mirrorH }), extra = 0;
+          const wrapKeys = [null, null];
+          wrapped.forEach((w, end) => {
+            if (!w) return;
+            const J = end === 0 ? part[0] : part.at(-1), J1 = end === 0 ? part[1] : part.at(-2), l = dist(J, J1);
+            const pt = edgeFrame(J, w.curve, [(J[0] - J1[0]) / l, (J[1] - J1[1]) / l], w.dir);
+            const { own, lo } = endRamp(rib, w, end), joined = flank.corners.get(`${rib.rimZ.toFixed(6)}:${sign}:${Math.sign(J[0])}`);
+            if (lo > Math.PI / 2 - 1e-3 && !joined) return;   // die Rippe beginnt erst auf dem Deckel
+            const knick = w.flush ? flushBreak(w.rv, H, own) : null, height = phi => w.flush ? flushHeight(phi, { rv: w.rv, H, ramp: own }) : H * rampAt(own, (phi - DECK_END) * w.rv, H);
+            const angles = cornerAngles(lo, Math.PI / 2, { rv: w.rv, H, root: rW > 0, ramp: w.flush ? null : own, end: lo, extra: knick === null ? [] : [knick] });
+            // Seitenrippe an derselben Stelle: eine durchgehende Rippe, Kehle und Kopf gehen über die Rundung ineinander über
+            const both = joined && joinedCorner(joined.from, { lo, height, angles }, joined), mix = (a, b) => joined ? phi => a + (b - a) * phi / (Math.PI / 2) : b;
+            const phis = both?.phis ?? angles;
+            const c = cornerStations((a, d, u) => (surfaceU(sign, ...pt(a, d)) ?? -Infinity) >= u, (a, d, u) => { const [x, z] = pt(a, d); return [x, sign * u, z]; }, phis, both?.height ?? height,
+              { rv: w.rv, cu: w.ref - w.rv, t, e, rW: mix(joined?.rW, rW), rK: mix(joined?.rK, rK), dip, normal: resolved.normal, limit: cap ?? Infinity, H: joined ? Math.min(H, joined.full) : H, tip: joined ? undefined : phis[0] });
+            if (joined?.key) wrapKeys[end] = joined.key;
+            // vom Deckel nach außen, ohne die Stoßzeile (deckungsgleich mit der Endzeile des Deckelstücks)
+            const outward = aligned(end === 0 ? stations[0] : stations.at(-1), c.stations.slice(0, -1).reverse());
+            stations = end === 0 ? [...outward.reverse(), ...stations] : [...stations, ...outward];
+            extra += c.added;
+          });
+          links.push({ stations, startKey: wrapKeys[0], endKey: wrapKeys[1], extra, name: `wallRib${sign > 0 ? "T" : "B"}${ri}_${start}` });
+        } else if (!rounded) {
           // gekippt: am Boden gespiegelt kippt die Zeile gegensinnig um den gespiegelten Drehpunkt
           const tl = r => r.tilt || r.lean ? (sign > 0 ? { tilt: r.tilt, lean: r.lean, pivot: r.pivot } : { tilt: -r.tilt, lean: -(r.lean ?? 0), pivot: -r.pivot }) : {};
           const hRows = partRows.map(r => sign > 0 ? { top: r.top, bottom: r.bottom, ...tl(r) } : { top: -r.bottom, bottom: -r.top, ...tl(r) });
@@ -1375,6 +1450,9 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null) {
 
   // Werkstoff über der Fläche: je Zelle höchste Oberkante − Fläche (alle Körper reichen von unter der Fläche nach oben)
   let added = flank.volume - flank.overlap + ringAdded;
+  const nets = isAlong => surfaces.filter(f => !f.body && f.triangles && !!f.along === isAlong).map(f => f.triangles);
+  const lengthwise = nets(true), crosswise = nets(false);
+  for (const j of flank.joints) added -= jointOverlap(j, lengthwise, crosswise);
   for (const { top, surf } of columns.values()) added += Math.max(0, top - surf) * RASTER * RASTER;
   return { surfaces, overlap: Math.max(0, bodyVolume - added), count, bosses: bossCount, volume: added, limitedBores, droppedBosses };
 }

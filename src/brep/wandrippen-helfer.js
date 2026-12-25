@@ -25,6 +25,8 @@ export const check = async (built, d, dense) => checkStep(createKit(await initOC
 export const build = async d => buildStep(createKit(await initOC()), d, "t.step");
 
 export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...NEAR, morphOn: true, morphLength: 200 };
+const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, SIDES = { wallRibLongOn: false, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck" };
+const SIDE_RAMPS = { wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" };
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -77,6 +79,22 @@ export const CASES = {
   "Rund: Teilung": { ...ROUND, wallRibSplitOn: true },
   "Rund: Throat-Flansch, Stützrippen": { ...ROUND, flangeOn: true, ribsOn: true },
   "Rund: Lamellen": { ...ROUND, vanesOn: true, vaneStart: 0, vaneCount: 3 },
+  // Enden auf der Rundung (wandrippen-rundung.js): Rampen entlang der Fläche, bündig bis zur nächsten Wand, gekippt
+  "Rund: Rampen gerade": { ...ROUND, ...RAMPS },
+  "Rund: Rampen Bogen kleiner als die Rippe": { ...ROUND, ...RAMPS, wallRibCrossRampShape: "round", wallRibCrossRampStart: 10 },
+  "Rund: Rampen Ellipse bündig": { ...ROUND, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampShape: "ellipse" },
+  "Rund: gekippt": { ...ROUND, wallRibNormal: true },
+  "Rund: gekippt, Rampen Bogen bündig": { ...ROUND, ...RAMPS, wallRibNormal: true, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" },
+  "Rund: über einer Grenze der Wand": { ...ROUND, wallRibCrossFrom: 100, wallRibCrossTo: 160 },
+  "Rund: über einer Grenze der Wand, gekippt": { ...ROUND, wallRibNormal: true, wallRibCrossFrom: 100, wallRibCrossTo: 160 },
+  // Seitenrippen auf der Rundung: eigene Enden bzw. mit der Deckelrippe durchgehend
+  "Rund: Seitenrippen stumpf": { ...ROUND, ...SIDES },
+  "Rund: Seitenrippen allein, bündig": { ...ROUND, ...SIDES, ...SIDE_RAMPS, wallRibCrossOn: false, wallRibFlankCrossMode: "own", wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 100 },
+  "Rund: durchgehend": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true },
+  "Rund: durchgehend, gekippt": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true, wallRibNormal: true },
+  "Rund: durchgehend, Zylinder": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankBossOn: true },
+  // stumpf: Längsrippe, Querrippen und Zylinder der Seite überlappen sich gegenseitig (Vereinen in einem Schritt verlor sie, kern.js fuseMany)
+  "Rund: Seitenrippen stumpf, Zylinder": { ...ROUND, ...SIDES, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankBossOn: true },
   // neben der Rundung wie ohne runden Throat
   "Rund daneben: gekippte Längsrippen": { morphOn: true, wallRibCrossOn: false, wallRibNormal: true },
   "Rund daneben: Zylinder": { morphOn: true, wallRibCrossBossOn: true },
@@ -92,21 +110,60 @@ async function ribVolumeError(p, built) {
   return (built.r.volume - kit.volumeOf(kit.readStep(built.parts.plain))) / net.wallRibs.volume - 1;
 }
 
-/** Ein it je genanntem Fall: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
+/**
+ * Gegenproben (Mutationsproben) am fertigen Horn eines Falls: gegen ein absichtlich falsches Sollmaß geprüft, muss die dünne Prüfung den
+ * genannten Kennwert melden. Spart den Bau eines falschen Horns; der Unterschied zwischen Körper und Soll ist derselbe.
+ */
+const ribs = (d, o) => ({ ...d, wallRibs: { ...d.wallRibs, ...o } }), flank = (d, o) => ribs(d, { flank: { ...d.wallRibs.flank, ...o } });
+const thicker = d => ribs(d, { thickness: d.wallRibs.thickness - 0.02 }), slimmer = l => l.map(o => ({ ...o, d: o.d - 0.02 })), shorter = r => ({ ...r, start: r.start - 0.1, end: r.end - 0.1 });
+const longRamp = d => { const r = d.wallRibs.ramps; return ribs(d, { ramps: { ...r, long: { ...r.long, start: r.long.start - 0.1 } } }); };
+const PROBES = {
+  "senkrecht, Längs- und Querrippen, beide Seiten": [["Dicke 0,02 zu groß", thicker, ["wandrippeSeiten"]]],
+  "gekippt, nur oben": [["Dicke 0,02 zu groß", thicker, ["wandrippeSeiten"]]],
+  "senkrecht, Zylinder, Bauhöhe 120, nur unten": [["Zylinder 0,02 zu dick", d => ribs(d, { bosses: slimmer(d.wallRibs.bosses) }), ["zylinderRadius"]]],
+  "Zylinder senkrecht zur Wand: nur oben": [["Zylinder mit falscher Achse", d => ribs(d, { bossNormal: false }), ["zylinder"]]],
+  "Seite: drei Längsrippen, eigene Querrippen, ohne Deckelrippen": [["Dicke 0,02 zu groß", thicker, ["seiteLaengs", "seiteQuerDicke"]]],
+  "Seite: Zylinder an allen Kreuzungen": [["Zylinder 0,02 zu dick", d => flank(d, { bosses: slimmer(d.wallRibs.flank.bosses) }), ["seiteZylinderRadius"]]],
+  "Seite: Rampen gerade an allen freien Enden": [["Rampen 0,1 zu lang", d => { const r = d.wallRibs.flank.ramps; return flank(d, { ramps: { long: shorter(r.long), cross: shorter(r.cross) } }); }, ["seiteRampe"]]],
+  "Ring: nur Querrippen": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["seiteRingOben"]]],
+  "Rampe: gerade an allen freien Enden, nur unten": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
+  "Rampe (Stoß): gekippt gerade an beiden Enden längs": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
+};
+
+/** Ein it je genanntem Fall, dazu seine Gegenproben: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
 export function itCases(names) {
   for (const name of names) {
     if (!(name in CASES)) throw new Error(`Wandrippen: unbekannter Fall ${name}`);
+    let done = null;
     it(name, async () => {
       const d = design(CASES[name]);
       expect(brepUncovered(d)).toEqual([]);
-      const built = await build(d), f = await check(built, d, true);
+      const built = await build(d);
+      done = built;
+      const f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
       if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
-      if (d.wallRibs.flank) expect(f.r.seiteStrahlen).toBeGreaterThan(0);
+      if (d.wallRibs.flank) expect(f.r.seiteStrahlen + (f.r.rundungStrahlen ?? 0)).toBeGreaterThan(0);
+      if (name.startsWith("Rund:")) expect(f.r.rundungStrahlen).toBeGreaterThan(0);
+      // Splitter (kern.js, slivers), Regressionsgrenzen: gemessen ab 0,157 bzw. 0,27 mm (2026-12-24); vorher 0,007 und 0,02. Nicht mit
+      // Seitenlängsrippe: an ihrer Faltung liegt ein Stück von 0,03 mm neben der Grenze der Wand (seitenrippen.js, offen)
+      if (name.startsWith("Rund:") && !d.wallRibs.flank?.long) {
+        const { breite, breiteOrt, kante, kanteOrt } = f.r.splitter;
+        expect(breite, `schmalste Fläche bei ${breiteOrt}`).toBeGreaterThan(0.13);
+        expect(kante, `kürzeste Kante bei ${kanteOrt}`).toBeGreaterThan(0.25);
+      }
+      // Bündige Rampen sind im STEP zum freien Ende hin abgesenkt (wandrippen-rundung.js, TAIL_DEPTH), im Netz nicht: kostet bei Seitenrippen
+      // allein 1,23 % (aus der Formel gerechnet, 2026-12-24; ohne Absenkung 0,17 % neben dem Netz)
+      const flush = d.wallRibs.ramps?.cross?.flush || d.wallRibs.flank?.ramps?.cross?.flush;
       // Regressionsgrenze: gemessen höchstens 0,7 % (das Netz zählt Kreuzungen über ein Raster); mit Flansch und gekippt zählt es anders
-      if (/^(Nahe|Rund:)/.test(name) && !d.flange) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(0.01);
+      if (/^(Nahe|Rund:)/.test(name) && !d.flange && !d.wallRibs.normal) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(flush ? 0.015 : 0.01);
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
+    }, 3600000);
+    for (const [what, wrong, keys] of PROBES[name] ?? []) it(`${name} – Gegenprobe: ${what}`, async () => {
+      expect(done, "Horn des Falls nicht gebaut").not.toBeNull();
+      const { over } = await check(done, wrong(design(CASES[name])), false);
+      for (const k of keys) expect(over.filter(x => x.startsWith(k)), `${k} in ${over.join("; ")}`).not.toEqual([]);
     }, 3600000);
   }
 }

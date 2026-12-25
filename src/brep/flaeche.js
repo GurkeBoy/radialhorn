@@ -75,33 +75,35 @@ export function createSurfaces(kit) {
    * gemeinsame Ränder (Stück k bei v = 1 und Stück k + 1 bei v = 0, Abschnitt m bei w = 1 und m + 1 bei w = 0) Interpolationen derselben
    * Formelpunkte zu denselben Parametern, also dieselbe Kurve. Fehler = |S(w, v) − F(w, v)| bei gleichen Parametern: Kantenmitte in w (auf
    * einer Gitterlinie v) zählt für w, Kantenmitte in v für v, die Zellmitte nur, wenn beide Kanten genau genug sind (dann für beide).
-   * Ergebnis: surfaces[k][m], maxDev, gitter.
+   * eps: Grenze, eine für alle oder je Abschnitt m eine (Liste). Ergebnis: surfaces[k][m], maxDev, gitter.
    */
   function fitPatches(Fs, wss, vss, eps = EPS_FORM) {
     wss = wss.map(ws => [...ws]); vss = vss.map(vs => [...vs]);
-    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > eps ? [(xs[i - 1] + x) / 2, x] : [x]);
+    const epsOf = m => Array.isArray(eps) ? eps[m] : eps;
+    // Fehler je Zelle in Vielfachen der Grenze ihres Abschnitts
+    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > 1 ? [(xs[i - 1] + x) / 2, x] : [x]);
     let worstAt = null;
     for (let it = 0; it < 20; it++) {
       const surfs = Fs.map((row, k) => row.map((F, m) => tensorInterp(F, wss[m], vss[k])));
       const dws = wss.map(ws => new Array(ws.length - 1).fill(0)), dvs = vss.map(vs => new Array(vs.length - 1).fill(0));
-      let maxDev = 0;
+      let maxDev = 0, over = false;
       worstAt = null;
       const note = (d, k, m, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, k, m, w, v, P: Fs[k][m](w, v) }; };
       surfs.forEach((row, k) => row.forEach((S, m) => {
-        const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k];
+        const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k], lim = epsOf(m);
         const err = (w, v) => { const p = S.Value(w, v), q = F(w, v); return Math.hypot(p.X() - q[0], p.Y() - q[1], p.Z() - q[2]); };
         for (let i = 0; i + 1 < ws.length; i++) for (let j = 0; j + 1 < vs.length; j++) {
           const wm = (ws[i] + ws[i + 1]) / 2, vm = (vs[j] + vs[j + 1]) / 2, ew = err(wm, vs[j]), ev = err(ws[i], vm);
-          dw[i] = Math.max(dw[i], ew); dv[j] = Math.max(dv[j], ev); maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
-          if (ew <= eps && ev <= eps) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > eps) { dw[i] = Math.max(dw[i], ec); dv[j] = Math.max(dv[j], ec); } }
+          dw[i] = Math.max(dw[i], ew / lim); dv[j] = Math.max(dv[j], ev / lim); over ||= ew > lim || ev > lim; maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
+          if (ew <= lim && ev <= lim) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > lim) { over = true; dw[i] = Math.max(dw[i], ec / lim); dv[j] = Math.max(dv[j], ec / lim); } }
         }
       }));
-      if (maxDev <= eps) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) } };
+      if (!over) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) } };
       for (const row of surfs) for (const S of row) S.delete();
       wss = wss.map((ws, m) => refine(ws, dws[m])); vss = vss.map((vs, k) => refine(vs, dvs[k]));
     }
     const wa = worstAt;   // wo der Fehler blieb (Stück k, Abschnitt m, Parameter, Punkt): ein Knick der Formel zeigt sich so
-    throw new Error(`Fläche: Genauigkeit ${eps} mm nach 20 Verfeinerungen nicht erreicht` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
+    throw new Error(`Fläche: Genauigkeit ${wa ? epsOf(wa.m) : eps} mm nach 20 Verfeinerungen nicht erreicht` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
   }
 
   /** Eine Fläche bzw. Abschnitte mit gemeinsamem v (Sonderfall von fitPatches mit einem Stück). */
@@ -207,6 +209,12 @@ export function createSurfaces(kit) {
     sw.Perform(new oc.Message_ProgressRange());
     const shells = parts(sw.SewedShape(), "TopAbs_SHELL");
     if (shells.length !== 1) throw new Error(`Körper: ${shells.length} Schalen nach dem Nähen`);
+    // eine offene Schale gibt trotzdem einen „Körper“, den jedes Vereinen still verliert (gemessen 2026-12-23): offene Kanten nennen
+    const open = Array.from({ length: sw.NbFreeEdges() }, (_, i) => sw.FreeEdge(i + 1));
+    if (open.length) {
+      const place = e => { const c = new oc.BRepAdaptor_Curve(e), a = c.FirstParameter(), b = c.LastParameter(); return [a, (a + b) / 2, b].map(t => { const p = c.Value(t); return [p.X(), p.Y(), p.Z()].map(v => v.toFixed(2)).join(" "); }).join(" – "); };
+      throw new Error(`Körper: ${open.length} offene Kanten nach dem Nähen (${open.slice(0, 4).map(place).join("; ")})`);
+    }
     let solid = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shells[0])).Solid();
     if (volumeOf(solid) < 0) solid = oc.TopoDS.Solid(solid.Reversed());
     return solid;

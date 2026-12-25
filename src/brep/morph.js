@@ -562,7 +562,8 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
    * tiefsten Beginn der Rundung (Seitenwand mindestens t hoch), vor der Seitenwand also in der Wand, sonst im Kanal (die Luft wird abgezogen).
    */
   function ribTop(H) {
-    const h0 = Math.min(t, rt, H) / 2, D = H - h0;
+    // H < 0: alles bis |H| unter der Außenfläche (zum Abziehen: die Rippen enden in der Wand), Unterseite 1 mm unter h = −|H|
+    const h0 = Math.min(t, rt, H) / 2, D = H > 0 ? H - h0 : 1;
     const lift = (shape, dy) => { const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, dy, 0)); return new oc.BRepBuilderAPI_Transform(shape, tr, true, false).Shape(); };
     const lower = (e, dy) => oc.TopoDS.Edge(lift(e, dy)), low = ([x, , z]) => [x, -D, z], ax = zF + sp.arcR;
     const Q = [sp.Q0[0], 0, 0], E0 = [sp.E[0], 0, sp.E[1]], Ec = [sp.E[0], cap, sp.E[1]], M0 = [sp.M[0], -D, sp.M[1]];
