@@ -61,8 +61,7 @@ function onRounding(d, G, touched) {
 /**
  * Wandrippen mit rundem Throat: freie Enden der Querrippen auf der Rundung der Außenkanten (wandrippen-rundung.js), übrige senkrechte Rippen
  * auch über ihr (deck.ribTop); alles, was die Lage aus der Formel der ungerundeten Außenfläche nimmt
- * (Rampen, Zylinder, Seitenrippen), nur neben der Rundung, wo beide gleich sind. Gekippte Rippen auf der Rundung nicht mit Bauhöhe: der
- * Schnitt an ihr verlor je nach Höhe alle Rippen (offen, entscheidungen.md 2026-12-25).
+ * (Rampen, Zylinder, Seitenrippen), nur neben der Rundung, wo beide gleich sind.
  */
 function roundThroatCovered(d) {
   const w = d.wallRibs, half = w.thickness / 2;
@@ -72,7 +71,6 @@ function roundThroatCovered(d) {
   // freie Enden der Querrippen auf der Rundung aus deren Formel (wandrippen-rundung.js); was sie nicht abdeckt, wirft
   let ends, sides;
   try { const rounds = roundEnds(d, G); ends = new Set(rounds.map(X => X.rib)); sides = roundSides(d, G, rounds).skip; } catch { return false; }
-  if (ends.size && w.normal && w.cap !== null) return false;
   if ((w.normal || w.cap !== null || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) && w.ribs.some(r => !ends.has(r) && ribOn(r))) return false;
   // gekippt wandert der Zylinder mit der Höhe (höchstens um die Rippenhöhe)
   if (w.bosses.some(b => touched(...b.center, b.d / 2 + (w.normal ? w.height : 0)))) return false;
@@ -399,7 +397,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   log.speicher.grundriss = memMB();
   step(`Wandrippen: Rippen (${tilt ? "gekippt" : "senkrecht"})`);
 
-  let ribs = null;
+  let ribs = null, capped = false;   // capped: Bauhöhe schon in den Rippen
   const rounds = plan ? roundEnds(d, G) : [];   // Enden der Querrippen auf der gerundeten Außenkante
   if (!plan) { /* nur Seitenrippen */ } else if (!tilt) {
     // ── senkrecht: Schicht von G.EMBED unter der Außenfläche bis H darüber, über dem beschnittenen Grundriss. Unten in der Wand, nicht bis zur
@@ -417,8 +415,8 @@ export function withWallRibs(kit, d0, body, deck, air) {
       ribs = r.ribs; Object.assign(log, r.log);
     } else ribs ??= common(top, upright(plan));
   } else if (rounds.length || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
-    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
-    ribs = r.ribs; Object.assign(log, r.log);
+    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+    ribs = r.ribs; capped = r.capped; Object.assign(log, r.log);
   } else {
     ribs = common(tiltLayer(), tiltTool());
   }
@@ -573,7 +571,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   }
 
   // Bauhöhe vor den Zylindern: ihre Oberseite liegt schon darunter (gekippt berührt ihr höchster Punkt die Ebene nur)
-  if (ribs && w.cap !== null) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
+  if (ribs && w.cap !== null && !capped) ribs = common(ribs, box(-B, 0, -B, B, w.cap, B));
 
   // ── Zylinder (zylinder.js): von δ unter der Fläche (in der Wand) bis zur Oberseite, Bohrung von oben ──
   const bores = [], shapes = bossShapes(d, G);

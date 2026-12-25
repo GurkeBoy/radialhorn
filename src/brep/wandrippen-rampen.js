@@ -120,6 +120,21 @@ export function rampLaw(shape, Lr, H) {
   };
 }
 
+/** Oberseite in der Ebene der Bauhöhe ohne Nähte: nur Kanten zwischen zwei Flächen dieser Ebene fallen weg, alle anderen sind gesperrt. */
+function oneTop(kit, body, cap) {
+  const { oc, parts } = kit;
+  const inPlane = f => parts(f, "TopAbs_VERTEX").every(v => Math.abs(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)).Y() - cap) < 1e-6) && new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), true).GetType() === "GeomAbs_Plane";
+  const seams = shape => { const es = parts(shape, "TopAbs_FACE").filter(inPlane).flatMap(f => parts(f, "TopAbs_EDGE")); return es.filter((e, i) => es.some((o, j) => j !== i && o.IsSame(e))); };
+  const inner = seams(body);
+  if (!inner.length) return body;
+  const u = new oc.ShapeUpgrade_UnifySameDomain(body, false, true, false);
+  for (const e of parts(body, "TopAbs_EDGE")) if (!inner.some(o => o.IsSame(e))) u.KeepShape(e);
+  u.Build();
+  const out = u.Shape(), left = seams(out).length;
+  if (left) throw new Error(`Wandrippen: Oberseite an der Bauhöhe mit ${left} Nähten`);
+  return out;
+}
+
 /**
  * Rippen mit Rampen bauen (senkrecht; gekippt mit ctx.tilt, layer, tool statt top).
  * @param ctx  { top: Schicht außen − EMBED bis + H, plan: vereinter Grundriss, planOuter, upright(face), rimEnds(rib) → [bool, bool] }
@@ -191,6 +206,11 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     return tilt ? common(ctx.layer, ctx.tool(plan)) : common(ctx.top, ctx.upright(plan));
   });
 
+  // Bauhöhe gekippter Rippen mit Enden auf der Rundung (wandrippen-rundung.js, capSections): das Netz samt den übrigen Rampen wird vor diesen
+  // Enden geschnitten, sie selbst haben die Ebene in ihrer Oberseite
+  const cap = tilt && rounds.length ? w.cap : null;
+  const topLam = (x, z) => { if (cap === null) return H; const y = G.lift(x, z, 0)[1], n = G.lift(x, z, 1)[1] - y; return n > 1e-9 ? Math.min(H, (cap - y) / n) : H; };
+
   // ── Stirnfläche des übrigen Stücks bei s = Lr, vier Kanten (unten, zwei Seiten, oben): senkrecht eben in der Querebene, gekippt die
   // Regelfläche entlang der Normalen über der Querrichtung B. Koordinaten eines Punkts: längs (Abstand von der Querlinie im Grundriss),
   // quer (Querlage), lam (Höhe über dem Fuß). Erkannt an ihren Ecken: gekippt ist sie angepasst (≤ EPS_FORM), 10·EPS_FORM trennt sie von
@@ -215,23 +235,25 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     }
     return { x: NaN, z: NaN, lam: NaN };   // kein eindeutiges Lot: der Punkt liegt nicht in der Schicht (jeder Vergleich damit schlägt fehl)
   };
-  const faces = parts(ribs0, "TopAbs_FACE").map(f => oc.TopoDS.Face(f));
-  for (const X of ends.filter(X => !X.full)) {
-    const f = X.at(X.E.Lr), B = tilt ? G.frame(X.R.sp, f.t).B : [f.n[0], 0, f.n[1]], bb = B[0] * B[0] + B[2] * B[2], bl = Math.sqrt(bb);
-    const coord = q => { const { x, z, lam } = dropOf(q), dx = x - f.p[0], dz = z - f.p[1]; return { q, quer: (dx * B[0] + dz * B[2]) / bb, laengs: (dx * B[2] - dz * B[0]) / bl, lam }; };
-    const near = q => Math.hypot(q[0] - f.p[0], q[2] - f.p[1]) <= half + Math.max(H, tilt ? -G.LAM_LO : 0) + 1;   // Lot höchstens so weit seitlich
-    const on = q => near(q) && (c => Math.abs(c.laengs) < (tilt ? 10 * EPS_FORM : 1e-6) && Math.abs(c.quer) < half + 1e-3)(coord(q));
-    const hit = faces.filter(F => parts(F, "TopAbs_VERTEX").map(xyzOf).every(on));
-    if (hit.length !== 1) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id}: ${hit.length} Flächen`);
-    const edges = parts(hit[0], "TopAbs_EDGE").map(e => oc.TopoDS.Edge(e));
-    if (edges.length !== 4) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id}: ${edges.length} Kanten (Knick der Außenfläche, nicht abgedeckt)`);
-    // Seiten: beide Ecken auf derselben Querlage (die anderen zwei Kanten laufen über die ganze Dicke); von diesen ist die untere der Boden
-    const info = edges.map(e => { const v = endsOfEdge(e).map(coord); return { e, v, side: Math.abs(v[0].quer - v[1].quer) < half ? Math.sign(v[0].quer) : 0, lam: (v[0].lam + v[1].lam) / 2 }; });
-    const sideP = info.find(i => i.side > 0), sideM = info.find(i => i.side < 0), [bottom, topE] = info.filter(i => !i.side).sort((a, b) => a.lam - b.lam);
-    if (!bottom || !sideP || !sideM || !topE) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id} nicht erkannt`);
-    const hi = i => (i.v[0].lam > i.v[1].lam ? i.v[0] : i.v[1]).q, lo = i => (i.v[0].lam > i.v[1].lam ? i.v[1] : i.v[0]).q;
-    X.face = { face: hit[0], fP: lo(sideP), fM: lo(sideM), tP: hi(sideP), tM: hi(sideM), top: topE.e, bottom: bottom.e, sideP: sideP.e, sideM: sideM.e };
-  }
+  const findFaces = (net, list) => {
+    const faces = parts(net, "TopAbs_FACE").map(f => oc.TopoDS.Face(f));
+    for (const X of list.filter(X => !X.full)) {
+      const f = X.at(X.E.Lr), B = tilt ? G.frame(X.R.sp, f.t).B : [f.n[0], 0, f.n[1]], bb = B[0] * B[0] + B[2] * B[2], bl = Math.sqrt(bb);
+      const coord = q => { const { x, z, lam } = dropOf(q), dx = x - f.p[0], dz = z - f.p[1]; return { q, quer: (dx * B[0] + dz * B[2]) / bb, laengs: (dx * B[2] - dz * B[0]) / bl, lam }; };
+      const near = q => Math.hypot(q[0] - f.p[0], q[2] - f.p[1]) <= half + Math.max(H, tilt ? -G.LAM_LO : 0) + 1;   // Lot höchstens so weit seitlich
+      const on = q => near(q) && (c => Math.abs(c.laengs) < (tilt ? 10 * EPS_FORM : 1e-6) && Math.abs(c.quer) < half + 1e-3)(coord(q));
+      const hit = faces.filter(F => parts(F, "TopAbs_VERTEX").map(xyzOf).every(on));
+      if (hit.length !== 1) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id}: ${hit.length} Flächen`);
+      const edges = parts(hit[0], "TopAbs_EDGE").map(e => oc.TopoDS.Edge(e));
+      if (edges.length !== 4) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id}: ${edges.length} Kanten (Knick der Außenfläche, nicht abgedeckt)`);
+      // Seiten: beide Ecken auf derselben Querlage (die anderen zwei Kanten laufen über die ganze Dicke); von diesen ist die untere der Boden
+      const info = edges.map(e => { const v = endsOfEdge(e).map(coord); return { e, v, side: Math.abs(v[0].quer - v[1].quer) < half ? Math.sign(v[0].quer) : 0, lam: (v[0].lam + v[1].lam) / 2 }; });
+      const sideP = info.find(i => i.side > 0), sideM = info.find(i => i.side < 0), [bottom, topE] = info.filter(i => !i.side).sort((a, b) => a.lam - b.lam);
+      if (!bottom || !sideP || !sideM || !topE) throw new Error(`Wandrippen: Stirnfläche der Rampe von ${X.R.rib.id} nicht erkannt`);
+      const hi = i => (i.v[0].lam > i.v[1].lam ? i.v[0] : i.v[1]).q, lo = i => (i.v[0].lam > i.v[1].lam ? i.v[1] : i.v[0]).q;
+      X.face = { face: hit[0], fP: lo(sideP), fM: lo(sideM), tP: hi(sideP), tM: hi(sideM), top: topE.e, bottom: bottom.e, sideP: sideP.e, sideM: sideM.e };
+    }
+  };
 
   // ── Rampe aus angepassten Flächen (oben, Seite −, unten, Seite +) der Formel, vernäht. ThruSections (bis 2026-12-21) baute Flächen, die
   // sich am Anfang der Rampe selbst durchdrangen (FreeCAD: BOPAlgo SelfIntersect an Boden × Seite, gekippt wie senkrecht; die ungleich
@@ -264,6 +286,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const from = vq => round ? round.s1(vq) : sA;
     // vor dem Beginn s0 der Rampe (Bogen mit Radius > H: s0 > 0) linear von 0 in die Wand bis lamA bei sA; mit Stufe am Rand: gleiche Höhe
     const wA = sv => (s0 - sv) / (s0 - sA);
+    const capped = round?.capped ?? null, secs = capped?.secs ?? round?.secs;
     const lamOf = (sv, vq) => round ? (sv >= round.s1(vq) + round.rest ? H : round.lam(sv - round.s1(vq))) : sv < s0 ? (stepStart ? H * g0 : lamA * wA(sv)) : sv <= Lr ? H * law.at(pOf(sv)).g : H;
     // Höhenregel w(x, z): vor dem Fokus knickt sie bei x = 0 (längs der Achse) – eine Rampe darüber ist nicht abgedeckt; die Fokuslinie
     // z = zF (dort springt ∂w/∂z von 1 auf 0) ist eine Knicklinie wie die übrigen
@@ -306,15 +329,17 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     };
     // Grenzen längs: fest s0 (Beginn der Rampe) und Lr (Ende der Rampe, nur bis in den Zylinder), dazu die Knicklinien; je Querlage dieselbe
     // Zahl in derselben Ordnung
-    const fixed = round ? (round.rest > 0.05 ? [null] : []) : [...(sA < s0 ? [s0] : []), ...(full ? [Lr] : [])];   // null: Ende der Rampe hinter der Rundung (je Querlage)
-    const fixedAt = vq => round ? fixed.map(() => round.s1(vq) + round.rest) : fixed;
+    // null: auf der Rundung je Querlage – Ende der Rampe dahinter (nicht, wenn es über der Bauhöhe liegt), Kreuzung mit ihr
+    const onRound = round ? [...(round.rest > 0.05 && !capped?.flat ? [vq => round.s1(vq) + round.rest] : []), ...(capped?.deck ? [capped.deck] : [])] : [];
+    const fixed = round ? onRound.map(() => null) : [...(sA < s0 ? [s0] : []), ...(full ? [Lr] : [])];
+    const fixedAt = vq => round ? onRound.map(f => f(vq)) : fixed;
     const knotsAt = vq => [from(vq), ...[...fixedAt(vq), ...crossings(vq)].sort((a, b) => a - b), sEnd];
     const kE = knotsAt(-half), kM = knotsAt(0), kP = knotsAt(half);
     if (kE.length !== kP.length || kE.length !== kM.length) throw new Error(`Wandrippen: Rampe von ${X.R.rib.id}: Knicklinie läuft nicht ganz über die Rippe (nicht abgedeckt)`);
     const fixedIdx = fixedAt(0).map(f => kM.indexOf(f));
     for (const [ks, q] of [[kE, -half], [kP, half]]) if (fixedAt(q).some((f, j) => ks.indexOf(f) !== fixedIdx[j]) || ks.some((v, i) => i && v - ks[i - 1] < 0.05))
       throw new Error(`Wandrippen: Rampe von ${X.R.rib.id}: Knicklinie kreuzt Beginn oder Ende der Rampe bzw. eine andere (nicht abgedeckt)`);
-    const nR = round ? round.secs.length : 0, nSec = kM.length - 1 + nR;   // die ersten nR Abschnitte: über den Winkel der Rundung
+    const nR = round ? secs.length : 0, nSec = kM.length - 1 + nR;   // die ersten nR Abschnitte: über den Winkel der Rundung
     log.rampenKnicke = (log.rampenKnicke ?? 0) + kM.length - 2 - fixed.length;
     // Abschnitt m: s von Grenze m bis m + 1 der Querlage; in der Rampe linear im Parameter der Kurve, sonst in s
     const sOf = (m, w, vq) => {
@@ -354,8 +379,8 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const along = (f, lam) => f.P.map((x, k) => x + lam * f.N[k]);
     // Unterseite hinter der Rundung: von deren Tiefe bis auf die des übrigen Stücks am Stoß
     const lowF0 = !round ? low : tilt ? (x, z, wt) => G.lift(x, z, -round.depth + wt * (round.depth - G.DELTA)) : (x, z, wt) => [x, O.h(x, z) - round.depth + wt * (round.depth - G.EMBED), z];
-    const topAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, round.secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq), [x, z] = foot(sv, vq); return toEdge(up(x, z, lamOf(sv, vq)), m, w, "o", topEdge, (a, b) => up(a, b, H), vq); };
-    const lowAt = (m, w, vq) => { if (m < nR) return along(endFoot(round, round.secs[m], w, vq), -round.depth); const [x, z] = foot(sOf(m, w, vq), vq); return toEdge(lowF0(x, z, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, (a, b) => low(a, b, 1), vq); };
+    const topAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq), [x, z] = foot(sv, vq); return toEdge(up(x, z, Math.min(lamOf(sv, vq), round ? topLam(x, z) : Infinity)), m, w, "o", topEdge, (a, b) => up(a, b, round ? topLam(a, b) : H), vq); };
+    const lowAt = (m, w, vq) => { if (m < nR) return along(endFoot(round, secs[m], w, vq), -round.depth); const [x, z] = foot(sOf(m, w, vq), vq); return toEdge(lowF0(x, z, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, (a, b) => low(a, b, 1), vq); };
     const ms = Array.from({ length: nSec }, (_, m) => m);
     // Seiten: gerade von unten nach oben (gekippt entlang der Normalen, senkrecht lotrecht – beides linear in λ bzw. h)
     // quer von a nach b (Querlage), oben bzw. unten
@@ -387,8 +412,13 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const rough = m => !!round && (m < nR ? round.rough : round.roughDeck);
     const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, [0, 1], ...vBe, [0, 1]], ms.map(m => rough(m) ? ROUGH_EPS : RAMP_EPS), ms.map(rough)));
     const iB = tops.length + 1;   // erste Unterseite (nach den Oberseiten und Seite −)
-    const faces = r.surfaces.flat().map(S.faceOfSurface);
     const edgeOf = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();
+    // Oberseite an der Bauhöhe: alle Abschnitte dort zusammen eine echte Ebene, begrenzt von ihren Rändern
+    const mFlat = !capped?.flat ? nSec : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - 1;
+    if (mFlat < nSec && tops.length > 1) throw new Error(`Wandrippen: Bauhöhe an ${X.R.rib.id} auf der Achse (nicht abgedeckt)`);
+    const flatTop = r.surfaces[0].slice(mFlat);
+    const faces = [...r.surfaces.flatMap((row, k) => k ? row : row.slice(0, mFlat)).map(S.faceOfSurface),
+      ...(flatTop.length ? [S.capOf([edgeOf(flatTop[0].UIso(0)), ...flatTop.map(f => edgeOf(f.VIso(1))), edgeOf(flatTop.at(-1).UIso(1)), ...flatTop.map(f => edgeOf(f.VIso(0)))])] : [])];
     // Abschluss quer bei u: senkrecht eben; gekippt die Regelfläche zwischen Unter- und Oberkante – entlang der Normalen gerade, also genau
     // der Querschnitt der Formel (je Stück der Oberseite eines; die Unterseite läuft in Gegenrichtung)
     const capsAt = (m, u) => tilt || round
@@ -411,7 +441,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
         }
         return { x, z, lam, vq };
       };
-      const topDev = q => { const { x, z, lam } = locate(q); return Math.abs(tilt ? lam - H : q[1] - up(x, z, H)[1]); };
+      const topDev = q => { const { x, z, lam } = locate(q); return Math.abs(tilt ? lam - (round ? topLam(x, z) : H) : q[1] - up(x, z, H)[1]); };
       const sideDev = q => { const { lam, vq } = locate(q); return lam > 0 ? Math.abs(Math.abs(vq) - half) : 0; };
       const alongEdge = (e, dev) => { const c = new oc.BRepAdaptor_Curve(e); let m = 0; for (let i = 0; i <= 20; i++) { const p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * i / 20); m = Math.max(m, dev([p.X(), p.Y(), p.Z()])); } return m; };
       const edgeDev = Math.max(alongEdge(F.top, topDev), ...(tilt ? [alongEdge(F.sideP, sideDev), alongEdge(F.sideM, sideDev)] : []));
@@ -423,10 +453,12 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     log.rampen.push({ rippe: X.R.rib.id, ende: X.E.side ? "Ende" : "Beginn", form: X.round ? "Rundung" : X.E.shape, laenge: +X.E.Lr.toFixed(3), abweichung: r.maxDev, gitter: r.gitter, stoss });
     return loft;
   }
-  const lofts = [];
-  for (const X of ends) { step(`Rampen: ${X.R.rib.id} aus Flächen`); lofts.push(formRamp(X)); }
+  const build = list => list.map(X => { step(`Rampen: ${X.R.rib.id} aus Flächen`); return formRamp(X); });
+  const onDeck = ends.filter(X => !X.round), onCorner = ends.filter(X => X.round);
+  findFaces(ribs0, cap === null ? ends : onDeck);
+  const lofts = build(onDeck);
   step("Rampen: vereinen");
-  let ribs = clock("vereinen", () => kit.fuseMany(ribs0, lofts.filter((_, i) => !ends[i].round)));
+  let ribs = clock("vereinen", () => kit.fuseMany(ribs0, lofts));
   // Ränder einmal für alle nach dem Vereinen beschneiden (einzeln lieferte der Schnitt für eine von drei gespiegelten Rampen still einen
   // leeren Körper, gemessen 2026-12-21); das übrige Netz liegt schon in der Draufsicht und darf dabei nicht kleiner werden – direkt am
   // Körper geprüft, nicht über Volumen (kern.js, volumeAndError). Fehlt eine Rampe, meldet es die Formelprüfung (wallRibCheck)
@@ -435,14 +467,19 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const lost = clock("kontrolle", () => kit.missing(ribs0, ribs).length);
     if (lost) throw new Error(`Wandrippen: beim Beschneiden der Rampen am Rand fehlen ${lost} Stücke des übrigen Netzes`);
   }
-  const onEdge = lofts.filter((_, i) => ends[i].round);   // stehen seitlich über: nach dem Beschneiden
+  if (cap !== null) {
+    ribs = clock("vereinen", () => common(ribs, ctx.box(-B, 0, -B, B, cap, B)));
+    findFaces(ribs, onCorner);
+  }
+  const onEdge = build(onCorner);   // stehen seitlich über: nach dem Beschneiden
   if (onEdge.length) {
     const before = ribs;
     ribs = clock("vereinen", () => kit.fuseMany(before, onEdge));
     // BRepAlgoAPI_Fuse meldet einen verlorenen Körper nicht (gemessen 2026-12-23: gültig, ein Körper, das übrige Netz fehlte)
     const lost = clock("kontrolle", () => [before, ...onEdge].map(p => kit.missing(p, ribs).length));
     if (lost.some(n => n > 0)) throw new Error(`Wandrippen: beim Vereinen mit den Enden auf der Rundung gehen Stücke verloren (${lost.join(", ")})`);
+    if (cap !== null) ribs = oneTop(kit, ribs, cap);
   }
   log.rampenZeit = Object.fromEntries(Object.entries(time).map(([k, v]) => [k, +v.toFixed(1)]));
-  return { ribs, log };
+  return { ribs, log, capped: cap !== null };
 }

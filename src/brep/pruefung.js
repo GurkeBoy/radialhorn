@@ -801,7 +801,7 @@ export function ribCheck(kit, d, b, dense = true) {
  * Stellen des Wegs (≥ 6 mm von den Enden; nicht an Zylindern, Kreuzungen, Stützrippen):
  * - senkrecht: von oben Oberkante − Fläche (am Körper ohne Rippen, b.plain) = H bzw. bis zur Bauhöhe (Fläche höher als die Bauhöhe: keine Rippe); quer auf halber Höhe ein Stück der
  *   Breite Dicke.
- * - gekippt: entlang der Normalen der Bezugsfläche vom Fuß (1 mm darunter) Oberkante bei 1 + H (nicht in den Rundungen der Bezugsfläche:
+ * - gekippt: entlang der Normalen der Bezugsfläche vom Fuß (1 mm darunter) Oberkante bei 1 + H bzw. an der Bauhöhe (nicht in den Rundungen der Bezugsfläche:
  *   dort steht der Fuß bis ≈ 0,1 mm neben der Wand, die Höhe zählt von der Wand); die Seiten: der Fußpunkt der Seite (Versatz ±Dicke/2 auf
  *   der Fläche) auf H/2 gehoben liegt auf dem Rand – Strahl quer von 2 mm außen, erster Eintritt bei 2.
  * Dazu: der Körper ohne Rippen liegt ganz im Körper mit Rippen (falls nicht schon ribCheck das prüft).
@@ -859,8 +859,9 @@ export function wallRibCheck(kit, d0, b, dense = true) {
     spots.forEach((q, i) => {
       if (G.tilt) {
         // Rampen: Sollhöhe H · Anteil entlang der Normalen (wandrippen-rampen.js)
-        const Hq = H * q.f;
-        if (w.cap !== null && at(fr[i], half, Hq)[1] >= w.cap - 0.5) return;
+        // Bauhöhe: entlang der Normalen nur bis zur Ebene (unter 1 mm Rest nicht geprüft)
+        const Hq = w.cap === null || fr[i].N[1] < 1e-9 ? H * q.f : Math.min(H * q.f, (w.cap - fr[i].P[1]) / fr[i].N[1]);
+        if (w.cap !== null && Hq < 1) return;
         shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
         // Seitenfläche: Fußpunkt der Seite auf halbe Höhe gehoben, Strahl von 2 mm außen quer durch die Rippe, erster Eintritt bei 2 (unter
         // 1 mm Rippenhöhe nicht: der Strahl streifte die Wand)

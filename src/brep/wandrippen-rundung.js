@@ -14,8 +14,9 @@
  */
 import { shellPlan, roundingTouched } from "./morph.js";
 import { DECK_END, flushBreak, flushHeight, rampAt, rampGap } from "../rib-corner.js";
+import { EPS_FORM } from "./formen.js";
 import { flankGeometry } from "./seitenrippen.js";
-import { arcMap, JOINT_GAP, knickLines, STRIP } from "./wandrippen-rampen.js";
+import { arcMap, JOINT_GAP, knickLines, ROUGH_EPS, STRIP } from "./wandrippen-rampen.js";
 
 /** Stoß an das übrige Netz: so weit hinter dem Deckelrand der Rundung bzw. dem Ende der Rampe [mm]. */
 const JOINT = 2;
@@ -26,6 +27,8 @@ const TAIL_DEPTH = 0.3;
 const RIGHT = Math.PI / 2, E = 1e-4;
 /** Durchgehende Rippe: Länge der Schräge an einem stumpfen Ende der einen auf der anderen [mm] (schmaler wäre sie in CAD nicht zu verrunden). */
 const STEP_RUN = 1.5;
+/** Stück der Oberseite neben der Kreuzung mit der Bauhöhe mindestens so lang bzw. hoch [mm] (wie zwischen zwei Knicklinien, wandrippen-rampen.js). */
+const MIN_STEP = 0.05;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 /** Rundung als Fläche: A(τ, v), Grenzen ihrer Abschnitte, Höhe des Deckels darüber (Bezugsfläche gekippt, sonst Außenfläche). */
@@ -115,10 +118,22 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what }) {
     if (!seams.has(key)) { const q = raw(1, vq), P = R.lift(q.P[0], q.P[2], 0), P1 = R.lift(q.P[0], q.P[2], 1); seams.set(key, { dP: P.map((x, k) => x - q.P[k]), dN: out ? [0, 0, 0] : P1.map((x, k) => x - P[k] - q.N[k]) }); }
     return seams.get(key);
   };
+  // Gekippt eine Richtung für die ganze Dicke, wie die Ansicht (rib-corner.js, cornerStations): von der Normalen der Seitenwand zu der des Deckels,
+  // cos θ · N0 + sin θ · N1 auf der Mittellinie. Mit der Normalen jedes Punkts liefen die Seiten über einer nach innen gekrümmten Außenkontur (enger als
+  // die Rippe hoch ist) oben zusammen, die Oberseite faltete sich (0,13 mm, gemessen 2026-12-25). Zum Deckelrand hin geht der Unterschied zu
+  // dessen Richtung je Querlage ein (dort hält der Radius der Bezugsfläche die Seiten auseinander, wandrippen.js).
+  let axis = null;
   const at = (v, vq) => {
     const q = raw(v, vq), b = v * v * (3 - 2 * v);
-    if (b === 0) return q;
-    const { dP, dN } = seam(vq), N = q.N.map((x, k) => x + b * dN[k]), l = Math.hypot(...N);
+    let turn = null;
+    if (!out) {
+      const deckN = vq1 => { const { dN } = seam(vq1); return raw(1, vq1).N.map((x, k) => x + dN[k]); };
+      axis ??= { N0: raw(0, 0).N, N1: deckN(0) };
+      const th = v * RIGHT, own = deckN(vq), N = axis.N0.map((x, k) => Math.cos(th) * x + Math.sin(th) * axis.N1[k] + b * (own[k] - axis.N1[k])), l = Math.hypot(...N);
+      turn = N.map(x => x / l);
+    }
+    if (b === 0) return turn ? { ...q, N: turn } : q;
+    const { dP, dN } = seam(vq), N = turn ?? q.N.map((x, k) => x + b * dN[k]), l = Math.hypot(...N);
     return { ...q, P: q.P.map((x, k) => x + b * dP[k]), N: N.map(x => x / l) };
   };
   // Bereich der Rippe auf der Rundung (τ, Höhenlinien w) und kleinster Radius
@@ -278,9 +293,63 @@ export function deckSection(G, X) {
 
 /** Fußpunkt, Richtung und Höhe eines Endes einer Deckelrippe (roundEnds) an der Stelle w des Abschnitts sc, Querlage vq. */
 export function endFoot(X, sc, w, vq) {
+  if (sc.flat) { const v = sc.flat(vq), f = X.at(v + (1 - v) * w, vq); return { ...f, h: capHeight(f, sc.cap) }; }   // capSections, eben
+  if (sc.of) { const a = sc.from(vq), f = endFoot(X, sc.of, a + (sc.to(vq) - a) * w, vq); return { ...f, h: Math.min(f.h, capHeight(f, sc.cap)) }; }   // capSections
   if (sc.wall) { const y = sc.y(w, vq); return { ...X.foot(y, vq), h: sc.hy(y, vq) }; }
   if (sc.deck) return sc.deck(w, vq);
   const { v, h } = sc.at(w); return { ...X.at(v, vq), h };
+}
+
+/** Höhe über der Fläche, in der die Rippe die Ebene der Bauhöhe erreicht (entlang ihrer Höhenrichtung). */
+const capHeight = (f, cap) => f.N[1] > 1e-9 ? (cap - f.P[1]) / f.N[1] : Infinity;
+
+/**
+ * Bauhöhe gekippter Rippen: gehört zur Form der Oberseite, das Ende wird nicht nachträglich geschnitten (der Schnitt verlor je nach Höhe alle
+ * Rippen, gemessen 2026-12-25). Die Oberseite steigt vom freien Ende zum Deckel und kreuzt die Ebene höchstens einmal: dort wird der
+ * Abschnitt geteilt, dahinter ist sie eben.
+ * @returns {{ secs, deck, flat }}  secs: Abschnitte auf der Rundung, geteilt, Höhe höchstens bis zur Ebene; deck(vq): s der Kreuzung auf dem
+ *   Deckel oder null; flat: am Stoß eben
+ */
+function capSections(G, X, cap, half, what) {
+  const all = [...X.secs, deckSection(G, X)], qs = [-half, -half / 2, 0, half / 2, half], N = 100, not = why => { throw new Error(`${what}: Bauhöhe ${why} (nicht abgedeckt)`); };
+  const top = (sc, x, vq) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + f.h * f.N[k]); }, over = (sc, x, vq) => top(sc, x, vq)[1] - cap;
+  // bündig mit der Oberkante gibt es nichts zu schneiden; über einem Knick gilt die gröbere Grenze der Fläche dort (die Formel springt um 8·10⁻⁴ mm)
+  const eps = m => (m < X.secs.length ? X.rough : X.roughDeck) ? ROUGH_EPS : EPS_FORM;
+  let where = null;
+  const last = qs.map(vq => {
+    const seen = [];   // Kreuzungen: Abschnitt und Schritt
+    let prev = null;
+    all.forEach((sc, m) => { for (let i = 0; i <= N; i++) {
+      const f = endFoot(X, sc, i / N, vq), up = f.P[1] + f.h * f.N[1] > cap + eps(m);
+      if (up && !(capHeight(f, cap) >= MIN_STEP)) not("unter der Fläche");
+      if (prev !== null && up !== prev) seen.push([m, i]);
+      prev = up;
+    } });
+    if (seen.length > 1 || (seen.length && !prev)) not("mehrmals gekreuzt");
+    const m = seen.length ? seen[0][0] : null;
+    if (where === null) where = { m }; else if (where.m !== m) not("an der Grenze zweier Abschnitte");
+    if (seen.length && seen[0][1] === 0) not("an der Grenze zweier Abschnitte");
+    return prev;
+  });
+  if (last.some(v => v !== last[0])) not("am Stoß");
+  const { m } = where, memo = new Map();
+  const cross = vq => {
+    const key = vq.toFixed(12);
+    if (!memo.has(key)) { let lo = 0, hi = 1; for (let i = 0; i < 60; i++) { const x = (lo + hi) / 2; if (over(all[m], x, vq) > 0) hi = x; else lo = x; } memo.set(key, (lo + hi) / 2); }
+    return memo.get(key);
+  };
+  if (m !== null) for (const vq of qs) {   // kein Stück schmaler als MIN_STEP
+    const p = top(all[m], cross(vq), vq);
+    for (const x of [0, 1]) if (Math.hypot(...top(all[m], x, vq).map((v, k) => v - p[k])) < MIN_STEP) not("an der Grenze zweier Abschnitte");
+  }
+  // dahinter ein einziges ebenes Stück bis zum Deckelrand: Knicke der Höhe über der Ebene (Ende der Rampe) sind weggeschnitten, eine Teilung dort
+  // ließe nur kurze Kanten am Fuß der Rippe zurück (0,09 und 0,16 mm, gemessen 2026-12-25)
+  const whole = sc => ({ of: sc, from: () => 0, to: () => 1, cap }), n = X.secs.length;
+  const secs = !last[0] || m === n ? X.secs.map(whole)
+    : m === null ? [{ flat: () => X.secs[0].at(0).v, cap }]
+      : [...X.secs.slice(0, m).map(whole), { of: X.secs[m], from: () => 0, to: cross, cap }, { flat: vq => X.secs[m].at(cross(vq)).v, cap }];
+  const s0 = X.s1;
+  return { secs, flat: last[0], deck: m === n ? vq => s0(vq) + (X.joint - s0(vq)) * cross(vq) : null };
 }
 
 /**
@@ -344,6 +413,7 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
  * @param d  brepInput mit wallRibs, G  deckGeometry(d)
  * @returns [{ rib, sp, m, side, joint, depth, secs, s1(vq), at(v, vq) → { P, N }, lam(x), rest }]  leer ohne runden Throat
  *   s: Abstand vom Ende im Grundriss; joint: s am Stoß; x: Abstand hinter dem Deckelrand der Rundung
+ *   gekippt mit Bauhöhe dazu capped (capSections); secs und lam bleiben ohne sie (die Prüfung rechnet sie selbst ein)
  */
 export function roundEnds(d, G) {
   if (!(d.morph?.r > 0)) return [];
@@ -388,6 +458,7 @@ export function roundEnds(d, G) {
         lam: hd.deck, rest: hd.rest, joint });
     }
     if (mine.length === 2 && mine[0].joint + mine[1].joint > m.L - JOINT) throw new Error(`${what}: Enden treffen sich (nicht abgedeckt)`);
+    if (G.tilt && w.cap !== null) for (const X of mine) X.capped = capSections(G, X, w.cap, half, what);
     out.push(...mine);
   }
   return out;
