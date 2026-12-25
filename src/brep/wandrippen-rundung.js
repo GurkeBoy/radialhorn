@@ -48,9 +48,10 @@ export function roundingOf(d, G, sp0 = shellPlan(d)) {
  * @param plan   (t, vq) → [x, z] rechts (x ≥ 0)
  * @param out    t → Richtung der Rippe nach außen im Grundriss (senkrechte Rippe: Höhe in der Ebene aus ihr und der Senkrechten); null: gekippt,
  *               Höhe entlang der Flächennormalen
+ * @param deck   gekippte Deckelrippe: { frame(t) → Rahmen der Rippenmitte, onLine(f, vq, λ) } (rechts); daran schließt die Rundung an
  * @param tEnd   Parameter auf der Außenkontur; scale: Größenordnung von t; half: halbe Dicke
  */
-export function cornerMap(R, { plan, out, tEnd, scale, half, what }) {
+export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }) {
   const { A, bounds } = R;
   // Schnitt der Zeile v der Rundung mit der Fußlinie: (t, τ) per Newton, Start von der Mittellinie. Die Zeile knickt an den Grenzen der
   // Abschnitte: Newton bleibt je Abschnitt in dessen Bereich (Ableitung nur aus ihm) und geht erst an der Grenze in den nächsten; wollen beide
@@ -118,24 +119,69 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what }) {
     if (!seams.has(key)) { const q = raw(1, vq), P = R.lift(q.P[0], q.P[2], 0), P1 = R.lift(q.P[0], q.P[2], 1); seams.set(key, { dP: P.map((x, k) => x - q.P[k]), dN: out ? [0, 0, 0] : P1.map((x, k) => x - P[k] - q.N[k]) }); }
     return seams.get(key);
   };
-  // Gekippt eine Richtung für die ganze Dicke, wie die Ansicht (rib-corner.js, cornerStations): von der Normalen der Seitenwand zu der des Deckels,
-  // cos θ · N0 + sin θ · N1 auf der Mittellinie. Mit der Normalen jedes Punkts liefen die Seiten über einer nach innen gekrümmten Außenkontur (enger als
-  // die Rippe hoch ist) oben zusammen, die Oberseite faltete sich (0,13 mm, gemessen 2026-12-25). Zum Deckelrand hin geht der Unterschied zu
-  // dessen Richtung je Querlage ein (dort hält der Radius der Bezugsfläche die Seiten auseinander, wandrippen.js).
-  let axis = null;
-  const at = (v, vq) => {
+  const at = out ? (v, vq) => {
     const q = raw(v, vq), b = v * v * (3 - 2 * v);
-    let turn = null;
-    if (!out) {
-      const deckN = vq1 => { const { dN } = seam(vq1); return raw(1, vq1).N.map((x, k) => x + dN[k]); };
-      axis ??= { N0: raw(0, 0).N, N1: deckN(0) };
-      const th = v * RIGHT, own = deckN(vq), N = axis.N0.map((x, k) => Math.cos(th) * x + Math.sin(th) * axis.N1[k] + b * (own[k] - axis.N1[k])), l = Math.hypot(...N);
-      turn = N.map(x => x / l);
-    }
-    if (b === 0) return turn ? { ...q, N: turn } : q;
-    const { dP, dN } = seam(vq), N = turn ?? q.N.map((x, k) => x + b * dN[k]), l = Math.hypot(...N);
+    if (b === 0) return q;
+    const { dP, dN } = seam(vq), N = q.N.map((x, k) => x + b * dN[k]), l = Math.hypot(...N);
     return { ...q, P: q.P.map((x, k) => x + b * dP[k]), N: N.map(x => x / l) };
-  };
+  } : tilted();
+  /**
+   * Gekippt: Rahmen der Rippenmitte wie auf dem Deckel (rippenseiten.js). Höhenrichtung N von der Normalen der Seitenwand zu der des Deckels,
+   * cos θ · N0 + sin θ · N1, wie die Ansicht (rib-corner.js, cornerStations); Querrichtung B ebenso. Der Fuß der Querlage vq liegt auf derselben Zeile
+   * der Rundung, vq neben der Mitte entlang B gemessen: beide Seiten genau die Dicke auseinander. (Bis 2026-12-25 Seitenlinien im Grundriss versetzt: am
+   * Fuß 3,8 bis 4,3 statt 4 mm; mit der Normalen jedes Punkts falteten sich die Enden.) Am Deckelrand (b = 1) gilt für jede Querlage der
+   * Rahmen des Deckels an ihrer Stelle des Wegs.
+   */
+  function tilted() {
+    const memoAt = new Map(), dot = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2], unit = a => { const l = Math.hypot(...a); return a.map(x => x / l); };
+    const surfDeck = vq => { const { N } = raw(1, vq), { dN } = seam(vq); return unit(N.map((x, k) => x + dN[k])); };
+    const rims = new Map(), rim = vq => {   // am Deckelrand: Fuß, Rahmen
+      const key = vq.toFixed(12);
+      if (!rims.has(key)) {
+        const q = raw(1, vq), P = q.P.map((x, k) => x + seam(vq).dP[k]);
+        rims.set(key, { q, P, f: deck ? deck.frame(q.t) : null, N: deck ? deck.frame(q.t).N : surfDeck(0) });
+      }
+      return rims.get(key);
+    };
+    const mid = v => { const q = raw(v, 0), b = v * v * (3 - 2 * v); return q.P.map((x, k) => x + b * seam(0).dP[k]); };
+    // Querrichtung B senkrecht zu N und zum Weg der Mitte (Ableitung des Polynoms durch fünf Stellen), am Rand die des Deckels; Vorzeichen wie die
+    // Querlage im Grundriss
+    const N0 = raw(0, 0).N, N1 = rim(0).N, plus = raw(0, half).P.map((x, k) => x - raw(0, -half).P[k]), DV = 1e-3;
+    const along = v => {
+      const c = Math.min(1 - 2 * DV, Math.max(2 * DV, v)), x = (v - c) / DV, xs = [-2, -1, 0, 1, 2], T = [0, 0, 0];
+      xs.forEach((xi, i) => {
+        const o = xs.filter((_, k) => k !== i), g = o.reduce((a, xj, j) => a + o.reduce((m, xk, k) => k === j ? m : m * (x - xk), 1), 0) / o.reduce((m, xk) => m * (xi - xk), 1);
+        mid(c + xi * DV).forEach((y, k) => { T[k] += g * y; });
+      });
+      return T;
+    };
+    const across = v => { const N = unit(N0.map((x, k) => Math.cos(v * RIGHT) * x + Math.sin(v * RIGHT) * N1[k])), B = unit(cross(N, along(v))); return { N, B }; };
+    const sgn = dot(across(0).B, plus) < 0 ? -1 : 1, off = deck ? rim(0).f.B.map((x, k) => x - sgn * across(1).B[k]) : [0, 0, 0];
+    const rows = new Map(), axes = v => {   // je Zeile einmal: gilt für alle Querlagen
+      const key = v.toFixed(13);
+      if (!rows.has(key)) { const { N, B } = across(v), b = v * v * (3 - 2 * v); rows.set(key, { N, B: unit(B.map((x, k) => sgn * x + b * off[k])) }); }
+      return rows.get(key);
+    };
+    const footOn = (v, vq) => {
+      const q0 = raw(v, 0), b = v * v * (3 - 2 * v), { N, B } = axes(v), M = mid(v), one = rim(vq);
+      const dP = seam(vq).dP, posOf = tau => { const th = v * RIGHT, r = A(tau, 1)[1] - A(tau, 0)[1], p = A(tau, v), c = A(tau, 0), h = R.surf(c[0], c[2])[0]; return [p[0] + b * dP[0], h - r * (1 - Math.sin(th)) + b * dP[1], p[2] + b * dP[2]]; };
+      const want = vq + b * (deck ? dot(one.P.map((x, k) => x - mid(1)[k]), axes(1).B) - vq : 0);
+      let tau = raw(v, vq).tau, P = null;
+      if (vq !== 0) {
+        const g = x => dot(posOf(x).map((y, k) => y - M[k]), B) - want;
+        // Sekante mit Einschluss: g wächst oder fällt monoton entlang der Zeile
+        let a = tau, c = tau + 1e-3, ga = g(a), gc = g(c);
+        for (let i = 0; i < 60 && Math.abs(gc) > 1e-11 && gc !== ga; i++) { const n = c - gc * (c - a) / (gc - ga); a = c; ga = gc; c = Math.max(bounds[0], Math.min(bounds.at(-1), n)); gc = g(c); }
+        if (!(Math.abs(gc) < 1e-7)) throw new Error(`${what}: Seite bei v ${v.toFixed(3)}, quer ${vq.toFixed(2)} nicht gefunden`);
+        tau = c; P = posOf(tau);
+      } else P = M;
+      const own = deck ? one.N : N1, Nq = b === 0 ? N : unit(N.map((x, k) => x + b * (own[k] - N1[k])));
+      // Höhe über der Fläche entlang N; am Deckelrand wie dort als Abstand von der Bezugsfläche gemessen
+      const raise = !deck || b === 0 || vq === 0 ? h => h : h => h + b * (deck.onLine(one.f, vq, h).mu - deck.onLine(one.f, vq, 0).mu - h);
+      return { ...q0, tau, r: q0.r, P, N: Nq, raise };
+    };
+    return (v, vq) => { const key = v.toFixed(13) + "|" + vq.toFixed(12); if (!memoAt.has(key)) memoAt.set(key, footOn(v, vq)); return memoAt.get(key); };
+  }
   // Bereich der Rippe auf der Rundung (τ, Höhenlinien w) und kleinster Radius
   let rMin = Infinity, lo = Infinity, hi = -Infinity, wLo = Infinity, wHi = -Infinity;
   for (const v of [0, 0.25, 0.5, 0.75, 1]) for (const vq of [-half, 0, half]) {
@@ -285,7 +331,7 @@ export function deckSection(G, X) {
   const O = G.tilt ? null : G.outer();
   return { deck: (w, vq) => {
     const s0 = X.s1(vq), s = s0 + (X.joint - s0) * w, t = X.m.tOf(X.side ? X.m.L - s : s), h = X.lam(s - s0);
-    if (G.tilt) { const f = G.frame(X.sp, t), x = f.P[0] + vq * f.B[0], z = f.P[2] + vq * f.B[2], P = G.lift(x, z, 0); return { P, N: G.lift(x, z, 1).map((v, k) => v - P[k]), h }; }
+    if (G.tilt) { const f = G.frame(X.sp, t), q = G.onLine(f, vq, 0); return { P: q.p, N: f.N, h: G.onLine(f, vq, h).mu - q.mu }; }
     const p = X.sp.P(t), D = X.sp.D(t), l = Math.hypot(...D), x = p[0] + vq * D[1] / l, z = p[1] - vq * D[0] / l;
     return { P: [x, O.h(x, z), z], N: [0, 1, 0], h };
   } };
@@ -297,7 +343,7 @@ export function endFoot(X, sc, w, vq) {
   if (sc.of) { const a = sc.from(vq), f = endFoot(X, sc.of, a + (sc.to(vq) - a) * w, vq); return { ...f, h: Math.min(f.h, capHeight(f, sc.cap)) }; }   // capSections
   if (sc.wall) { const y = sc.y(w, vq); return { ...X.foot(y, vq), h: sc.hy(y, vq) }; }
   if (sc.deck) return sc.deck(w, vq);
-  const { v, h } = sc.at(w); return { ...X.at(v, vq), h };
+  const { v, h } = sc.at(w), f = X.at(v, vq); return { ...f, h: f.raise ? f.raise(h) : h };
 }
 
 /** Höhe über der Fläche, in der die Rippe die Ebene der Bauhöhe erreicht (entlang ihrer Höhenrichtung). */
@@ -313,8 +359,10 @@ const capHeight = (f, cap) => f.N[1] > 1e-9 ? (cap - f.P[1]) / f.N[1] : Infinity
 function capSections(G, X, cap, half, what) {
   const all = [...X.secs, deckSection(G, X)], qs = [-half, -half / 2, 0, half / 2, half], N = 100, not = why => { throw new Error(`${what}: Bauhöhe ${why} (nicht abgedeckt)`); };
   const top = (sc, x, vq) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + f.h * f.N[k]); }, over = (sc, x, vq) => top(sc, x, vq)[1] - cap;
-  // bündig mit der Oberkante gibt es nichts zu schneiden; über einem Knick gilt die gröbere Grenze der Fläche dort (die Formel springt um 8·10⁻⁴ mm)
-  const eps = m => (m < X.secs.length ? X.rough : X.roughDeck) ? ROUGH_EPS : EPS_FORM;
+  // Bündig mit der Oberkante gibt es nichts zu teilen. Über einem Knick steht die Oberseite dabei bis 0,008 mm über der Ebene (Ausrundung der
+  // Bezugsfläche, Q2 bei Bauhöhe 60,4): kein eigenes ebenes Stück, ein Splitter; die Form ist auf die Ebene begrenzt (whole), ihre Fläche dort
+  // ohnehin nur auf ROUGH_EPS genau. Die Schwelle wählt nur zwischen Teilen und Begrenzen, über die Ebene kommt die Form in keinem Fall
+  const eps = m => (m < X.secs.length ? X.rough : X.roughDeck) ? 2 * ROUGH_EPS : EPS_FORM;
   let where = null;
   const last = qs.map(vq => {
     const seen = [];   // Kreuzungen: Abschnitt und Schritt
@@ -389,7 +437,7 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
   const w = d.wallRibs, half = w.thickness / 2, end = m.L - 2 * STRIP - 0.1, DS = 0.25, qs = [-half, -half / 2, 0, half / 2, half];
   const foot = (s, vq) => {
     const t = m.tOf(side ? m.L - s : s);
-    if (G.tilt) { const f = G.frame(sp, t); return [f.P[0] + vq * f.B[0], f.P[2] + vq * f.B[2]]; }
+    if (G.tilt) { const q = G.onLine(G.frame(sp, t), vq, 0); return [q.x, q.z]; }
     const p = sp.P(t), D = sp.D(t), l = Math.hypot(...D); return [p[0] + vq * D[1] / l, p[1] - vq * D[0] / l];
   };
   // Kreuzungen je Linie und Querlage (auf DS genau; Abstand zum Stoß mindestens 2·DS)
@@ -435,9 +483,10 @@ export function roundEnds(d, G) {
       if (!rib.rim?.[side]) throw new Error(`${what}: Ende nicht auf dem Rand des Deckels (nicht abgedeckt)`);
       const tEnd = side ? sp.b : sp.a, mir = Math.sign(form.P(tEnd)[0]), dirOf = t => { const D = form.D(t), l = Math.hypot(...D) * (side ? 1 : -1); return [mir * D[0] / l, D[1] / l]; };
       const plan = G.tilt
-        ? (t, vq) => { const f = G.frame(form, t); return [mir * (f.P[0] + vq * f.B[0]), f.P[2] + vq * f.B[2]]; }
+        ? (t, vq) => { const q = G.onLine(G.frame(form, t), vq, 0); return [mir * q.x, q.z]; }
         : (t, vq) => { const p = form.P(t), D = form.D(t), l = Math.hypot(...D); return [mir * (p[0] + vq * D[1] / l), p[1] - vq * D[0] / l]; };
-      const map = cornerMap(R, { plan, out: G.tilt ? null : dirOf, tEnd, scale: Math.abs(sp.b - sp.a), half, what });
+      const deck = G.tilt ? { frame: t => { const f = G.frame(form, t), m1 = a => [mir * a[0], a[1], a[2]]; return { P: m1(f.P), N: m1(f.N), B: m1(f.B), own: f }; }, onLine: (f, vq, lam) => G.onLine(f.own, vq, lam) } : null;
+      const map = cornerMap(R, { plan, deck, out: G.tilt ? null : dirOf, tEnd, scale: Math.abs(sp.b - sp.a), half, what });
       const depth = depthOf(G.tilt ? -G.LAM_LO : d.wall / 2 + 1, map, what);
       const ramp = { length: side ? cr.end : cr.start, shape: cr.shape }, hd = deckHeight({ rv: map.r, H: w.height, ramp, flush: cr.flush });
       if (hd.lo > RIGHT - 0.05) throw new Error(`${what}: Rampe beginnt erst auf dem Deckel (nicht abgedeckt)`);

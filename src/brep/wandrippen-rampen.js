@@ -188,6 +188,10 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       const skew = (() => { const f = at(sTo); return endDir[0] * f.D[0] + endDir[1] * f.D[1]; })();   // Versatz der Ecke längs je mm Querlage
       const side = sg => ss.filter(s => s === sTo || s < sTo + Math.min(0, sg * wq * skew) - 0.5).map(s => { const f = at(s), q = s === sTo ? endDir : f.n; return [f.p[0] + sg * wq * q[0], f.p[1] + sg * wq * q[1]]; });
       const pts = [...side(1), ...side(-1).reverse()];
+      if (tilt && !full) {   // Stirn des übrigen Stücks: eben, aufgespannt von B und N der Rippenmitte
+        const f = G.frame(R.sp, E.at(sTo)), rule = q => ({ E: f.P.map((v, k) => v + q * f.B[k]), N: f.N });
+        ctx.capFace(rule(wq), rule(-wq));
+      }
       const law = rampLaw(E.shape, E.Lr, H);
       ends.push({ R, E, rim, round: E.round ?? null, at, law, full, others: [...new Set([...others].map(ctx.footOf))], strip: faceOfAny(pts.map((p, i) => segment(p, pts[(i + 1) % pts.length]))),
       });
@@ -209,37 +213,25 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   // Bauhöhe gekippter Rippen mit Enden auf der Rundung (wandrippen-rundung.js, capSections): das Netz samt den übrigen Rampen wird vor diesen
   // Enden geschnitten, sie selbst haben die Ebene in ihrer Oberseite
   const cap = tilt && rounds.length ? w.cap : null;
-  const topLam = (x, z) => { if (cap === null) return H; const y = G.lift(x, z, 0)[1], n = G.lift(x, z, 1)[1] - y; return n > 1e-9 ? Math.min(H, (cap - y) / n) : H; };
+  /** Punkt der Oberseite: Querlage vq im Rahmen f, λ über der Bezugsfläche, höchstens bis zur Ebene der Bauhöhe (diese entlang N). */
+  const topPoint = (f, vq, lam, limit = cap) => {
+    const t = G.onLine(f, vq, lam);
+    if (limit === null || t.p[1] <= limit || f.N[1] < 1e-9) return t.p;
+    return t.p.map((v, k) => v + (limit - t.p[1]) / f.N[1] * f.N[k]);
+  };
 
   // ── Stirnfläche des übrigen Stücks bei s = Lr, vier Kanten (unten, zwei Seiten, oben): senkrecht eben in der Querebene, gekippt die
-  // Regelfläche entlang der Normalen über der Querrichtung B. Koordinaten eines Punkts: längs (Abstand von der Querlinie im Grundriss),
-  // quer (Querlage), lam (Höhe über dem Fuß). Erkannt an ihren Ecken: gekippt ist sie angepasst (≤ EPS_FORM), 10·EPS_FORM trennt sie von
+  // Ebene aus Querrichtung B und Normale N der Rippenmitte. Koordinaten eines Punkts: längs (Abstand von dieser Ebene), quer (Querlage),
+  // lam (Höhe über dem Fuß). Erkannt an ihren Ecken: gekippt ist sie angepasst (≤ EPS_FORM), 10·EPS_FORM trennt sie von
   // jeder anderen Fläche (deren Ecken liegen mindestens 1 mm entfernt) ──
   const xyzOf = v => { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)); return [p.X(), p.Y(), p.Z()]; };
   const endsOfEdge = e => parts(e, "TopAbs_VERTEX").map(xyzOf);
-  // Fuß (x, z) und Höhe λ zu einem Punkt: senkrecht der Grundriss selbst, gekippt das Lot auf die Bezugsfläche
-  const dropOf = q => {
-    if (!tilt) return { x: q[0], z: q[2], lam: q[1] };
-    // bis der Schritt nicht mehr kleiner wird: die Neigung der Bezugsfläche (Profilpunkt per Nullstelle) rauscht um ≈ 2·10⁻⁹, das Lot also um
-    // λ mal so viel (gemessen 2026-12-22: 3·10⁻⁸ mm bei λ = 15); verlangt ist 1/100 der Formelgrenze
-    let x = q[0], z = q[2], lam = 0, last = Infinity;
-    for (let i = 0; i < 5000; i++) {
-      const P = G.lift(x, z, 0), P1 = G.lift(x, z, 1), N = P1.map((v, k) => v - P[k]), dv = q.map((v, k) => v - P[k]);
-      lam = dv[0] * N[0] + dv[1] * N[1] + dv[2] * N[2];
-      const ex = dv[0] - lam * N[0], ez = dv[2] - lam * N[2];
-      x += ex; z += ez;
-      const e = Math.hypot(ex, ez);
-      if (e < EPS_FORM / 100 && e >= last / 2) return { x, z, lam };
-      if (e === 0) return { x, z, lam };
-      last = e;
-    }
-    return { x: NaN, z: NaN, lam: NaN };   // kein eindeutiges Lot: der Punkt liegt nicht in der Schicht (jeder Vergleich damit schlägt fehl)
-  };
   const findFaces = (net, list) => {
     const faces = parts(net, "TopAbs_FACE").map(f => oc.TopoDS.Face(f));
     for (const X of list.filter(X => !X.full)) {
       const f = X.at(X.E.Lr), B = tilt ? G.frame(X.R.sp, f.t).B : [f.n[0], 0, f.n[1]], bb = B[0] * B[0] + B[2] * B[2], bl = Math.sqrt(bb);
-      const coord = q => { const { x, z, lam } = dropOf(q), dx = x - f.p[0], dz = z - f.p[1]; return { q, quer: (dx * B[0] + dz * B[2]) / bb, laengs: (dx * B[2] - dz * B[0]) / bl, lam }; };
+      const T = tilt ? (F => { const n = F.N, b = F.B; return { P: F.P, N: n, L: [b[1] * n[2] - b[2] * n[1], b[2] * n[0] - b[0] * n[2], b[0] * n[1] - b[1] * n[0]] }; })(G.frame(X.R.sp, f.t)) : null, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const coord = q => { if (tilt) { const v = q.map((c, k) => c - T.P[k]); return { q, quer: dot(v, B), laengs: dot(v, T.L), lam: dot(v, T.N) }; } const dx = q[0] - f.p[0], dz = q[2] - f.p[1]; return { q, quer: (dx * B[0] + dz * B[2]) / bb, laengs: (dx * B[2] - dz * B[0]) / bl, lam: q[1] }; };
       const near = q => Math.hypot(q[0] - f.p[0], q[2] - f.p[1]) <= half + Math.max(H, tilt ? -G.LAM_LO : 0) + 1;   // Lot höchstens so weit seitlich
       const on = q => near(q) && (c => Math.abs(c.laengs) < (tilt ? 10 * EPS_FORM : 1e-6) && Math.abs(c.quer) < half + 1e-3)(coord(q));
       const hit = faces.filter(F => parts(F, "TopAbs_VERTEX").map(xyzOf).every(on));
@@ -262,14 +254,13 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   // Rampe im Parameter ihrer Kurve, dann bis in den Zylinder (STRIP hinter dem Stückende, volle Höhe) bzw. bis kurz vor den Stoß. ──
   const O = tilt ? null : G.outer();
   const zFoc = tilt ? G.zFoc : O.zFoc;
-  const up = (x, z, lam) => tilt ? G.lift(x, z, lam) : [x, O.h(x, z) + lam, z];
-  const low = (x, z, wt = 0) => tilt ? G.lift(x, z, G.LAM_LO + wt * (-G.DELTA - G.LAM_LO)) : [x, O.h(x, z) - G.EMBED, z];   // wt 0 … 1: von der Tiefe der Rampe bis zur Unterseite der Schicht
+  const up = (x, z, lam) => [x, O.h(x, z) + lam, z];
   function formRamp(X) {
     const sp = X.R.sp, tAt = X.E.at, round = X.round;
     // Fuß quer bei vq: gekippt in der Tangentialebene (wie die Seiten, wandrippen.js: sideOf), senkrecht im Grundriss (Normale wie X.at)
     const foot = (sv, vq) => {
       const t = tAt(sv);
-      if (tilt) { const f = G.frame(sp, t); return [f.P[0] + vq * f.B[0], f.P[2] + vq * f.B[2]]; }
+      if (tilt) { const q = G.onLine(G.frame(sp, t), vq, 0); return [q.x, q.z]; }
       const p = sp.P(t), D = unit(sp.D(t)); return [p[0] + vq * D[1], p[1] - vq * D[0]];
     };
     const law = X.law, Lr = X.E.Lr, full = X.full;
@@ -306,7 +297,9 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     // s = c(vq) hängt von der Querlage ab (die Linie läuft schräg über die Rippe). Gesucht als Nullstellen von w − w_Knick und z − zF.
     const lines = knickLines(G);
     const crossMemo = new Map();
-    const crossings = vq => {
+    // gekippt knickt die Richtung der Rippe, wo ihre Mitte die Linie kreuzt: dort über die ganze Dicke geteilt (die Oberseite selbst ist glatt)
+    const crossings = vq0 => {
+      const vq = tilt ? 0 : vq0;
       const key = vq.toFixed(12);
       if (round?.roughDeck) return [];   // schräg abgeschnittene Ecke: nicht geteilt (ROUGH_EPS)
       if (crossMemo.has(key)) return crossMemo.get(key);
@@ -372,15 +365,17 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const gapMemo = new Map();
     const gap = (name, edge, form, vq) => {
       const key = name + vq.toFixed(12);
-      if (!gapMemo.has(key)) { const [x, z] = foot(Lr, vq), p = form(x, z), q = edge(vq); gapMemo.set(key, q.map((v, k) => v - p[k])); }
+      if (!gapMemo.has(key)) { const p = form(vq), q = edge(vq); gapMemo.set(key, q.map((v, k) => v - p[k])); }
       return gapMemo.get(key);
     };
     const toEdge = (p, m, w, name, edge, form, vq) => { if (full || m !== nSec - 1) return p; const g = gap(name, edge, form, vq); return p.map((v, k) => v + w * g[k]); };
     const along = (f, lam) => f.P.map((x, k) => x + lam * f.N[k]);
     // Unterseite hinter der Rundung: von deren Tiefe bis auf die des übrigen Stücks am Stoß
-    const lowF0 = !round ? low : tilt ? (x, z, wt) => G.lift(x, z, -round.depth + wt * (round.depth - G.DELTA)) : (x, z, wt) => [x, O.h(x, z) - round.depth + wt * (round.depth - G.EMBED), z];
-    const topAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq), [x, z] = foot(sv, vq); return toEdge(up(x, z, Math.min(lamOf(sv, vq), round ? topLam(x, z) : Infinity)), m, w, "o", topEdge, (a, b) => up(a, b, round ? topLam(a, b) : H), vq); };
-    const lowAt = (m, w, vq) => { if (m < nR) return along(endFoot(round, secs[m], w, vq), -round.depth); const [x, z] = foot(sOf(m, w, vq), vq); return toEdge(lowF0(x, z, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, (a, b) => low(a, b, 1), vq); };
+    const deep = round ? round.depth : tilt ? -G.LAM_LO : G.EMBED, bed = tilt ? G.DELTA : G.EMBED;
+    const lowOn = (sv, vq, wt) => { const lam = -deep + wt * (deep - bed); if (tilt) return G.onLine(G.frame(sp, tAt(sv)), vq, lam).p; const [x, z] = foot(sv, vq); return [x, O.h(x, z) + lam, z]; };
+    const topOn = (sv, vq, lam) => { if (tilt) return topPoint(G.frame(sp, tAt(sv)), vq, lam, round ? cap : null); const [x, z] = foot(sv, vq); return up(x, z, lam); };
+    const topAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq); return toEdge(topOn(sv, vq, lamOf(sv, vq)), m, w, "o", topEdge, q => topOn(Lr, q, H), vq); };
+    const lowAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.raise ? f.raise(-round.depth) : -round.depth); } return toEdge(lowOn(sOf(m, w, vq), vq, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, q => lowOn(Lr, q, 1), vq); };
     const ms = Array.from({ length: nSec }, (_, m) => m);
     // Seiten: gerade von unten nach oben (gekippt entlang der Normalen, senkrecht lotrecht – beides linear in λ bzw. h)
     // quer von a nach b (Querlage), oben bzw. unten
@@ -431,18 +426,12 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       // gekippt auch die Seiten über der Wand (λ > 0, halbe Dicke) – mehr als EPS_FORM heißt, dass Formel und übriges Stück hier nicht
       // dasselbe sind (z. B. an einer Rundung der Bezugsfläche)
       rest = [F.face];
-      const locate = q => {
-        const { x, z, lam } = dropOf(q);
-        let sv = Lr, vq = 0;
-        for (let it = 0; it < 30; it++) {
-          const f0 = foot(sv, vq), e = 1e-6, fs = foot(sv + e, vq), fv = foot(sv, vq + e);
-          const a11 = (fs[0] - f0[0]) / e, a21 = (fs[1] - f0[1]) / e, a12 = (fv[0] - f0[0]) / e, a22 = (fv[1] - f0[1]) / e, det = a11 * a22 - a12 * a21, dx = x - f0[0], dz = z - f0[1];
-          sv += (a22 * dx - a12 * dz) / det; vq += (-a21 * dx + a11 * dz) / det;
-        }
-        return { x, z, lam, vq };
+      const fE = tilt ? G.frame(sp, tAt(Lr)) : null, inF = (q, a) => q.reduce((s, v, k) => s + (v - fE.P[k]) * a[k], 0);   // Rahmen am Stoß
+      const topDev = q => {
+        if (!tilt) return Math.abs(q[1] - up(q[0], q[2], H)[1]);
+        const vq = Math.max(-half, Math.min(half, inF(q, fE.B))); return Math.abs(inF(q.map((v, k) => v - topOn(Lr, vq, H)[k] + fE.P[k]), fE.N));
       };
-      const topDev = q => { const { x, z, lam } = locate(q); return Math.abs(tilt ? lam - (round ? topLam(x, z) : H) : q[1] - up(x, z, H)[1]); };
-      const sideDev = q => { const { lam, vq } = locate(q); return lam > 0 ? Math.abs(Math.abs(vq) - half) : 0; };
+      const sideDev = q => inF(q, fE.N) > 0 ? Math.abs(Math.abs(inF(q, fE.B)) - half) : 0;
       const alongEdge = (e, dev) => { const c = new oc.BRepAdaptor_Curve(e); let m = 0; for (let i = 0; i <= 20; i++) { const p = c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * i / 20); m = Math.max(m, dev([p.X(), p.Y(), p.Z()])); } return m; };
       const edgeDev = Math.max(alongEdge(F.top, topDev), ...(tilt ? [alongEdge(F.sideP, sideDev), alongEdge(F.sideM, sideDev)] : []));
       if (!(edgeDev <= EPS_FORM)) throw new Error(`Wandrippen: Rampe von ${X.R.rib.id}: Kante der Stirnfläche ${edgeDev.toExponential(2)} mm neben der Formel (über ${EPS_FORM})`);

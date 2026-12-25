@@ -15,6 +15,7 @@ import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
 import { JOINT_GAP, deckRamps, ROUGH_EPS } from "./wandrippen-rampen.js";
+import { onRule } from "./rippenseiten.js";
 import { deckSection, endFoot, roundEnds, roundSides } from "./wandrippen-rundung.js";
 import { rampShape } from "../plate-body.js";
 import { step } from "./fortschritt.js";
@@ -824,7 +825,9 @@ export function wallRibCheck(kit, d0, b, dense = true) {
     if (w.bosses.some(o => Math.hypot(o.center[0] - x, o.center[1] - z) < o.d / 2 + 2 + (G.tilt ? Math.max(H, o.h) * Math.hypot(...[0, 2].map(k => G.lift(...o.center, 1)[k] - G.lift(...o.center, 0)[k])) : 0))) return;
     // Kreuzung: ein anderes Rippenstück näher als Dicke + 2 mm (der Querstrahl träfe beide)
     if (w.ribs.some(o => o !== rib && o.path.some(p => Math.hypot(p[0] - x, p[1] - z) < w.thickness + 2))) return;
-    if (G.tilt && G.fillets.some(fl => G.wOf(x, z) > fl.a - w.thickness && G.wOf(x, z) < fl.b + w.thickness)) return;
+    // in einer Rundung der Bezugsfläche steht der Fuß neben der Wand: nur die Seiten prüfen, nicht die Höhe (bis 2026-12-25 ganz ausgelassen –
+    // genau dort war die Rippe oben zu dünn)
+    const bent = !!G.tilt && G.fillets.some(fl => G.wOf(x, z) > fl.a - w.thickness && G.wOf(x, z) < fl.b + w.thickness);
     // dieselbe Stelle nur einmal (eine Stelle der Teilung kann mit einer Rampenstelle zusammenfallen, z. B. ¾ der Rippe = Mitte einer Rampe
     // über die halbe Rippe): zwei gleiche Strahlen in einem Bündel verschmelzen im Boolean, einer bliebe leer (gemessen 2026-12-21)
     if (spots.some(o => o.rib === rib && Math.hypot(o.x - x, o.z - z) < 1e-9)) return;
@@ -832,7 +835,7 @@ export function wallRibCheck(kit, d0, b, dense = true) {
     if (mine.some(X => along(X) < X.joint + 1)) return;
     const f = !R ? 1 : !mine.length ? R.factor(R.m.aOf(t))
       : Math.min(1, ...R.ends.filter(E => !mine.some(X => X.side === E.side)).map(E => rampShape(E.shape, E.side ? R.m.L - R.m.aOf(t) : R.m.aOf(t), E.Lr, H)));
-    spots.push({ rib, sp, t, x, z, n: [D[1] / l, -D[0] / l], f });
+    spots.push({ rib, sp, t, x, z, n: [D[1] / l, -D[0] / l], f, bent });
   };
   for (const rib of w.ribs) {
     const sp = G.curveOf(rib, false);
@@ -862,11 +865,11 @@ export function wallRibCheck(kit, d0, b, dense = true) {
         // Bauhöhe: entlang der Normalen nur bis zur Ebene (unter 1 mm Rest nicht geprüft)
         const Hq = w.cap === null || fr[i].N[1] < 1e-9 ? H * q.f : Math.min(H * q.f, (w.cap - fr[i].P[1]) / fr[i].N[1]);
         if (w.cap !== null && Hq < 1) return;
-        shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
+        if (!q.bent) shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
         // Seitenfläche: Fußpunkt der Seite auf halbe Höhe gehoben, Strahl von 2 mm außen quer durch die Rippe, erster Eintritt bei 2 (unter
         // 1 mm Rippenhöhe nicht: der Strahl streifte die Wand)
         if (Hq >= 1) for (const e of [1, -1]) {
-          const [x, z] = G.sideOf(q.sp, e, half, q.rib.range).P(q.t), P = G.lift(x, z, Hq / 2);
+          const P = onRule(G.sideOf(q.sp, e, half, q.rib.range).rule, q.t, Hq / 2);
           shoot((sg > 0 ? 0 : 3) + (e > 0 ? 1 : 2), [my(P.map((v, k) => v + e * 2 * fr[i].B[k])), my(P.map((v, k) => v - e * (w.thickness + 4) * fr[i].B[k]))], `Seite ${e > 0 ? "+" : "−"} ${where(q)}`,
             hs => { const dd = Math.abs(hs[0][0] - 2); if (dd > r.wandrippeSeiten) r.wandrippeSeitenOrt = `Seite ${e > 0 ? "+" : "−"} ${where(q)}, Stücke ${hs.length}`; r.wandrippeSeiten = Math.max(r.wandrippeSeiten, dd); });
         }

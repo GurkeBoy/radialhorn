@@ -9,10 +9,10 @@
  *   Rampen der Höhenkörper außen um H nach oben (von der halben Wandstärke darunter) über dem auf die Draufsicht außen beschnittenen Grundriss.
  * - Gekippt (senkrecht zur Wand, wallRibNormal): Schicht von −δ (δ = Wand/2, in der Wand) bis +H über der Außenfläche (Seitenriss-Versatz,
  *   radial.js: Höhenkörper) ∩ Werkzeug. Werkzeug je Schleife des Grundriss-Umrisses: jede Umrisskante (Fußlinie) auf die Bezugsfläche
- *   gehoben und entlang ihrer Normalen ausgezogen; Löcher (Felder zwischen sich kreuzenden Rippen) abgezogen. Bezugsfläche = Außenfläche,
+ *   gehoben und entlang der Normalen an der Rippenmitte ausgezogen (rippenseiten.js); Löcher (Felder zwischen sich kreuzenden Rippen) abgezogen. Bezugsfläche = Außenfläche,
  *   im Seitenriss an jeder Knicklinie mit einem Kreisbogen gerundet (Radius TILT_TURN / Knickwinkel): Normale und Fuß sind dort glatt.
- *   Fußlinie einer Seite = Draufsicht von P ± Dicke/2 · B auf der Bezugsfläche (B quer zur Rippe in der Tangentialebene): die Breite am Fuß
- *   ist genau die Dicke, auf halber Höhe weicht sie mit der Wölbung der Wand ab (gemessen ≤ 0,03 mm).
+ *   Fußlinie einer Seite = Draufsicht von P ± Dicke/2 · B auf der Bezugsfläche (B quer zur Rippe in der Tangentialebene): die Breite
+ *   ist in jeder Höhe die Dicke.
  * Zylinder (zylinder.js): Achse senkrecht oder entlang der Wandnormalen, Bohrung von oben; Bauhöhe: Rippen mit h ≤ cap geschnitten. Mit der Schale vereint,
  * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
  * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
@@ -22,11 +22,12 @@
 import { flareStart } from "../horn-math.js";
 import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
-import { sideProfile } from "./radial.js";
+import { filletClothoidForm, sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { flankRibsCovered, flankGeometry, flankRibSolids, ringGeometry } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
+import { capForm, cornerOf, onRule } from "./rippenseiten.js";
 import { roundEnds, roundSides } from "./wandrippen-rundung.js";
 import { step } from "./fortschritt.js";
 import { shellPlan, roundingTouched } from "./morph.js";
@@ -176,7 +177,11 @@ export function deckGeometry(d) {
       return r;
     }
     const wOf = (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x));
-    return { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
+    // Grenzen der Verrundung im Seitenriss (und der Knick der Krümmung in der Klothoide), auf die Außenfläche versetzt wie in morph.js: glatt, aber
+    // die Krümmung springt – gekippte Rippen drehen sich dort plötzlich anders (turnsIn)
+    const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null;
+    const turns = d.fillet ? [d.fillet.zT1, ...(fc ? [fc.P(fc.uKnick)[1]] : []), d.fillet.zT2].map(z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m); }) : [];
+    return { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
   // EMBED: so tief (lotrecht) reichen die senkrechten Rippen in die Wand; gekippt entsprechend DELTA entlang der Normalen
@@ -185,7 +190,7 @@ export function deckGeometry(d) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
   }
-  const { tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, outerW, wOf } = g.outer();
+  const { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, outerW, wOf } = g.outer();
 
 
   // ── Bezugsfläche: Kreisbogen je Knicklinie, tangential an beide Seiten, Radius R = TILT_TURN / Knickwinkel. Das Werkzeug reicht entlang
@@ -233,8 +238,21 @@ export function deckGeometry(d) {
    */
   function sideOf(sp, sg, half, range) {
     const clamp = u => Math.min(range[1], Math.max(range[0], u));
+    // Stellen in (a, b), an denen die Mitte eine der Höhenlinien ws kreuzt
+    const crossed = (ws, a, b) => ws.flatMap(wb => {
+      const f = u => { const [x, z] = sp.P(clamp(u)); return wOf(x, z) - wb; }, n = 400, out = [];
+      for (let i = 0; i < n; i++) { const u0 = a + (b - a) * i / n, u1 = a + (b - a) * (i + 1) / n; if (f(u0) * f(u1) <= 0 && f(u0) !== 0) out.push(bisect(f, u0, u1)); }
+      return out;
+    });
     return {
       range,
+      // Gerade der Seitenfläche (rippenseiten.js): aus dem Rahmen der Rippenmitte; hinter dem Bereich mit dem Rahmen an dessen Ende
+      rule: u => { const c = clamp(u), f = frame(sp, c), q = c === u ? f.P : (([x, z]) => [x, refSurf(x, z)[0], z])(sp.P(u)); return { E: q.map((v, k) => v + sg * half * f.B[k]), N: f.N }; },
+      // Stellen im Bereich (a, b), an denen die Drehung der Richtung springt: die Mitte kreuzt eine dieser Linien
+      cuts: (a, b) => crossed(fillets.flatMap(f => [f.a, f.b]), a, b),
+      // Grenze der Verrundung im Seitenriss zwischen a und b? Dort nicht teilen: die Schale hat auf dieser Linie selbst eine Kante, die Teilung lag am Fuß
+      // der Seite 0,04 mm daneben (die Mitte kreuzt an anderer Stelle als die Seite) – das Vereinen verschluckte die Kante dazwischen (2026-12-25)
+      turnsIn: (a, b) => crossed(turns, a, b).length > 0,
       P: u => { const c = clamp(u), p = sp.P(c), D = sp.D(c), Bv = Bof(p[0], p[1], D[0], D[1]), q = sp.P(u); return [q[0] + sg * half * Bv[0], q[1] + sg * half * Bv[2]]; },
       D: u => {
         const D = sp.D(u);
@@ -251,7 +269,25 @@ export function deckGeometry(d) {
   };
   /** Punkt (x, z) der Draufsicht entlang der Normalen um λ gehoben. */
   const lift = (x, z, lam) => { const { h, N } = normalAt(x, z); return [x + lam * N[0], h + lam * N[1], z + lam * N[2]]; };
-  Object.assign(g, { sideOf, frame, lift, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap });
+  /**
+   * Querlage vq im Rahmen f (Mitte der Rippe): wo die Gerade P + vq·B + μ·N die Höhe λ über der Bezugsfläche erreicht (Oberseite der Schicht λ = H,
+   * Unterseite −δ, Fläche selbst 0). @returns {{ p: Punkt, mu, x, z: Fuß des Lots }}
+   */
+  const onLine = (f, vq, lam) => {
+    let x = f.P[0] + vq * f.B[0], z = f.P[2] + vq * f.B[2], mu = lam, last = Infinity;
+    const E = f.P.map((v, k) => v + vq * f.B[k]), h = 1e-4, at = m => E.map((v, k) => v + m * f.N[k]);
+    if (vq === 0) return { p: at(lam), mu, x, z };
+    for (let i = 0; i < 40; i++) {
+      const L = lift(x, z, lam), F = at(mu).map((v, k) => v - L[k]), e = Math.hypot(...F);
+      if (e < EPS_FORM / 100 && e >= last / 2 || e === 0) return { p: at(mu), mu, x, z };
+      last = e;
+      const cx = lift(x + h, z, lam).map((v, k) => (v - L[k]) / h), cz = lift(x, z + h, lam).map((v, k) => (v - L[k]) / h), n = f.N.map(v => -v);
+      const det = (a, b, c) => a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1]) + c[0] * (a[1] * b[2] - a[2] * b[1]), D = det(cx, cz, n);
+      x += det(F, cz, n) / D; z += det(cx, F, n) / D; mu += det(cx, cz, F) / D;
+    }
+    throw new Error("Wandrippen: Höhe über der Bezugsfläche an der Rippenseite nicht gefunden (nicht abgedeckt)");
+  };
+  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap });
   return g;
 }
 
@@ -298,12 +334,15 @@ export function withWallRibs(kit, d0, body, deck, air) {
     const ts = [a, ...cuts, b], ps = [p0, ...cuts.map(form.P), p1];
     return ts.slice(0, -1).map((t, k) => fitOne(form, t, ts[k + 1], ps[k], ps[k + 1]));
   };
+  const capFace = (r0, r1) => { srcForms.push({ form: capForm(r0, r1), a: 0, b: 1 }); };   // gerade Stirn quer zur Rippe
+  const cap = (p, m, u) => { if (tilt) capFace(p.rule(u), m.rule(u)); };
   // Ring über die Kante: Lage je Ende (ringGeometry); der Grundriss der Rippe geht an der Außenkontur geradeaus weiter
   const rings = w.flank?.cross.some(c => c.connect?.top || c.connect?.bottom) ? ringGeometry(d) : [];
   const ringEnds = new Map(rings.map(R => [R.rib, R.us]));
   function footprint(rib) {
     const ends = ringEnds.get(rib) ?? null, sp = curveOf(rib, true, ends ? rib.corner.side + 2 : RIM_EXT, ends), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
     const l0 = fl.P(sp.a), l1 = fl.P(sp.b), r0 = fr.P(sp.a), r1 = fr.P(sp.b);
+    cap(fl, fr, sp.a); cap(fl, fr, sp.b);
     return faceOfAny([...fitSplit(fl, sp.a, sp.b, l0, l1), segment(l1, r1), ...fitSplit(fr, sp.a, sp.b, r0, r1), segment(r0, l0)]);
   }
 
@@ -352,6 +391,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
     for (let i = 0; i < br.length; i++) {
       const A = br[i];
       edges.push(segment(A.m.P(A.sp.b), A.p.P(A.sp.b)));   // Endkappe
+      cap(A.p, A.m, A.sp.b);
       if (i + 1 < br.length) {
         const Bb = br[i + 1], cr = crotch(A, Bb);
         edges.push(...fitSplit(A.p, cr.ua, A.sp.b, cr.X, A.p.P(A.sp.b)));
@@ -361,6 +401,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
     edges.push(...fitSplit(last.p, jp.ub, last.sp.b, jp.X, last.p.P(last.sp.b)));
     edges.push(...fitSplit(tp, ts.a, jp.ut, tp.P(ts.a), jp.X));
     edges.push(segment(tp.P(ts.a), tm.P(ts.a)));   // Anfangskappe
+    cap(tp, tm, ts.a);
     return faceOfAny(edges);
   }
 
@@ -415,7 +456,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
       ribs = r.ribs; Object.assign(log, r.log);
     } else ribs ??= common(top, upright(plan));
   } else if (rounds.length || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
-    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify, capFace });
     ribs = r.ribs; capped = r.capped; Object.assign(log, r.log);
   } else {
     ribs = common(tiltLayer(), tiltTool());
@@ -514,54 +555,59 @@ export function withWallRibs(kit, d0, body, deck, air) {
     const isHole = polys.map((pi, i) => polys.filter((pj, j) => j !== i && inPoly(pi[0], pj)).length % 2 === 1);
     Object.assign(log, { fusslinien: edgesP.length, schleifen: loops.length, loecher: isHole.filter(Boolean).length });
 
-    // Werkzeug je Schleife: jede Kante unten senkrecht von yLo bis zum Fuß bei λ = LAM_LO, entlang der Normalen bis λ = LAM_HI, oben
+    // Werkzeug je Schleife: jede Kante unten senkrecht von yLo bis zur Seitenfläche bei λ = LAM_LO, diese (rippenseiten.js) bis λ = LAM_HI, oben
     // senkrecht bis yHi (beides außerhalb der Schicht); ebene Deckel. Löcher ragen 5 mm weiter (keine gemeinsamen Ebenen beim Abziehen).
-    // Abschnitte an den Enden der Rundungen der Bezugsfläche (dort springt die Krümmung).
+    // Abschnitte, wo die Rippenmitte in eine Rundung der Bezugsfläche ein- oder austritt (dort springt die Krümmung). An den Ecken teilen
+    // benachbarte Flächen ihre Schnittkurve; alle Kanten einer Schleife in einer Anpassung, damit sie dort dasselbe Gitter haben.
     const toolOf = (loop, grow) => {
-      const yLo = -50 - grow, yHi = G.capH + H + 50 + grow, faces = [], lo = [], hi = [];
-      for (const { e } of loop) {
-        const ac = adaptor(e), f0 = ac.FirstParameter(), f1 = ac.LastParameter();
-        const Qe = u => { const p = ac.Value(f0 + (f1 - f0) * u); return [p.X(), p.Z()]; };
-        // Fuß aus der Formel der Kante: Quelle, deren Kurve Anfang, Mitte und Ende trifft; Endpunkte linear auf die Ecken des Umrisses
-        // gezogen (Abweichung ≤ Anpassung), damit benachbarte Flächen dieselbe Gerade teilen. Gerade Kanten: linear.
-        let Q = Qe;
-        if (ac.GetType() !== oc.GeomAbs_CurveType.GeomAbs_Line) {
-          const A = Qe(0), M = Qe(0.5), Bp = Qe(1);
-          const src = srcForms.map(sf => {
-            const lo2 = Math.min(sf.a, sf.b), hi2 = Math.max(sf.a, sf.b), ua = nearest(sf.form, A, lo2, hi2), ub = nearest(sf.form, Bp, lo2, hi2), um = nearest(sf.form, M, lo2, hi2);
-            const dev = Math.max(...[[A, ua], [Bp, ub], [M, um]].map(([X, uu]) => Math.hypot(...sf.form.P(uu).map((v, k) => v - X[k]))));
-            return { sf, ua, ub, dev };
-          }).sort((x, y) => x.dev - y.dev)[0];
-          // die Kante ist die Anpassung einer Formel (≤ EPS_FORM) oder ein Stück davon nach dem Beschneiden: 10·EPS_FORM trennt das von
-          // einer fremden Formel (die liegt mindestens eine Rippendicke entfernt)
-          if (!src || src.dev > 10 * EPS_FORM) throw new Error(`Wandrippen: Umrisskante ohne Formel (Abstand ${src?.dev}, von x ${A[0].toFixed(2)}, z ${A[1].toFixed(2)} nach x ${Bp[0].toFixed(2)}, z ${Bp[1].toFixed(2)}, ${ac.GetType()?.constructor?.name ?? ""} ${JSON.stringify(ac.GetType())})`);
-          log.kanteFormel = Math.max(log.kanteFormel ?? 0, src.dev);
-          const F = src.sf.form, Pa = F.P(src.ua), Pb = F.P(src.ub), dA = [A[0] - Pa[0], A[1] - Pa[1]], dB = [Bp[0] - Pb[0], Bp[1] - Pb[1]];
-          Q = u => { const p = F.P(src.ua + (src.ub - src.ua) * u); return [p[0] + (1 - u) * dA[0] + u * dB[0], p[1] + (1 - u) * dA[1] + u * dB[1]]; };
-        }
-        const wl = u => G.wOf(...Q(u)), cuts = [0, 1];
-        for (const wb of G.fillets.flatMap(fl => [fl.a, fl.b])) {
-          const N = 400;
-          for (let i = 0; i < N; i++) {
-            const a = i / N, b = (i + 1) / N;
-            if ((wl(a) - wb) * (wl(b) - wb) > 0 || wl(a) === wb) continue;
-            cuts.push(bisect(u => wl(u) - wb, a, b));
-          }
-        }
-        cuts.sort((a, b) => a - b);
-        const secs = cuts.slice(0, -1).map((a, m) => [a, cuts[m + 1]]).filter(([a, b]) => b - a > 1e-9);
-        const at = ([a, b], u) => Q(a + (b - a) * u);
-        const r = S.fitPatches([
-          secs.map(sc => (u, v) => { const [x, z] = at(sc, u), p = G.lift(x, z, G.LAM_LO); return [p[0], yLo + (p[1] - yLo) * v, p[2]]; }),
-          secs.map(sc => (u, v) => { const [x, z] = at(sc, u); return G.lift(x, z, G.LAM_LO + (G.LAM_HI - G.LAM_LO) * v); }),
-          secs.map(sc => (u, v) => { const [x, z] = at(sc, u), p = G.lift(x, z, G.LAM_HI); return [p[0], p[1] + (yHi - p[1]) * v, p[2]]; }),
-        ], secs.map(() => [0, 0.25, 0.5, 0.75, 1]), [[0, 1], [0, 0.5, 1], [0, 1]]);
-        log.kippAnpassung = Math.max(log.kippAnpassung ?? 0, r.maxDev);
-        faces.push(...r.surfaces.flat().map(S.faceOfSurface));
-        lo.push(...r.surfaces[0].map(sf => new oc.BRepBuilderAPI_MakeEdge(sf.VIso(0)).Edge()));
-        hi.push(...r.surfaces[2].map(sf => new oc.BRepBuilderAPI_MakeEdge(sf.VIso(1)).Edge()));
-      }
-      return S.solidOf([...faces, S.capOf(lo), S.capOf(hi)]);
+      const yLo = -50 - grow, yHi = G.capH + H + 50 + grow;
+      let tip = loop[0].ends[0];
+      const es = loop.map(({ e, ends: en }) => {
+        const ac = adaptor(e), f0 = ac.FirstParameter(), f1 = ac.LastParameter(), fwd = same(en[0], tip);
+        tip = fwd ? en[1] : en[0];
+        const Qe = u => { const p = ac.Value(fwd ? f0 + (f1 - f0) * u : f1 - (f1 - f0) * u); return [p.X(), p.Z()]; };
+        // Formel der Kante: Quelle, deren Kurve Anfang, Mitte und Ende trifft
+        const A = Qe(0), M = Qe(0.5), Bp = Qe(1);
+        const src = srcForms.map(sf => {
+          const lo2 = Math.min(sf.a, sf.b), hi2 = Math.max(sf.a, sf.b), ua = nearest(sf.form, A, lo2, hi2), ub = nearest(sf.form, Bp, lo2, hi2), um = nearest(sf.form, M, lo2, hi2);
+          const dev = Math.max(...[[A, ua], [Bp, ub], [M, um]].map(([X, uu]) => Math.hypot(...sf.form.P(uu).map((v, k) => v - X[k]))));
+          return { form: sf.form, ua, ub, dev };
+        }).sort((x, y) => x.dev - y.dev)[0];
+        // die Kante ist die Anpassung einer Formel (≤ EPS_FORM) oder ein Stück davon nach dem Beschneiden: 10·EPS_FORM trennt das von
+        // einer fremden Formel (die liegt mindestens eine Rippendicke entfernt)
+        if (!(src?.dev <= 10 * EPS_FORM)) throw new Error(`Wandrippen: Umrisskante ohne Formel (Abstand ${src?.dev}, von x ${A[0].toFixed(2)}, z ${A[1].toFixed(2)} nach x ${Bp[0].toFixed(2)}, z ${Bp[1].toFixed(2)})`);
+        log.kanteFormel = Math.max(log.kanteFormel ?? 0, src.dev);
+        return src;
+      });
+      const lamAt = v => G.LAM_LO + (G.LAM_HI - G.LAM_LO) * v, n = es.length;
+      const corners = es.map((A, i) => { const Bq = es[(i + 1) % n]; return cornerOf(A.form.rule, A.ub, Bq.form.rule, Bq.ua, [G.LAM_LO, G.LAM_HI], A.ub - A.ua, Bq.ub - Bq.ua); });
+      log.schnittkurven = (log.schnittkurven ?? 0) + corners.filter(c => !c.straight).length;
+      const shape = [], secs = es.flatMap((s, i) => {
+        const c0 = corners[(i + n - 1) % n], c1 = corners[i], dir = Math.sign(s.ub - s.ua), VS = [0, 0.25, 0.5, 0.75, 1];
+        // Anfang und Ende je Höhe: (u, λ) auf dieser Fläche und Punkt der Ecke; dazwischen feste Schnitte
+        const from = v => { const { K, b } = c0.at(lamAt(v)); return { K, q: b }; }, to = v => { const { K, a } = c1.at(lamAt(v)); return { K, q: a }; };
+        const inner = s.form.cuts(Math.min(s.ua, s.ub), Math.max(s.ua, s.ub)).sort((a, b) => dir * (a - b)).filter(u => Math.abs(u - s.ua) > 1e-9 * Math.abs(s.ub - s.ua) && Math.abs(u - s.ub) > 1e-9 * Math.abs(s.ub - s.ua));
+        for (const u of inner) if (VS.some(v => dir * (u - from(v).q[0]) <= 0 || dir * (to(v).q[0] - u) <= 0)) throw new Error("Wandrippen: Kreuzung genau an einer Kehl- oder Begrenzungslinie (nicht abgedeckt)");
+        const knots = [from, ...inner.map(u => v => ({ q: [u, lamAt(v)] })), to];
+        const stops = [from(0).q[0], ...inner, to(0).q[0]];
+        // über der Grenze der Verrundung im Seitenriss läuft die Seite glatt weiter, nur ihre Punkte rücken längs in anderem Abstand: dort zählt
+        // der Abstand senkrecht zur Fläche (fitPatches, shapeOnly)
+        shape.push(...stops.slice(1).map((u, m) => s.form.turnsIn(Math.min(stops[m], u), Math.max(stops[m], u))));
+        return knots.slice(1).map((next, m) => (t, v) => {
+          const a = knots[m](v), b = next(v), p = onRule(s.form.rule, a.q[0] + (b.q[0] - a.q[0]) * t, a.q[1] + (b.q[1] - a.q[1]) * t);
+          // Enden auf die gemeinsame Kurve gezogen (Abweichung ≤ Anpassung des Grundrisses)
+          const da = a.K ? onRule(s.form.rule, ...a.q).map((x, k) => a.K[k] - x) : [0, 0, 0], db = b.K ? onRule(s.form.rule, ...b.q).map((x, k) => b.K[k] - x) : [0, 0, 0];
+          return p.map((x, k) => x + (1 - t) * da[k] + t * db[k]);
+        });
+      });
+      const r = S.fitPatches([
+        secs.map(F => (t, v) => { const p = F(t, 0); return [p[0], yLo + (p[1] - yLo) * v, p[2]]; }),
+        secs,
+        secs.map(F => (t, v) => { const p = F(t, 1); return [p[0], p[1] + (yHi - p[1]) * v, p[2]]; }),
+      ], secs.map(() => [0, 0.25, 0.5, 0.75, 1]), [[0, 1], [0, 0.5, 1], [0, 1]], EPS_FORM, shape);
+      log.kippAnpassung = Math.max(log.kippAnpassung ?? 0, r.maxDev);
+      const edge = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();
+      return S.solidOf([...r.surfaces.flat().map(S.faceOfSurface), S.capOf(r.surfaces[0].map(sf => edge(sf.VIso(0)))), S.capOf(r.surfaces[2].map(sf => edge(sf.VIso(1))))]);
     };
     let tool = null;
     loops.forEach((loop, i) => { if (!isHole[i]) { const t = toolOf(loop, 0); tool = tool ? fuse(tool, t) : t; } });
