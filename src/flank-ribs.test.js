@@ -200,6 +200,26 @@ describe("seitliche Wandrippen", () => {
     expect(lost / (2 * T * T * HS)).toBeCloseTo(1, 2);
   }, 120000);
 
+  it("Verbinden, gekippte Rippen, senkrechte Zylinder auf dem Deckel: jede Querrippe steht auf beiden Seitenwänden", () => {
+    const two = { count: 2, from: 200, to: 300, span: "wall" }, long = { count: 3, start: { mode: "throat" }, end: { mode: "mouth" }, split: null };
+    const r = resolve({ cross: two, long, normal: true, crossBosses: { all: true, ids: [], boss: { d: 12, h: 15, bore: 5.6, depth: 8 } } }, { connect: true, corner: HS });
+    // die Enden an den Zylindern sind verschoben (fitEnds), die äußeren Stücke reichen trotzdem bis zur Seite
+    const rims = [];   // Enden der Querrippen an der Außenkontur, je Seite
+    for (const id of new Set(r.ribs.filter(b => b.corner).map(b => b.id))) {
+      const parts = r.ribs.filter(b => b.id === id), ends = parts.map(b => b.whole.ends);
+      rims.push({ id, p: parts[0].path[0] }, { id, p: parts.at(-1).path.at(-1) });
+      expect(ends.map(e => e[0])).toEqual(ends.map((_, i) => i === 0));
+      expect(ends.map(e => e[1])).toEqual(ends.map((_, i) => i === ends.length - 1));
+    }
+    // Dreiecke, die in halber Höhe der Seite (h = 20) neben einer Querrippe liegen, auf jeder Seite
+    const tris = build(r).surfaces.filter(f => f.wallRib && !/boss/i.test(f.name)).flatMap(f => f.triangles);
+    expect(rims).toHaveLength(4);
+    for (const { id, p: [x, z] } of rims) for (const h of [-20, 20]) {
+      const near = tris.filter(t => Math.min(...t.map(p => p[1])) <= h && Math.max(...t.map(p => p[1])) >= h && t.every(p => Math.hypot(p[0] - x, p[2] - z) < 20));
+      expect(near.length, `${id} bei x ${x.toFixed(0)}, h ${h}`).toBeGreaterThan(3);
+    }
+  }, 120000);
+
   it("Ring × Seitenlängsrippe: Zylinder an der Kreuzung, der Ring ist dort ausgespart (Bohrung frei), Stücke darunter eigene Körper", () => {
     const cross = { count: 1, from: 250, to: 250, span: "wall" };
     const bosses = { all: true, ids: [], boss: { d: 14, h: 15, bore: 5.6, depth: 8 } };

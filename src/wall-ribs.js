@@ -589,11 +589,13 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     };
     for (const b of bosses) b.cut = Math.max(0, radius(b));
     const keep = p => bosses.every(b => dist(p, b.center) >= b.cut);
-    // whole: Lage des Stücks auf der ungeschnittenen Rippe – für Rampen, die durch die Zylinder hindurch gemessen werden
+    // whole: Lage des Stücks auf der ungeschnittenen Rippe – für Rampen, die durch die Zylinder hindurch gemessen werden;
+    // ends: welche Enden des Stücks die der ganzen Rippe sind (hier bekannt; aus der Länge zurückgerechnet ging es verloren, sobald ein Ende am
+    // Zylinder verschoben war, fitEnds: der verbundenen Rippe fehlte die Seite, 2026-12-26)
     cut = ribs.flatMap(r => {
       const length = cumulative(r.path).at(-1);
       return splitRuns(r.path, keep, r.free, false, ribCurve(s, r.form), r.ts, r.rim).map(x => ({
-        ...r, ...x, free: [x.free[0], x.free[1]], whole: { length, offset: arcPosition(r.path, x.path[0]), free: r.free },
+        ...r, ...x, free: [x.free[0], x.free[1]], whole: { length, offset: arcPosition(r.path, x.path[0]), free: r.free, ends: [x.ts[0] === r.ts[0], x.ts.at(-1) === r.ts.at(-1)] },
       }));
     });
   }
@@ -744,10 +746,9 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
     // Normalen des Deckels zu der der Seite; als ein Körper mit senkrechter Seite müsste sie sich davor aufrichten – sichtbar als
     // Eiern vor der Kante)
     const ed = resolved.edges?.[rib.kind === "long" ? "long" : "cross"], roundEnd = resolved.normal || (!!ed && (ed.root > 0 || ed.head > 0));
-    const offset = rib.whole ? rib.whole.offset : 0, total = rib.whole ? rib.whole.length : len;
     const Hs = rib.corner.side;
     const ends = [0, 1].map(end => {
-      if (end === 0 ? offset > 1e-6 : offset + len < total - 1e-6) return null;   // Stück endet an einem Zylinder
+      if (rib.whole && !rib.whole.ends[end]) return null;   // Stück endet an einem Zylinder
       const at = d => along(rib.path, end === 0 ? d : len - d).point;
       const p0 = rib.path[end === 0 ? 0 : rib.path.length - 1], p1 = at(1);
       const l = dist(p0, p1) || 1, dir = [(p0[0] - p1[0]) / l, (p0[1] - p1[1]) / l];   // nach außen

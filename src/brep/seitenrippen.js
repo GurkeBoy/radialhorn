@@ -249,9 +249,8 @@ export function flankGeometry(d) {
   return { sp, Hs, t, e, frame, Y, long, cross, bosses, arcOf, tauAtArc, knicks, tauOf, rho };
 }
 
-/** Liegt das Ende einer verbundenen Querrippe an der Seite? Bei Rippen mit Zylindern nur an den äußeren Stücken (whole: Lage auf der ganzen Rippe). */
-export const outerEnds = rib => rib.whole ? [rib.whole.offset < 1e-6, rib.whole.offset + pathLength(rib.path) > rib.whole.length - 1e-6] : [true, true];
-const pathLength = path => path.reduce((l, p, i) => i ? l + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) : 0, 0);
+/** Liegt das Ende einer verbundenen Querrippe an der Seite? Bei Rippen mit Zylindern nur an den äußeren Stücken (whole.ends, wall-ribs.js). */
+export const outerEnds = rib => rib.whole?.ends ?? [true, true];
 
 /**
  * Rampe als Kurve über u (wie plate-body.js: rampShape · H): Abstand x vom Ende und Höhe h; beginnt dort, wo h die Wand erreicht
