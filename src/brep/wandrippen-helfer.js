@@ -29,6 +29,7 @@ export const build = async d => buildStep(createKit(await initOC()), d, "t.step"
 export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...NEAR, morphOn: true, morphLength: 200 };
 const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, SIDES = { wallRibLongOn: false, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck" };
 const SIDE_RAMPS = { wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" };
+const CROSSING = { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "own", wallRibFlankCrossCount: 3, wallRibFlankCrossFrom: 38, wallRibFlankCrossTo: 158 };
 const NARROW = new Set(["Rund: durchgehend, Zylinder"]);
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
@@ -133,6 +134,9 @@ export const CASES = {
   "Rund daneben: Zylinder": { morphOn: true, wallRibCrossBossOn: true },
   "Rund daneben: Rampen": { morphOn: true, wallRibCrossOn: false, wallRibLongRampStartOn: true, wallRibLongRampEndOn: true },
   "Rund daneben: Ring, Seitenlängsrippe": { morphOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
+  // Kreuzungen der Seitenrippen ohne Zylinder (matched in seitenrippen.js); die mittlere Querrippe steht über der Faltung der Längsrippe
+  "Rund: Seitenrippen stumpf, Kreuzung ohne Zylinder": { ...CROSSING, morphOn: true, morphLength: 200 },
+  "Seite: Kreuzung über der Faltung": CROSSING,
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
 

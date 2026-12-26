@@ -38,6 +38,9 @@ import { ROUGH_EPS } from "./wandrippen-rampen.js";
 /** Freie Enden der Querrippen so weit unter dem Deckel [mm] (wie flank-ribs.js: END_GAP). */
 export const END_GAP = 0.3;
 const EMBED_MAX = 3, EMBED_FRACTION = 0.4;   // wie wall-ribs.js
+// Längsrippen stecken tiefer in der Wand als alle Querrippen (die höchstens e tief). Gleich tief lagen beide Unterseiten an der Kreuzung aufeinander,
+// je für sich angenähert: auf gekrümmter Wand fand OpenCascade den Schnitt je nach Lage nicht und verlor Stücke (2026-12-26). Höchstens 0,6 der Wand
+const LONG_EMBED = 1.5;
 
 const bisect = (f, lo, hi, n = 100) => { const s = f(lo) < 0; for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; (f(m) < 0) === s ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
 
@@ -175,6 +178,7 @@ export function flankGeometry(d) {
   // Zeilen enden auf der Evolute, die jede Zeile berührt; das Nachbarstück trifft streifend, der vereinte Körper war ungültig ──
   const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
   const O = tau => { const { P, N } = frame(tau); return [P[0] + Hs * N[0], P[1] + Hs * N[1]]; };
+  const acrossOf = (c, p) => (p[0] - c.P[0]) * c.T[0] + (p[1] - c.P[1]) * c.T[1];
   for (const L of long) {
     L.folds = [];
     const bounds = [L.a, ...Array.from({ length: sp.K - 1 }, (_, k) => k + 1).filter(k => k > L.a && k < L.b), L.b];
@@ -230,7 +234,23 @@ export function flankGeometry(d) {
         for (let i = 1; i <= n && out.length < 2; i++) { const tau = from + (lim - from) * i / n, p = O(tau); len += Math.hypot(p[0] - q[0], p[1] - q[1]); q = p; if (len >= t * (out.length + 1)) out.push(tau); }
         return out.length === 2 ? out : [(from + lim) / 2, lim];
       };
-      const [a1, a0] = away(t1, prevF ? Math.max(r0, (prevF.te + F.tc) / 2) : r0), [b1, b0] = away(t2, nextF ? Math.min(r1, (F.te + nextF.tc) / 2) : r1);
+      // Knapp neben einer Querrippe bzw. ihrem Zylinder (halbe Breite h, bis eine halbe Dicke daneben) bliebe zwischen Seitenfläche und Teilung ein
+      // schmaler Streifen: die Teilung weiter von X weg, bis in die Mitte der Querrippe oder eine Dicke neben die Seitenfläche
+      const clear = (from, lim) => {
+        const dir = Math.sign(lim - from), at = away(from, lim);
+        for (const i of [0, 1]) for (const c of cross.filter(c => !c.ring)) {
+          const tau = at[i];
+          const v = acrossOf(c, O(tau)) * dir, h = bosses.find(b => b.cross === c.id)?.R ?? t / 2;
+          if (Math.abs(v) <= h - t / 4 || Math.abs(v) >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) > 4 * Hs) continue;
+          let x = tau; const goal = v < 0 ? 0 : h + t;
+          while ((lim - x) * dir > 0 && acrossOf(c, O(x)) * dir < goal) x += dir * 1e-4;
+          if ((lim - x) * dir <= 0) continue;
+          at[i] = x;
+          if (!i) at[1] = away(x, lim)[0];   // die zweite Teilung wandert mit
+        }
+        return at;
+      };
+      const [a1, a0] = clear(t1, prevF ? Math.max(r0, (prevF.te + F.tc) / 2) : r0), [b1, b0] = clear(t2, nextF ? Math.min(r1, (F.te + nextF.tc) / 2) : r1);
       delete F.ramp;
       Object.assign(F, { t1, t2, a0, a1, b1, b0, X: O(t1), w, Ya: Y(a1), Yb: Y(b1), Ym: (Y(t1) + Y(t2)) / 2 });
     }
@@ -246,8 +266,59 @@ export function flankGeometry(d) {
   }
   for (const b of bosses) for (const F of long[b.long].folds) if (b.tau > F.t1 - F.w && b.tau < F.t2 + F.w) throw new Error("Seitenrippen: Zylinder über einer Faltung (nicht abgedeckt)");
   for (const b of bosses) b.yc = long[b.long].yc(b.tau);   // neben einer Faltung auf der angeglichenen Mitte der Rippe
+  // Außenseite einer Querrippe auf der Rundung, die eine Längsrippe ohne Zylinder kreuzt (meets): die Längsrippe folgt der Wand, die Querrippe
+  // steht gerade – die Außenseiten lagen fast aufeinander, über einer Faltung bis 0,15 mm auseinander (gefaltete Flächen, schmale Streifen). An
+  // ihren Seitenflächen bekommt die Querrippe die Höhe der Längsrippe, dazwischen eine Parabel durch Hs in der Mitte: die Kante X läuft nicht über
+  // sie. top(q): Höhe über P entlang N, q quer zur Rippe entlang T. So hoch wie die Längsrippen (reach), dann ausgeblendet (matchSections in
+  // wandrippen-rundung.js); die Längsrippe endet an den Seitenflächen (flankRibSolids)
+  const root = (g, from, dir) => {
+    const step = 1e-3 * dir; let a = from;
+    for (let i = 0; i < 4000; i++) { const b = a + step; if (b < sp.tauQ0 || b > sp.K) break; if ((g(a) < 0) !== (g(b) < 0)) return bisect(g, Math.min(a, b), Math.max(a, b)); a = b; }
+    throw new Error("Seitenrippen: Querrippe an einer Längsrippe am Ende der Wand (nicht abgedeckt)");
+  };
+  for (const c of cross) {
+    // die Längsrippen laufen ganz durch, ohne Rampe an der Kreuzung; sonst bleibt es bei gleicher Höhe über der Wand
+    c.meets = long.length > 0 && !c.ring && !bosses.some(b => b.cross === c.id) && long.every(L => acrossOf(c, O(L.a)) < -t / 2 && acrossOf(c, O(L.b)) > t / 2);
+    if (!c.meets) continue;
+    let ends;
+    try {
+      ends = [-t / 2, t / 2].map(v => {
+        const g = tau => acrossOf(c, O(tau)) - v;
+        let from = c.tau, dir = Math.sign(v);
+        // liegt die Schleife einer Faltung dazwischen, hinter ihr beginnen
+        for (const F of long[0].folds) { const right = acrossOf(c, F.X) < v; if (c.tau > F.t1 && c.tau < F.t2 || (right ? c.tau <= F.t1 : c.tau >= F.t2)) { from = right ? F.t2 : F.t1; dir = right ? 1 : -1; } }
+        const tau = root(g, from, dir), p = O(tau);
+        if (long.some(L => L.hOf(tau) < Hs - 1e-9)) c.meets = false;
+        return (p[0] - c.P[0]) * c.N[0] + (p[1] - c.P[1]) * c.N[1] - Hs;
+      });
+    } catch { c.meets = false; }   // Querrippe am Ende der Wand
+    if (!c.meets) continue;
+    c.top = q => { const x = 2 * q / t; return Hs + x * ((ends[1] - ends[0]) + (ends[1] + ends[0]) * x) / 2; };
+    c.reach = Math.max(...long.map(L => Math.abs(L.yc(c.tau)))) + t;   // t/2 über das Band: es steigt über die Dicke der Querrippe
+    // neben der Rundung (gerades Profil): Mittelstück voller Höhe zwischen Rampen und Eckbögen; ohne Platz zum Ausblenden bleibt es gerade
+    const top = Math.min(c.yTop, c.Ro > 0 ? c.cy : Infinity);
+    c.mid = [Math.max(-top, -c.yTop + (c.ramp?.start ?? 0)), Math.min(top, c.yTop - (c.ramp?.end ?? 0))];
+    c.fade = fadeOut(c, Math.min(-c.mid[0], c.mid[1]), t);
+  }
   return { sp, Hs, t, e, frame, Y, long, cross, bosses, arcOf, tauAtArc, knicks, tauOf, rho };
 }
+
+/**
+ * Ausblenden der angeglichenen Außenseite (c.top) über der Höhe: voll bis reach, bis kurz vor den Rand room (höchstens zwei Rippendicken) weich
+ * auf 0; null ohne Platz.
+ * @returns {{ a, b, part(y) }}
+ */
+export function fadeOut(c, room, t) {
+  const a = c.reach, free = room - t / 4 - a, b = a + Math.min(2 * t, free);
+  if (free < t / 2) return null;
+  return { a, b, part: y => { const x = Math.min(1, Math.max(0, (b - Math.abs(y)) / (b - a))); return x * x * x * (x * (6 * x - 15) + 10); } };
+}
+/**
+ * Ist die Außenseite der Querrippe an die Längsrippe angeglichen? round: Ergebnis von roundSides (wandrippen-rundung.js). Nur eigene Seitenrippen:
+ * mit einer Deckelrippe durchgehende setzen deren Weg fort und liegen auf der Wand bis 2,8 mm neben c.P und bis 16° schräg zu c.N (gemessen
+ * 2026-12-26); ein Schnitt der Längsrippe nach c ließe neben ihnen eine Lücke.
+ */
+export const matched = (c, round) => !!c.meets && (round.skip.has(c.id) ? round.own.some(X => X.c.id === c.id) : !!c.fade);
 
 /** Liegt das Ende einer verbundenen Querrippe an der Seite? Bei Rippen mit Zylindern nur an den äußeren Stücken (whole.ends, wall-ribs.js). */
 export const outerEnds = rib => rib.whole?.ends ?? [true, true];
@@ -270,7 +341,7 @@ export function rampCurve(shape, L, H) {
  */
 export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   const { oc, pnt, segment, arcEdge, faceOfAny, fitForm } = kit;
-  const F = createSurfaces(kit), G = flankGeometry(d), { Hs, t, e, frame, Y } = G;
+  const F = createSurfaces(kit), G = flankGeometry(d), { Hs, t, e, frame, Y } = G, eL = LONG_EMBED * G.e;
   const log = { laengs: G.long.length, quer: G.cross.length, anpassung: 0, gitter: [] };
   const solids = [], longs = [];
 
@@ -302,12 +373,12 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
     const secList = sections(L);
     // im Fächer: von der Einbettung (−e) geradlinig nach X; außen nur die senkrechte Strecke in X (Fläche 0, entfällt – die Außenflächen
     // vor und nach der Faltung stoßen in X als Kante, die Seiten des Fächers enden dort)
-    const fanAt = (S, u, v, dy) => { const p = at(S.tau(u), -e, dy), X = S.fan.X; return [p[0] + v * (X[0] - p[0]), p[1], p[2] + v * (X[1] - p[2])]; };
+    const fanAt = (S, u, v, dy) => { const p = at(S.tau(u), -eL, dy), X = S.fan.X; return [p[0] + v * (X[0] - p[0]), p[1], p[2] + v * (X[1] - p[2])]; };
     const pieces = [
-      S => S.fan ? (u, v) => fanAt(S, u, v, -t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), -e + v * (h + e), -t / 2); },   // unten, innen → außen
+      S => S.fan ? (u, v) => fanAt(S, u, v, -t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), -eL + v * (h + eL), -t / 2); },   // unten, innen → außen
       S => S.fan ? (u, v) => [S.fan.X[0], yc(S.tau(u)) - t / 2 + v * t, S.fan.X[1]] : (u, v) => at(S.tau(u), S.h(u), -t / 2 + v * t),       // außen, unten → oben
-      S => S.fan ? (u, v) => fanAt(S, u, 1 - v, t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), h - v * (h + e), t / 2); },  // oben, außen → innen
-      S => (u, v) => at(S.tau(u), -e, t / 2 - v * t),                                                                                    // innen, oben → unten
+      S => S.fan ? (u, v) => fanAt(S, u, 1 - v, t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), h - v * (h + eL), t / 2); },  // oben, außen → innen
+      S => (u, v) => at(S.tau(u), -eL, t / 2 - v * t),                                                                                    // innen, oben → unten
     ];
     const secs = secList.map(S => Array.from({ length: 9 }, (_, j) => S.u[0] + (S.u[1] - S.u[0]) * j / 8));
     const fit = F.fitPatches(pieces.map(p => secList.map(p)), secs, pieces.map(() => [0, 1]), EPS_FORM);
@@ -325,7 +396,16 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
     }
     const capAt = (m, u) => F.capOf(fit.surfaces.map(row => F.isoEdgeU(row[m], u)));
     faces.push(capAt(0, secList[0].u[0]), capAt(secs.length - 1, secList.at(-1).u[1]));
-    longs.push(F.solidOf(faces));
+    // an angeglichenen Querrippen (matched) geteilt, genau an ihren Seitenflächen: dort sind beide gleich hoch, in der Querrippe liegt keine zweite
+    // Außenfläche auf der ersten
+    let rest = F.solidOf(faces);
+    for (const c of G.cross) if (matched(c, round)) {
+      const p = (a, n) => [c.P[0] + a * c.T[0] + n * c.N[0], c.P[1] + a * c.T[1] + n * c.N[1]], lo = -eL - t, hi = Hs + t, tr = new oc.gp_Trsf();
+      tr.SetTranslation(new oc.gp_Vec(0, yc(c.tau) - 2 * t, 0));
+      const plate = new oc.BRepBuilderAPI_Transform(kit.polygon([p(-t / 2, lo), p(t / 2, lo), p(t / 2, hi), p(-t / 2, hi)]), tr, true, false).Shape();
+      rest = kit.cut(rest, new oc.BRepPrimAPI_MakePrism(plate, new oc.gp_Vec(0, 4 * t, 0), false, true).Shape());
+    }
+    longs.push(...kit.parts(rest, "TopAbs_SOLID"));
     log.faltungen = (log.faltungen ?? 0) + L.folds.length;
   }
 
@@ -356,10 +436,24 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
         const w0 = -ct.uOfX(c.yTop - a), w1 = b === yt ? -ct.u0 : -ct.uOfX(c.yTop - b);
         out.push(fitForm(form, w0, w1, EPS_FORM, { p0: A, p1: B }).edge);
       } else if (Math.abs(m) > c.cy && c.Ro > 0) out.push(arcEdge(A, P(m), B));
-      else out.push(segment(A, B));
+      else { if (a < 0 && b > 0) out.mid = out.length; out.push(segment(A, B)); }
     }
     out.push(segment(endT, [-e, yt]), segment([-e, yt], [-e, yb]));
     return out;
+  };
+
+  // Platte aus dem Profil (Y = −t/2 bis t/2)
+  const shiftY = (shape, y) => { const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, y, 0)); return new oc.BRepBuilderAPI_Transform(shape, tr, true, false).Shape(); };
+  const pull = shape => new oc.BRepPrimAPI_MakePrism(shiftY(shape, -t / 2), new oc.gp_Vec(0, t, 0), false, true).Shape();
+  const straightPlate = edges => pull(faceOfAny(edges));
+  // … mit angeglichener Außenseite (c.top): das gerade Mittelstück edges[mid] wird eine angepasste Fläche, Seiten eben, der Rest ausgezogen
+  const matchedPlate = (c, edges, mid) => {
+    const [lo, hi] = c.mid, { a, b, part } = c.fade, ys = [lo, -b, -a, a, b, hi], secs = ys.slice(1).map((y, i) => [ys[i], y]);
+    const fit = F.fitPatches([secs.map(() => (y, v) => { const q = t / 2 - t * v; return [Hs + part(y) * (c.top(q) - Hs), -q, y]; })], secs.map(([y0, y1]) => [0, 0.25, 0.5, 0.75, 1].map(k => y0 + (y1 - y0) * k)), [[0, 0.25, 0.5, 0.75, 1]], EPS_FORM / 2);
+    log.anpassung = Math.max(log.anpassung, fit.maxDev);
+    const row = fit.surfaces[0], rest = edges.filter((_, i) => i !== mid);
+    const side = v => F.capOf([...edges.slice(0, mid).map(e => oc.TopoDS.Edge(shiftY(e, (v - 0.5) * t))), ...row.map(f => new oc.BRepBuilderAPI_MakeEdge(f.VIso(v)).Edge()), ...edges.slice(mid + 1).map(e => oc.TopoDS.Edge(shiftY(e, (v - 0.5) * t)))]);
+    return F.solidOf([side(0), side(1), ...row.map(F.faceOfSurface), ...rest.map(e => oc.TopoDS.Face(pull(e)))]);
   };
 
   // ── Querrippen: Profil in der Ebene (d nach außen = X, Höhe = Z) bei Y = −t/2, entlang Y um t ausgezogen, dann an die Stelle gesetzt ──
@@ -368,17 +462,17 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
     const { Ro, cy, yTop } = c, x0 = -e;
     const arcX = y => Hs - Ro + Math.sqrt(Math.max(0, Ro * Ro - (y - cy) ** 2));
     const edges = [];
-    if (c.ramp) edges.push(...crossRamped(c));
+    let mid = 1;   // Stelle des geraden Mittelstücks außen
+    if (c.ramp) { const r = crossRamped(c); mid = r.mid; edges.push(...r); }
     else if (Ro > 0 && yTop > cy) {
       const xt = arcX(yTop), ym = (cy + yTop) / 2, xm = arcX(ym);
+      mid = 2;
       edges.push(segment([x0, -yTop], [xt, -yTop]), arcEdge([xt, -yTop], [xm, -ym], [Hs, -cy]), segment([Hs, -cy], [Hs, cy]),
         arcEdge([Hs, cy], [xm, ym], [xt, yTop]), segment([xt, yTop], [x0, yTop]), segment([x0, yTop], [x0, -yTop]));
     } else {
       edges.push(segment([x0, -yTop], [Hs, -yTop]), segment([Hs, -yTop], [Hs, yTop]), segment([Hs, yTop], [x0, yTop]), segment([x0, yTop], [x0, -yTop]));
     }
-    const face = faceOfAny(edges);
-    const moved = new oc.BRepBuilderAPI_Transform(face, (() => { const tr = new oc.gp_Trsf(); tr.SetTranslation(new oc.gp_Vec(0, -t / 2, 0)); return tr; })(), true, false).Shape();
-    const plate = new oc.BRepPrimAPI_MakePrism(moved, new oc.gp_Vec(0, t, 0), false, true).Shape();
+    const plate = matched(c, round) ? matchedPlate(c, edges, mid) : straightPlate(edges);
     // lokal X → N, Z → senkrecht (Welt Y), Y → Z × X = −T: an die Stelle P (Höhe 0)
     const tr = new oc.gp_Trsf();
     tr.SetDisplacement(new oc.gp_Ax3(pnt(0, 0), new oc.gp_Dir(0, 0, 1), new oc.gp_Dir(1, 0, 0)),

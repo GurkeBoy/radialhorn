@@ -19,7 +19,7 @@ import { onRule } from "./rippenseiten.js";
 import { deckSection, endFoot, roundEnds, roundSides } from "./wandrippen-rundung.js";
 import { rampShape } from "../plate-body.js";
 import { step } from "./fortschritt.js";
-import { flankGeometry } from "./seitenrippen.js";
+import { flankGeometry, matched } from "./seitenrippen.js";
 import { morphPlan, morphInner, outerNormal, rowPoint, shellPlan } from "./morph.js";
 import { meshDefects } from "../mesh-check.js";
 import { missingSpots } from "./enthalten.js";
@@ -1047,8 +1047,9 @@ export function flankRibCheck(kit, d, b, dense = true) {
     // nicht an Querrippe oder Zylinder: der Strahl begänne darin
     if (!near(F.t1) && !near(F.t2)) shoot(4, [Xp(3), Xp(-1)], `Längsrippe Kante der Faltung τ ${F.t1.toFixed(4)}/${F.t2.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     // Fächer: senkrecht durch die Mitte der Zeile bei (τ1 + τ2)/2 (von der Einbettung nach X), Band f·Y ± t/2 dieser Stelle
-    if (L === G.long[0]) {
-      const tm = (F.t1 + F.t2) / 2, { P, N } = frame(tm), Q = [(P[0] - G.e * N[0] + F.X[0]) / 2, (P[1] - G.e * N[1] + F.X[1]) / 2];
+    // (nicht in einer Querrippe: dort mäße der Strahl deren Höhe)
+    const tm = (F.t1 + F.t2) / 2, Q = [0, 1].map(k => (frame(tm).P[k] - G.e * frame(tm).N[k] + F.X[k]) / 2);
+    if (L === G.long[0] && !G.cross.some(c => Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= t / 2)) {
       const want = G.long.map(l => l.yc(tm)).sort((x, y) => x - y);
       shoot(3, [[Q[0], -BIG, Q[1]], [Q[0], BIG, Q[1]]], `Längsrippen senkrecht im Fächer τ ${tm.toFixed(4)}`, hs => {
         if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Fächer ${hs.length} Stücke statt ${want.length}`);
@@ -1060,6 +1061,13 @@ export function flankRibCheck(kit, d, b, dense = true) {
       const { P, N, T } = frame(tau);
       shoot(2, [at(P, N, T, 0, Hs + 3, L.yc(tau)), at(P, N, T, 0, 1, L.yc(tau))], `Längsrippe außen neben der Faltung τ ${tau.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     }
+  }
+  // Querrippe an einer Längsrippe: Außenseite c.top, auf der Höhe jeder Längsrippe, bis kurz vor den Rand
+  const round = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)) : { own: [], skip: new Set() }, onRound = round.skip;   // auf der gerundeten Außenkante: roundCheck
+  for (const c of G.cross) if (matched(c, round)) for (const L of G.long) {
+    const yc = L.yc(c.tau);
+    if (c.ramp && Math.abs(yc) > c.yTop - Math.max(c.ramp.start, c.ramp.end)) continue;
+    for (const f of pick(dense, [-0.95, -0.5, 0.5, 0.95], [-0.95, 0.95])) shoot(4, [at(c.P, c.N, c.T, f * t / 2, Hs + 3, yc), at(c.P, c.N, c.T, f * t / 2, 1, yc)], `Querrippe ${c.id} an der Längsrippe, quer ${f}`, outside(hs => Math.abs(hs[0][0] - (Hs + 3 - c.top(f * t / 2)))));
   }
   // Rampen der Längsrippen: entlang N von außen bis in die Wand, Eintritt bei der Höhe Hs · rampShape (über die Lauflänge, nicht über den
   // Parameter des Baus)
@@ -1084,7 +1092,6 @@ export function flankRibCheck(kit, d, b, dense = true) {
     for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; c.dOut(sign * m) >= dd ? (lo = m) : (hi = m); }
     return lo;
   };
-  const onRound = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)).skip : new Set();   // auf der gerundeten Außenkante: roundCheck
   for (const c of G.cross) {
     if (onRound.has(c.id)) continue;
     const { P, N, T, Ro, cy, yTop } = c, mine = G.bosses.filter(b => b.P === P);

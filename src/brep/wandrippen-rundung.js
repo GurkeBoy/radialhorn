@@ -16,7 +16,7 @@ import { shellPlan, roundingTouched } from "./morph.js";
 import { ribCurve } from "../wall-ribs.js";
 import { DECK_END, flushBreak, flushHeight, flushPoint, rampAt, rampGap } from "../rib-corner.js";
 import { EPS_FORM } from "./formen.js";
-import { END_GAP, flankGeometry, outerEnds } from "./seitenrippen.js";
+import { END_GAP, fadeOut, flankGeometry, outerEnds } from "./seitenrippen.js";
 import { arcMap, JOINT_GAP, knickLines, ROUGH_EPS, STRIP } from "./wandrippen-rampen.js";
 
 /** Stoß an das übrige Netz: so weit hinter dem Deckelrand der Rundung bzw. dem Ende der Rampe [mm]. */
@@ -301,6 +301,24 @@ function wallSections(map, hd, from) {
   return knots.slice(1).map((k, i) => ({ y: (w, vq) => { const a = knots[i](vq); return a + (k(vq) - a) * w; }, hy: h }));
 }
 
+/**
+ * Seitenrippe, die eine Längsrippe kreuzt (c.meets, flankGeometry): Außenseite c.top statt gleicher Höhe über der Wand, bis |y| = reach, bis kurz vor
+ * den Rand der Rundung (höchstens zwei Rippendicken) weich zurück; in Rampen anteilig. Geteilt, wo das Ausblenden beginnt und endet.
+ */
+function matchSections(secs, c, map, F, what) {
+  if (!c.meets) return secs;
+  const { t, Hs } = F, fade = fadeOut(c, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)), t);
+  if (!fade) throw new Error(`${what}: Längsrippe zu nah an der Rundung (nicht abgedeckt)`);
+  const { a, b, part } = fade;
+  const up = p => (p[0] - c.P[0]) * c.N[0] + (p[2] - c.P[1]) * c.N[1];
+  return secs.flatMap(sc => {
+    if (!sc.y) return [sc];
+    const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * (c.top(vq) - up(map.wall(y, vq).P) - Hs) / Hs) : h; }, lo = sc.y(0, 0), hi = sc.y(1, 0);
+    const k = [vq => sc.y(0, vq), ...[-b, -a, a, b].filter(y => y > lo + 0.3 && y < hi - 0.3).map(y => () => y), vq => sc.y(1, vq)];
+    return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy }));
+  });
+}
+
 /** Rampen einer Seitenrippe: [unten, oben] als deckHeight; Kürzung am Zylinder nicht nachgebaut (wirft). */
 function sideHeights(fl, map, bosses, what) {
   const r = fl.ramps?.cross ?? { start: 0, end: 0 }, H = fl.height, out = [r.start, r.end].map(length => deckHeight({ rv: map.r, H, ramp: { length: length > 0 ? length : 0, shape: r.shape }, flush: r.flush }));
@@ -344,7 +362,7 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
     const map = cornerMap(R, { plan: (t, vq) => [c.P[0] - t * c.N[0] + vq * c.T[0], c.P[1] - t * c.N[1] + vq * c.T[1]], out: G.tilt ? null : () => c.N, tEnd: 0, scale: 10, half, what });
     const depth = depthOf(F.e, map, what), hd = sideHeights(w.flank, map, F.bosses.filter(b => b.cross === c.id), what), rc = w.flank.ramps?.cross ?? { start: 0, end: 0 }, o = i => ({ rv: map.r, H: w.flank.height, flush: rc.flush, depth, ramp: { length: (i ? rc.end : rc.start) || 0, shape: rc.shape } });
     const corner = i => sideSections(hd[i], o(i));
-    const secs = [...corner(0).map(sc => ({ ...sc, low: true })), ...wallSections(map, hd, null), ...corner(1).reverse().map(sc => ({ ...sc, back: true }))];
+    const secs = [...corner(0).map(sc => ({ ...sc, low: true })), ...matchSections(wallSections(map, hd, null), c, map, F, what), ...corner(1).reverse().map(sc => ({ ...sc, back: true }))];
     own.push({ c, rough: map.rough, depth, secs, half, foot: (sc, x, vq) => footAt(map, sc, x, vq) });
   }
   return { own, skip };
