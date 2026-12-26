@@ -65,7 +65,7 @@ export function ribsAtBosses(d, G) {
       const E = c.P(rib.range[end]), o = w.bosses.find(b => Math.abs(dist(E, b.center) - b.cut) < 0.05);
       if (!o) continue;
       const rho0 = dist(E, o.center), dir = [(E[0] - o.center[0]) / rho0, (E[1] - o.center[1]) / rho0], { N, hm, along } = axisOf(w, G, o);
-      const { rho } = bossEndReach({ boss: o, t: w.thickness, hm, np: along ? [0, 0] : [N[0], N[2]], ny: along ? 1 : N[1], dir, ring: !!rib.corner, root: 0 });
+      const { rho } = bossEndReach({ boss: o, t: w.thickness, hm, np: along ? [0, 0] : [N[0], N[2]], ny: along ? 1 : N[1], dir, ring: !!(rib.corner || rib.ring), root: 0 });
       if (Math.abs(rho - rho0) < 1e-6) continue;
       // auf der Formel des Wegs, auch über das bisherige Ende hinaus zur Achse hin: dort läuft die ganze Rippe weiter
       const form = G.formOf(rib), t0 = rib.range[end], step = (end === 0 ? 1 : -1) * (rib.range[1] - rib.range[0]) / Math.max(1, c.L) * 0.05, f = t => dist(form.P(t), o.center) - rho;

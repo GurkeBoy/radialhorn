@@ -7,8 +7,7 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { brepInput, brepUncovered } from "./export.js";
 import { deckGeometry } from "./wandrippen.js";
-import { rampAt } from "../rib-corner.js";
-import { deckHeight, endFoot, rampAtCap, roundEnds } from "./wandrippen-rundung.js";
+import { deckSection, endFoot, roundEnds } from "./wandrippen-rundung.js";
 
 const engine = createGeometryEngine();
 const design = p => {
@@ -68,19 +67,46 @@ describe("Bauhöhe in der Form der Rippenenden", () => {
   it("Bauhöhe unter dem Deckel: nicht abgedeckt", () => expect(brepUncovered(design({ wallRibCap: 45 }))).toEqual(["ribs"]));
 });
 
-// Bauhöhe 55 mit geraden Rampen kreuzte die Rampe 0,05 mm neben dem Deckelrand der Rundung: Kante von 0,07 mm (2026-12-26)
+// Bauhöhe 55 mit geraden Rampen kreuzte die Rampe 0,05 mm neben dem Deckelrand der Rundung: Kante von 0,07 mm (2026-12-26). Die Naht dort gehört
+// nicht zur Form: sie rückt auf die Kreuzung, die Rampe bleibt, wie eingestellt
 describe("Rampe trifft die Bauhöhe nahe am Deckelrand der Rundung", () => {
-  const at = (ramp, hc, H) => { let lo = 0, hi = ramp.length; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; H * rampAt(ramp, m, H) < hc ? (lo = m) : (hi = m); } return lo; };
-  for (const shape of ["linear", "ellipse", "round"]) it(shape, () => {
-    const rv = 16.7, a = 18.7, H = 15, ramp = { length: 20, shape };
-    for (const flush of [true, false]) {
-      const before = flush ? a : deckHeight({ rv, H, ramp: { length: 100, shape: "linear" }, flush, a }).before, hAt = H * rampAt(ramp, before, H);
-      for (const d of [-0.4, -0.05, 0, 0.05, 0.4]) {
-        const hc = H * rampAt(ramp, before + d, H), out = rampAtCap(hc, { rv, H, ramp, flush, a });
-        expect(Math.abs(at(out, hc, H) - before)).toBeCloseTo(0.5, 5);
-        expect(Math.abs(out.length - ramp.length)).toBeLessThan(1.2);
+  // Bauhöhe, Rippe, Kreuzung hinter dem Rand; Q2 bei 55,0 / 55,2 (gerade), 59,2 / 59,6 (bündig)
+  for (const [name, p, caps] of [["senkrecht", { wallRibNormal: false }, [55, 55.2]], ["gekippt", {}, [55, 55.2]], ["senkrecht bündig", { wallRibNormal: false, wallRibCrossRampFlush: true }, [59.2, 59.6]]])
+    caps.forEach((cap, beyond) => it(`${name}, Bauhöhe ${cap}`, () => {
+      const d = design({ ...RAMPS, ...p, wallRibLongOn: false, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2;
+      expect(brepUncovered(d)).toEqual([]);
+      const mine = roundEnds(d, G).filter(X => X.rib.id === "Q2");
+      expect(mine).toHaveLength(2);
+      for (const X of mine) for (const vq of [-half, 0, half]) {
+        const { secs, seam } = X.capped, end = secs.at(-1), P = [0, 0.02, 0.5, 1].map(x => top(endFoot(X, end, x, vq)));
+        expect(X.capped.beyond).toBe(!!beyond);
+        expect(seam(vq) > X.s1(vq)).toBe(!!beyond);
+        expect(P[3][1]).toBeCloseTo(cap, 6);                                              // die Rampe endet genau in der Ebene …
+        expect(Math.hypot(...P[3].map((v, k) => v - P[0][k]))).toBeGreaterThan(0.5);      // … kein kurzes Stück davor, kein ebenes dahinter
+        expect(secs.some(sc => sc.flat)).toBe(false);
+        for (const x of [0.2, 0.5, 0.8]) {   // die Höhe über der Rundung ist die eingestellte
+          const a = end.to(vq) * x, raw = endFoot(X, end.of, a, vq);
+          expect(endFoot(X, end, x, vq).h).toBeCloseTo(raw.h, 9);
+        }
+        // die Naht steht unten auf dem Deckelrand und oben auf der Kreuzung, Rundung und Deckel schließen dort an
+        const C = X.capped, on = deckSection(G, X), own = X.at(1, half).P.map((v, k) => v - X.at(1, -half).P[k]), l = Math.hypot(...own), rim = X.at(1, vq);
+        const across = (p, q) => Math.abs(p.reduce((e, v, k) => e + (v - q[k]) * own[k] / l, 0)), low = rim.raise ? rim.raise(-X.depth) : -X.depth, f0 = -low / (C.toCap(endFoot(X, end, 1, vq)) - low);
+        expect(Math.hypot(...C.point(1, f0, vq).map((v, k) => v - rim.P[k]))).toBeLessThan(1e-3);
+        C.point(1, 1, vq).forEach((v, k) => expect(v).toBeCloseTo(P[3][k], 9));
+        for (const f of [0, 0.3, 0.7, 1]) C.point(1, f, vq).forEach((v, k) => expect(on.point(C.start(f, vq), f, vq)[k]).toBeCloseTo(v, 9));
+        // quer zur Rippe versetzt der Übergang sie kaum. Regressionsgrenze: gekippt gemessen 0,027 mm oben, 0,3 mm hinter dem Rand (die Höhenrichtung
+        // dreht sich dort noch mit der Rundung: 0,3/17 · 10 mm Höhe · Schräglage 0,2)
+        for (const x of [0.2, 0.5, 0.9]) {
+          const b = on.deck(x, vq), s = seam(vq) + (X.joint - seam(vq)) * x;
+          expect(across(on.point(s, 1, vq), top(b)), `quer bei ${x}`).toBeLessThan(0.035);
+        }
+        // hinter dem Rand läuft die Rampe der Rundung statt der des Deckels bis zur Ebene: Regressionsgrenze (gemessen 0,02 mm, bündig 0,09 mm)
+        for (let i = 1; beyond && i < 60; i++) {
+          const x = 1 - i / 1000, v = end.of.at(end.to(vq) * x).v;
+          if (v <= 1) break;
+          const y1 = X.at(1, vq).P[1], want = Math.min(cap - y1, X.lam(X.sAt(v, vq) - X.s1(vq)));
+          expect(Math.abs(top(endFoot(X, end, x, vq))[1] - y1 - want)).toBeLessThan(0.12);
+        }
       }
-      for (const hc of [hAt - 3, H + 1, -1, Infinity]) expect(rampAtCap(hc, { rv, H, ramp, flush, a })).toBe(ramp);   // sonst bleibt sie, wie eingestellt
-    }
-  });
+    }));
 });

@@ -936,7 +936,7 @@ export function roundCheck(kit, d0, b, dense = true) {
   const r = { rundungStrahlen: 0, rundungHoehe: 0, rundungSeiten: 0, rundungGlatt: 0 };
   const G = deckGeometry(d0), d = ribsAtBosses(d0, G), w = d.wallRibs, rounds = roundEnds(d, G), sides = roundSides(d, G, rounds), half = w.thickness / 2, S = createSurfaces(kit);
   const flips = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1], my = p => [p[0], -p[1], p[2]], mx = p => [-p[0], p[1], p[2]], same = p => p;
-  const all = [...rounds.map(X => ({ rib: X.rib, what: `${X.rib.id} ${X.side ? "Ende" : "Beginn"}`, rough: sc => sc.deck ? X.roughDeck : X.rough, secs: [...X.secs, deckSection(G, X)], foot: (sc, x, vq) => endFoot(X, sc, x, vq), maps: flips.map(f => f > 0 ? same : my) })),
+  const all = [...rounds.map(X => ({ rib: X.rib, what: `${X.rib.id} ${X.side ? "Ende" : "Beginn"}`, rough: sc => sc.deck ? X.roughDeck : X.rough, secs: [...(X.capped?.seam ? X.capped.secs : X.secs), deckSection(G, X)], foot: (sc, x, vq) => endFoot(X, sc, x, vq), maps: flips.map(f => f > 0 ? same : my) })),
     ...sides.own.map(X => ({ what: `Seite ${X.c.id}`, rough: () => X.rough, secs: X.secs, foot: X.foot, maps: [same, mx] }))];
   const bosses = w.flank ? flankGeometry(d).bosses : [], list = [];
   // Beginnt ein Seitenstrahl in einer anderen Deckelrippe (dünne Wand: sie mündet dort schräg ein), sagt er nichts über die eigene Seite
@@ -956,7 +956,7 @@ export function roundCheck(kit, d0, b, dense = true) {
     for (const m of X.maps) {
       list.push({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + Math.max(0, f.h))) / Math.hypot(1, k)) });
       if (f.h >= 1) for (const e of [1, -1]) {
-        const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = plus(q.P, q.N, Math.min(q.h, f.h) / 2);
+        const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = sc.side ? sc.side(x, e * half) : plus(q.P, q.N, Math.min(q.h, f.h) / 2);
         list.push({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => { if (hs[0][0] > 1e-9 || !(inOther(X, plus(Q, n, START)) || inLong(m(plus(Q, n, START))))) note("rundungSeiten", Math.abs(hs[0][0] - START)); } });
       }
     }
@@ -1051,7 +1051,7 @@ export function flankRibCheck(kit, d, b, dense = true) {
     for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; c.dOut(sign * m) >= dd ? (lo = m) : (hi = m); }
     return lo;
   };
-  const onRound = d.morph?.r > 0 ? roundSides(d, deckGeometry(d)).skip : new Set();   // auf der gerundeten Außenkante: roundCheck
+  const onRound = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)).skip : new Set();   // auf der gerundeten Außenkante: roundCheck
   for (const c of G.cross) {
     if (c.connect || onRound.has(c.id)) continue;   // Ring: unten
     const { P, N, T, Ro, cy, yTop } = c, mine = G.bosses.filter(b => b.P === P);
@@ -1292,7 +1292,7 @@ export function formCheck(kit, d, b, dense = false) {
     // EPS_FORM angepasst – Schranke 2·EPS_FORM (gemessen 2026-12-14: bis 1,013·10⁻⁵ mm, Verrundung im Seitenriss)
     Object.assign(lim, { wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
     if (failed()) return result();
-    if (d.morph?.r > 0) {
+    if (d.morph?.r > 0 || d.wallRibs.ribs.some(x => x.sharp)) {   // auch gekippte Ringe an der scharfen Kante
       Object.assign(r, (step("Prüfung: Rippen auf der Rundung"), roundCheck)(kit, d, b, dense));
       Object.assign(lim, { rundungHoehe: EPS_FORM, rundungSeiten: EPS_FORM, rundungGlatt: ROUGH_EPS + EPS_FORM });
     }

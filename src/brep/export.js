@@ -21,6 +21,7 @@ import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
+import { ringsOnRounding } from "./wandrippen-rundung.js";
 import { meshDefects } from "../mesh-check.js";
 import { step } from "./fortschritt.js";
 import { meshVolume } from "../volume.js";
@@ -124,8 +125,8 @@ export function buildBody(kit, d) {
   return b;
 }
 
-/** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen). */
-export const brepInput = d => ({
+/** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen); Ringe am runden Throat: ringsOnRounding. */
+export const brepInput = d => ringsOnRounding({
   s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
   // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
   hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,

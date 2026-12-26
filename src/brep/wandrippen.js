@@ -24,7 +24,7 @@ import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
-import { flankRibsCovered, flankGeometry, flankRibSolids, ringGeometry } from "./seitenrippen.js";
+import { flankRibsCovered, flankGeometry, flankRibSolids, ringsAndEnds } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { capForm, cornerOf, onRule } from "./rippenseiten.js";
@@ -50,7 +50,9 @@ export function wallRibsCovered(d) {
   const ramps = ["long", "cross"].filter(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
   if (ramps.length && ramps.some(k => w.ramps[k].through) && w.bosses.length) return false;
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
-  return !(d.morph?.r > 0) || roundThroatCovered(d);
+  if (d.morph?.r > 0) return roundThroatCovered(d);
+  if (!w.ribs.some(r => r.sharp)) return true;
+  try { const G = deckGeometry(d), e = ribsAtBosses(d, G); roundSides(e, G, roundEnds(e, G)); return true; } catch { return false; }   // gekippte Ringe an der scharfen Kante
 }
 
 /** Rippen, die die Rundung berühren: rib → bool. */
@@ -73,8 +75,8 @@ function roundThroatCovered(d) {
   let ends, sides;
   try { const rounds = roundEnds(d, G); ends = new Set(rounds.map(X => X.rib)); sides = roundSides(d, G, rounds).skip; } catch { return false; }
   if ((w.normal || w.cap !== null || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) && w.ribs.some(r => !ends.has(r) && ribOn(r))) return false;
-  // gekippt wandert der Zylinder mit der Höhe (höchstens um die Rippenhöhe)
-  if (w.bosses.some(b => touched(...b.center, b.d / 2 + (w.normal ? w.height : 0)))) return false;
+  // Zylinder: wo ihr Mantel in der Fläche steckt (Achse gekippter Rippen wandert mit der Höhe), vom Fuß in der Wand bis zur höchsten Stelle der Fläche
+  try { if (bossShapes(d, G).some(b => b && [b.low - d.wall / 2, b.high].some(a => touched(b.O[0] + a * b.A[0], b.O[2] + a * b.A[2], b.R)))) return false; } catch { return false; }
   if (!w.flank) return true;
   // Seitenwände: im Übergang endet die ebene Seite r unter dem Deckel; dort nur Längsrippen auf halber Hornhöhe
   const F = flankGeometry(d), { tauL } = sp.mo, sEnd = tau => F.Y(tau) - d.morph.r;
@@ -109,8 +111,8 @@ export function deckGeometry(d) {
 
   /** Weg des Rippenstücks; Parameter ist t der Formel selbst (am Knick einer Teilung muss t = 0 genau getroffen werden). ext: Randenden verlängert. */
   function curveOf(rib, ext = true, len = RIM_EXT, ends = null) {
-    // ends: Enden auf der Außenkontur (Ring über die Kante): dort geradeaus weiter, auch ohne rim
-    const c0 = ribCurve(s, rib.form), [a0, b0] = ends ?? rib.range, rim = ends ? [true, true] : ext ? rib.rim ?? [false, false] : [false, false];
+    // ends: Enden auf der Außenkontur (Ring über die Kante): dort geradeaus weiter, auch ohne rim; null: Ende an einem Zylinder
+    const c0 = ribCurve(s, rib.form), [a0, b0] = rib.range.map((u, i) => ends?.[i] ?? u), rim = ends ? ends.map(u => u !== null) : ext ? rib.rim ?? [false, false] : [false, false];
     const Da = c0.D(a0), Db = c0.D(b0), Pa = c0.P(a0), Pb = c0.P(b0);
     const a = rim[0] ? a0 - len / Math.hypot(...Da) : a0, b = rim[1] ? b0 + len / Math.hypot(...Db) : b0;
     const c = {
@@ -337,8 +339,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   const capFace = (r0, r1) => { srcForms.push({ form: capForm(r0, r1), a: 0, b: 1 }); };   // gerade Stirn quer zur Rippe
   const cap = (p, m, u) => { if (tilt) capFace(p.rule(u), m.rule(u)); };
   // Ring über die Kante: Lage je Ende (ringGeometry); der Grundriss der Rippe geht an der Außenkontur geradeaus weiter
-  const rings = w.flank?.cross.some(c => c.connect?.top || c.connect?.bottom) ? ringGeometry(d) : [];
-  const ringEnds = new Map(rings.map(R => [R.rib, R.us]));
+  const { rings, ends: ringEnds } = w.flank?.cross.some(c => c.connect?.top || c.connect?.bottom) ? ringsAndEnds(d) : { rings: [], ends: new Map() };
   function footprint(rib) {
     const ends = ringEnds.get(rib) ?? null, sp = curveOf(rib, true, ends ? rib.corner.side + 2 : RIM_EXT, ends), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
     const l0 = fl.P(sp.a), l1 = fl.P(sp.b), r0 = fr.P(sp.a), r1 = fr.P(sp.b);
@@ -418,7 +419,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   const footOf = new Map();   // Grundriss je Rippenstück (Teilung: der gemeinsame Umriss) – für die Rampen (wandrippen-rampen.js)
   for (const [tr, brs] of forks) { const f = forkFace(tr, brs); [tr, ...brs].forEach(r => footOf.set(r, f)); plan = plan ? fuse(plan, f) : f; }
   const feet = [];   // Grundrisse der Rippen mit Ring (über die Kante verbunden)
-  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); footOf.set(rib, f); if (rib.corner) feet.push(f); plan = plan ? fuse(plan, f) : f; }
+  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); footOf.set(rib, f); if (ringEnds.has(rib)) feet.push(f); plan = plan ? fuse(plan, f) : f; }
   // ── Ring über die Kante (ringGeometry): die Deckelrippe endet wie im Netz Wand + 2 mm vor dem Ende (cRing) an einer Geraden quer zu dir,
   // dort beginnt der Ring – Deckelrippe und Ring aus demselben Grundriss, sie stoßen in einer ebenen Fläche. Grundriss des Rings: der Rippe
   // jenseits der Geraden (die Rippe ist um Hs + 2 geradeaus über den Rand verlängert), je Ende rechts und gespiegelt links ──
@@ -452,8 +453,8 @@ export function withWallRibs(kit, d0, body, deck, air) {
     const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
     const top = ribs ? null : over ? cut(deck.ribTop(H), deck.ribTop(-G.EMBED)) : cut(moveY(deck.outerHeight(), H), moveY(deck.outerHeight(), -G.EMBED));
     if (ramped) {   // Rampen: wandrippen-rampen.js
-      const r = withDeckRamps(kit, S, d, G, { top, rounds, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
-      ribs = r.ribs; Object.assign(log, r.log);
+      const r = withDeckRamps(kit, S, d, G, { top, rounds, box, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+      ribs = r.ribs; capped = r.capped; Object.assign(log, r.log);
     } else ribs ??= common(top, upright(plan));
   } else if (rounds.length || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
     const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify, capFace });

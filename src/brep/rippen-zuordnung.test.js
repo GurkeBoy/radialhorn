@@ -10,7 +10,7 @@ import { deckGeometry } from "./wandrippen.js";
 import { ribsAtBosses } from "./zylinder.js";
 import { roundEnds, roundSides } from "./wandrippen-rundung.js";
 
-const names = Object.keys(CASES).filter(n => n.startsWith("Rund:") && CASES[n].wallRibFlankCrossOn);
+const names = Object.keys(CASES).filter(n => n.startsWith("Rund:") && (CASES[n].wallRibFlankCrossOn || CASES[n].wallRibConnectOn));
 
 describe("Seiten-Querrippen auf der Rundung: jede Seite genau einmal", () => {
   it("es gibt Fälle dafür", () => expect(names.length).toBeGreaterThan(4));

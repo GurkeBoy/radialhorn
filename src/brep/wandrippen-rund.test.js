@@ -4,10 +4,9 @@ import { itCases, design, ROUND } from "./wandrippen-helfer.js";
 import { brepUncovered } from "./export.js";
 
 describe("Wandrippen: runder Throat, auf der Rundung", () => {
-  it("auf der Rundung nicht mit Ring; gekippt, Bauhöhe, Rampen und Seitenrippen ja", () => {
-    for (const p of [{}, { wallRibNormal: true }, { wallRibCrossRampStartOn: true }, { wallRibCapOn: true, wallRibCap: 55 }, { wallRibNormal: true, wallRibCapOn: true, wallRibCap: 55 }, { wallRibFlankCrossOn: true, wallRibFlankCrossFrom: 30 }])
+  it("auf der Rundung aus Formeln: gekippt, Bauhöhe, Rampen, Seitenrippen und über die Seiten verbunden", () => {
+    for (const p of [{}, { wallRibNormal: true }, { wallRibCrossRampStartOn: true }, { wallRibCapOn: true, wallRibCap: 55 }, { wallRibNormal: true, wallRibCapOn: true, wallRibCap: 55 }, { wallRibFlankCrossOn: true, wallRibFlankCrossFrom: 30 }, { wallRibConnectOn: true }])
       expect(brepUncovered(design({ ...ROUND, ...p }))).toEqual([]);
-    expect(brepUncovered(design({ ...ROUND, wallRibConnectOn: true }))).toEqual(["ribs"]);
   });
   itCases(["Rund: Querrippen im Übergang 200", "Rund: Wand 5"]);
 });

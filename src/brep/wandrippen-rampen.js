@@ -25,7 +25,7 @@
 import { bossShapes } from "./zylinder.js";
 import { rampShape } from "../plate-body.js";
 import { EPS_FORM } from "./formen.js";
-import { endFoot } from "./wandrippen-rundung.js";
+import { deckSection, endFoot } from "./wandrippen-rundung.js";
 import { step } from "./fortschritt.js";
 
 /** Die Rampe reicht so weit in die Wand über ein Ende mit Höhe 0 hinaus [mm]. */
@@ -210,9 +210,9 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     return tilt ? common(ctx.layer, ctx.tool(plan)) : common(ctx.top, ctx.upright(plan));
   });
 
-  // Bauhöhe gekippter Rippen mit Enden auf der Rundung (wandrippen-rundung.js, capSections): das Netz samt den übrigen Rampen wird vor diesen
+  // Bauhöhe von Rippen mit Enden auf der Rundung (wandrippen-rundung.js, capSections): das Netz samt den übrigen Rampen wird vor diesen
   // Enden geschnitten, sie selbst haben die Ebene in ihrer Oberseite
-  const cap = tilt && rounds.length ? w.cap : null;
+  const cap = rounds.length && rounds.every(X => X.ends[0].round.capped) ? w.cap : null;   // sonst schneidet wandrippen.js
   /** Punkt der Oberseite: Querlage vq im Rahmen f, λ über der Bezugsfläche, höchstens bis zur Ebene der Bauhöhe (diese entlang N). */
   const topPoint = (f, vq, lam, limit = cap) => {
     const t = G.onLine(f, vq, lam);
@@ -272,13 +272,13 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     // (dort beschnitten)
     const s0 = law.start, g0 = law.at(pOf(s0)).g, stepStart = g0 > 1e-12;
     if (stepStart && !X.rim) sA = s0;
-    if (round) sA = Math.min(...[-half, 0, half].map(round.s1));   // Rand der Rundung (Winkel v = 1); davor der Abschnitt über v
+    const capped = cap === null ? null : round?.capped ?? null, secs = capped?.secs ?? round?.secs, seam = capped?.seam ?? round?.s1;   // Naht zur Rundung: am Deckelrand (Winkel v = 1) oder an der Bauhöhe (capSections)
+    if (round) sA = Math.min(...[-half, 0, half].map(seam));   // davor die Abschnitte über v
     const sEnd = full ? X.R.m.L + STRIP : Lr;
-    const from = vq => round ? round.s1(vq) : sA;
+    const from = vq => round ? seam(vq) : sA;
     // vor dem Beginn s0 der Rampe (Bogen mit Radius > H: s0 > 0) linear von 0 in die Wand bis lamA bei sA; mit Stufe am Rand: gleiche Höhe
     const wA = sv => (s0 - sv) / (s0 - sA);
-    const capped = round?.capped ?? null, secs = capped?.secs ?? round?.secs;
-    const lamOf = (sv, vq) => round ? (sv >= round.s1(vq) + round.rest ? H : round.lam(sv - round.s1(vq))) : sv < s0 ? (stepStart ? H * g0 : lamA * wA(sv)) : sv <= Lr ? H * law.at(pOf(sv)).g : H;
+    const lamOf = (sv, vq) => round ? (capped?.seam || sv >= round.s1(vq) + round.rest ? H : round.lam(sv - round.s1(vq))) : sv < s0 ? (stepStart ? H * g0 : lamA * wA(sv)) : sv <= Lr ? H * law.at(pOf(sv)).g : H;
     // Höhenregel w(x, z): vor dem Fokus knickt sie bei x = 0 (längs der Achse) – eine Rampe darüber ist nicht abgedeckt; die Fokuslinie
     // z = zF (dort springt ∂w/∂z von 1 auf 0) ist eine Knicklinie wie die übrigen
     // – außer die Rippe liegt dort selbst auf der Achse: dann knickt die Fläche genau in ihrer Mitte (Grat längs), Ober- und Unterseite werden
@@ -373,9 +373,19 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     // Unterseite hinter der Rundung: von deren Tiefe bis auf die des übrigen Stücks am Stoß
     const deep = round ? round.depth : tilt ? -G.LAM_LO : G.EMBED, bed = tilt ? G.DELTA : G.EMBED;
     const lowOn = (sv, vq, wt) => { const lam = -deep + wt * (deep - bed); if (tilt) return G.onLine(G.frame(sp, tAt(sv)), vq, lam).p; const [x, z] = foot(sv, vq); return [x, O.h(x, z) + lam, z]; };
-    const topOn = (sv, vq, lam) => { if (tilt) return topPoint(G.frame(sp, tAt(sv)), vq, lam, round ? cap : null); const [x, z] = foot(sv, vq); return up(x, z, lam); };
-    const topAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq); return toEdge(topOn(sv, vq, lamOf(sv, vq)), m, w, "o", topEdge, q => topOn(Lr, q, H), vq); };
-    const lowAt = (m, w, vq) => { if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.raise ? f.raise(-round.depth) : -round.depth); } return toEdge(lowOn(sOf(m, w, vq), vq, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, q => lowOn(Lr, q, 1), vq); };
+    const topOn = (sv, vq, lam) => { if (tilt) return topPoint(G.frame(sp, tAt(sv)), vq, lam, round ? cap : null); const [x, z] = foot(sv, vq), p = up(x, z, lam); return round && cap !== null ? [x, Math.min(p[1], cap), z] : p; };
+    // Naht an der Bauhöhe statt am Deckelrand (capSections, deckSection): schräg, daher Punkte im Anteil f der Höhe (0 unten, 1 oben)
+    const leaning = capped?.seam ? deckSection(G, round) : null;
+    const seamPoint = (m, w, f, vq) => {
+      if (m === nR - 1) return capped.point(w, f, vq);
+      const ks = knotsAt(vq), lo = m === nR ? capped.start(f, vq) : ks[m - nR], p = leaning.point(lo + (ks[m - nR + 1] - lo) * w, f, vq);
+      if (m !== nSec - 1) return p;
+      const gT = gap("o", topEdge, q => leaning.point(Lr, 1, q), vq), gL = gap("u", lowEdge, q => leaning.point(Lr, 0, q), vq);
+      return p.map((v, k) => v + w * (gL[k] + (gT[k] - gL[k]) * f));
+    };
+    const bySeam = m => !!leaning && m >= nR - 1;
+    const topAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 1, vq); if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq); return toEdge(topOn(sv, vq, lamOf(sv, vq)), m, w, "o", topEdge, q => topOn(Lr, q, H), vq); };
+    const lowAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 0, vq); if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.raise ? f.raise(-round.depth) : -round.depth); } return toEdge(lowOn(sOf(m, w, vq), vq, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, q => lowOn(Lr, q, 1), vq); };
     const ms = Array.from({ length: nSec }, (_, m) => m);
     // Seiten: gerade von unten nach oben (gekippt entlang der Normalen, senkrecht lotrecht – beides linear in λ bzw. h)
     // quer von a nach b (Querlage), oben bzw. unten
@@ -383,9 +393,9 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const tops = ridge ? [topF(half, 0), topF(0, -half)] : [topF(half, -half)], lows = ridge ? [lowF(-half, 0), lowF(0, half)] : [lowF(-half, half)];
     const Fs = [
       ...tops,                                                                          // oben, +half → −half
-      ms.map(m => (w, v) => lerp(topAt(m, w, -half), lowAt(m, w, -half), v)),           // Seite −, oben → unten
+      ms.map(m => (w, v) => bySeam(m) ? seamPoint(m, w, 1 - v, -half) : lerp(topAt(m, w, -half), lowAt(m, w, -half), v)),           // Seite −, oben → unten
       ...lows,                                                                          // unten, −half → +half
-      ms.map(m => (w, v) => lerp(lowAt(m, w, half), topAt(m, w, half), v)),             // Seite +, unten → oben
+      ms.map(m => (w, v) => bySeam(m) ? seamPoint(m, w, v, half) : lerp(lowAt(m, w, half), topAt(m, w, half), v)),             // Seite +, unten → oben
     ];
     // Quergitter so fein, dass der Rand am Stoß die Kante auf 1/5 der Nähtoleranz trifft (solidOf: 1·10⁻⁷ mm)
     const EDGE = 2e-8;
@@ -404,12 +414,14 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const vT = ridge ? [[0, 0.5, 1], [0, 0.5, 1]] : [[0, 0.25, 0.5, 0.75, 1]], vB = ridge ? [[0, 1], [0, 1]] : [[0, 0.5, 1]];
     const spanT = ridge ? [[half, 0], [0, -half]] : [[half, -half]], spanB = ridge ? [[-half, 0], [0, half]] : [[-half, half]];
     const vTe = vT.map((vs, k) => gridFor(vs, topEdge, ...spanT[k])), vBe = vB.map((vs, k) => gridFor(vs, lowEdge, ...spanB[k]));
+    // Seiten gerade in der Höhe; an der schrägen Naht gebogen, mit einer Stützstelle genau am Fuß
+    const vSide = vq => { if (!leaning) return [0, 1]; const f0 = capped.footAt(vq); return [0, f0 / 2, f0, ...[0.2, 0.4, 0.6, 0.8].map(k => f0 + (1 - f0) * k), 1]; };
     const rough = m => !!round && (m < nR ? round.rough : round.roughDeck);
-    const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, [0, 1], ...vBe, [0, 1]], ms.map(m => rough(m) ? ROUGH_EPS : RAMP_EPS), ms.map(rough)));
+    const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, vSide(-half).map(v => 1 - v).reverse(), ...vBe, vSide(half)], ms.map(m => rough(m) ? ROUGH_EPS : RAMP_EPS), ms.map(rough)));
     const iB = tops.length + 1;   // erste Unterseite (nach den Oberseiten und Seite −)
     const edgeOf = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();
     // Oberseite an der Bauhöhe: alle Abschnitte dort zusammen eine echte Ebene, begrenzt von ihren Rändern
-    const mFlat = !capped?.flat ? nSec : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - 1;
+    const mFlat = !capped?.flat ? nSec : capped.seam ? nR : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - 1;
     if (mFlat < nSec && tops.length > 1) throw new Error(`Wandrippen: Bauhöhe an ${X.R.rib.id} auf der Achse (nicht abgedeckt)`);
     const flatTop = r.surfaces[0].slice(mFlat);
     const faces = [...r.surfaces.flatMap((row, k) => k ? row : row.slice(0, mFlat)).map(S.faceOfSurface),
@@ -428,7 +440,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       rest = [F.face];
       const fE = tilt ? G.frame(sp, tAt(Lr)) : null, inF = (q, a) => q.reduce((s, v, k) => s + (v - fE.P[k]) * a[k], 0);   // Rahmen am Stoß
       const topDev = q => {
-        if (!tilt) return Math.abs(q[1] - up(q[0], q[2], H)[1]);
+        if (!tilt) return Math.abs(q[1] - Math.min(up(q[0], q[2], H)[1], round && cap !== null ? cap : Infinity));
         const vq = Math.max(-half, Math.min(half, inF(q, fE.B))); return Math.abs(inF(q.map((v, k) => v - topOn(Lr, vq, H)[k] + fE.P[k]), fE.N));
       };
       const sideDev = q => inF(q, fE.N) > 0 ? Math.abs(Math.abs(inF(q, fE.B)) - half) : 0;
