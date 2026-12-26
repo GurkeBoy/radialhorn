@@ -21,7 +21,8 @@ import { rampShape } from "../plate-body.js";
 import { step } from "./fortschritt.js";
 import { flankGeometry, matched } from "./seitenrippen.js";
 import { morphPlan, morphInner, outerNormal, rowPoint, shellPlan } from "./morph.js";
-import { meshDefects } from "../mesh-check.js";
+import { key } from "../mesh-check.js";
+import { meshVolume as signedMeshVolume } from "../volume.js";
 import { missingSpots } from "./enthalten.js";
 
 const add = (p, n, k) => [p[0] + k * n[0], p[1] + k * n[1], p[2] + k * n[2]];
@@ -1047,9 +1048,9 @@ export function flankRibCheck(kit, d, b, dense = true) {
     // nicht an Querrippe oder Zylinder: der Strahl begänne darin
     if (!near(F.t1) && !near(F.t2)) shoot(4, [Xp(3), Xp(-1)], `Längsrippe Kante der Faltung τ ${F.t1.toFixed(4)}/${F.t2.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     // Fächer: senkrecht durch die Mitte der Zeile bei (τ1 + τ2)/2 (von der Einbettung nach X), Band f·Y ± t/2 dieser Stelle
-    // (nicht in einer Querrippe: dort mäße der Strahl deren Höhe)
+    // (nicht in einer Querrippe: dort mäße der Strahl deren Höhe; über die Kante durchgehende liegen bis 2,8 mm neben c.P)
     const tm = (F.t1 + F.t2) / 2, Q = [0, 1].map(k => (frame(tm).P[k] - G.e * frame(tm).N[k] + F.X[k]) / 2);
-    if (L === G.long[0] && !G.cross.some(c => Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= t / 2)) {
+    if (L === G.long[0] && !G.cross.some(c => c.ring ? Math.hypot(Q[0] - c.P[0], Q[1] - c.P[1]) < reach : Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= t / 2)) {
       const want = G.long.map(l => l.yc(tm)).sort((x, y) => x - y);
       shoot(3, [[Q[0], -BIG, Q[1]], [Q[0], BIG, Q[1]]], `Längsrippen senkrecht im Fächer τ ${tm.toFixed(4)}`, hs => {
         if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Fächer ${hs.length} Stücke statt ${want.length}`);
@@ -1200,11 +1201,20 @@ function bossCheck(S, d, G, b, sides) {
 /**
  * Netz des Körpers dicht, jede Kante genau einmal je Richtung? Findet Häute ohne Dicke: sie haben kein Volumen, OpenCascade meldet den Körper
  * als gültig, und die Strahlen durch die Wand treffen sie nicht (gemessen 2026-12-23: Haut über der ganzen Mundöffnung der gerundeten Schale).
- * Abweichung 0,1 mm: geprüft wird der Zusammenhang der Flächen, nicht ihre Form.
+ * Abweichung 0,1 mm: geprüft wird der Zusammenhang der Flächen, nicht ihre Form. Je Fläche zählt daher nur der Rand ihrer Dreiecke: der
+ * Vernetzer faltet manchmal Dreiecke im Inneren einer Fläche (Oberseite einer Querrippe bei 0,1 mm, nicht bei 0,05 und 0,2; gemessen
+ * 2026-12-26), der Körper ist dabei in Ordnung. Das STL prüft jedes Dreieck (export.js, brepStl).
  */
 export function meshTight(kit, body) {
-  const defects = meshDefects([{ name: "stl", triangles: kit.meshTriangles(body, 0.1, 0.3).triangles, oriented: true }]);
-  return { netzFehler: defects.reduce((a, x) => a + x.open + x.flipped + (x.inverted ? 1 : 0), 0) };
+  const { triangles, byFace } = kit.meshTriangles(body, 0.1, 0.3), all = new Map(), rev = e => e.split(">").reverse().join(">");
+  for (const list of byFace) {
+    const own = new Map();
+    for (const t of list) { const k = t.map(key); for (let i = 0; i < 3; i++) { const e = `${k[i]}>${k[(i + 1) % 3]}`; own.set(e, (own.get(e) ?? 0) + 1); } }
+    for (const [e, n] of own) { const rand = n - (own.get(rev(e)) ?? 0); if (rand > 0) all.set(e, (all.get(e) ?? 0) + rand); }
+  }
+  let netzFehler = 0;
+  for (const [e, n] of all) netzFehler += (n > 1) + !all.has(rev(e));
+  return { netzFehler: netzFehler || (signedMeshVolume(triangles) > 0 ? 0 : 1) };
 }
 
 /**

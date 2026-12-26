@@ -21,6 +21,8 @@ import { arcMap, JOINT_GAP, knickLines, ROUGH_EPS, STRIP } from "./wandrippen-ra
 
 /** Stoß an das übrige Netz: so weit hinter dem Deckelrand der Rundung bzw. dem Ende der Rampe [mm]. */
 const JOINT = 2;
+/** Läuft eine Knicklinie durch die Stirn am Stoß: so weit mindestens von den Seiten der Rippe [mm] (Stücke der geteilten Kanten). */
+export const SPLIT_MIN = 0.5;
 /** Einbettung in die Wand auf der Rundung mindestens [mm]. */
 const MIN_DEPTH = 0.5;
 /** Tiefe, bis zu der jeder Auslauf unter die Fläche geht [mm]. */
@@ -590,6 +592,9 @@ function joinedSections(deck, side, rv) {
  * Stoß an das übrige Netz (Abstand s vom Ende): ab JOINT hinter dem Ende der Rampe die erste Stelle, an der keine andere Rippe liegt und jede
  * Knicklinie des Deckels die Rippe entweder ganz davor oder ganz dahinter kreuzt. Höhenlinien laufen fast längs der Querrippen: schneidet eine nur
  * eine Ecke des Stücks ab, gibt es keine solche Stelle; dann der erste Stoß, den keine kreuzt, und das Stück davor als glatte Fläche (rough, ROUGH_EPS).
+ * Steht die Rippe der Länge nach auf einer Linie, darf diese durch die Stirn laufen (split: deren Ober- und Unterkante sind dort geteilt).
+ * Vor der ersten kreuzenden Rippe gesucht: ihre Oberseite und die geglättete lägen sonst fast aufeinander (Splitter bis 10⁻⁴ mm und gefaltete
+ * Flächen, gemessen 2026-12-26); nur wenn dort keine Stelle ist, dahinter.
  * @returns {{ joint, roughDeck }}
  */
 function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
@@ -608,8 +613,19 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
   const crossed = s => { scanTo(s + 3 * DS); return hits.every(h => h.every(({ out: x }) => x.filter(v => v < s).length === h[0].out.filter(v => v < s).length && x.every(v => Math.abs(v - s) > 2 * DS))); };
   const apart = s => lines.every(({ f, live }) => { const c = qs.map(q => f(...foot(s, q))); return Math.min(...c.map(Math.abs)) > 2 * DS && c.every(v => v * c[0] > 0) || !live(...foot(s, 0)); });
   const clean = s => crossed(s) && apart(s);
+  // Linien durch die Stirn, mindestens SPLIT_MIN von den Seiten und voneinander, oder keine. Nicht nachgebaut: Bauhöhe (Oberseite eben) und gekippt
+  // (dort liegt der Knick oben bis 0,9 mm neben dem am Fuß, gemessen 2026-12-26)
+  const split = s => {
+    if (w.cap !== null || G.tilt) return false;
+    const at = f => q => f(...foot(s, q)), on = lines.filter(({ f, live }) => live(...foot(s, 0)) && at(f)(-half) * at(f)(half) <= 0);
+    // die übrigen laufen neben der Stirn vorbei, auch knapp
+    const cuts = on.map(({ f }) => { const g = at(f); let lo = -half, hi = half; for (let i = 0; i < 40; i++) { const q = (lo + hi) / 2; g(q) * g(-half) > 0 ? (lo = q) : (hi = q); } return lo; });
+    return [-half, ...cuts.sort((a, b) => a - b), half].every((q, i, l) => !i || q - l[i - 1] >= SPLIT_MIN);
+  };
   // Abstand der Stirn zu anderen Rippen: möglichst 3 mm (sonst bliebe dazwischen ein schmales Stück Fläche), mindestens JOINT_GAP
-  for (const gap of [3, JOINT_GAP]) for (const [ok, roughDeck] of [[clean, false], [apart, true]]) for (let s = from + JOINT; s < end; s += 2 * DS) {
+  let first = from + JOINT;   // ab hier berührt sie eine andere Rippe
+  while (first < end && !others.some(o => { const p = foot(first, 0); return o.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 2 * half); })) first += 2 * DS;
+  for (const to of first < end ? [first, end] : [end]) for (const gap of [3, JOINT_GAP]) for (const [ok, roughDeck] of [[clean, false], [apart, true], [split, true]]) for (let s = from + JOINT; s < to; s += 2 * DS) {
     if (!ok(s)) continue;
     const ps = [-1, -0.5, 0, 0.5, 1].map(k => foot(s, k * (half + STRIP)));
     if (others.every(o => o.every(q => ps.every(p => Math.hypot(p[0] - q[0], p[1] - q[1]) > half + gap)))) return { joint: s, roughDeck };

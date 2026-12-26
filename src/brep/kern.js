@@ -240,22 +240,24 @@ export function createKit(oc) {
    */
   function meshTriangles(shape, lin, ang) {
     new oc.BRepMesh_IncrementalMesh(shape, lin, false, ang, false);
-    const triangles = [];
+    const triangles = [], byFace = [];   // byFace: dieselben Dreiecke je Fläche
     let flat = 0;
     const same = (u, v) => u[0] === v[0] && u[1] === v[1] && u[2] === v[2];
     for (const f of parts(shape, "TopAbs_FACE")) {
       const face = oc.TopoDS.Face(f), loc = new oc.TopLoc_Location();
       const tr = oc.BRep_Tool.Triangulation(face, loc, 0);
       if (!tr || tr.IsNull?.()) throw new Error("Vernetzen: Fläche ohne Netz");
-      const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [];
+      const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [], own = [];
+      byFace.push(own);
       for (let i = 1; i <= tr.NbNodes(); i++) { const q = tr.Node(i).Transformed(T); pts[i] = [q.X(), q.Y(), q.Z()]; }
       for (let i = 1; i <= tr.NbTriangles(); i++) {
         const t = tr.Triangle(i), a = pts[t.Value(1)], b = pts[t.Value(2)], c = pts[t.Value(3)];
         if (same(a, b) || same(b, c) || same(c, a)) { flat++; continue; }
-        triangles.push(rev ? [a, c, b] : [a, b, c]);
+        own.push(rev ? [a, c, b] : [a, b, c]);
       }
+      for (const t of own) triangles.push(t);
     }
-    return { triangles, flat };
+    return { triangles, byFace, flat };
   }
   /** Genauer Abstand eines Punkts zur Oberfläche eines Körpers (auch von innen): p → mm. */
   function distToFaces(shape) {

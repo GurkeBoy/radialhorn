@@ -49,6 +49,10 @@ export const CASES = {
   "Seite: Querrippen wie auf dem Deckel, eckig, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibCornerR: 0 },
   // über die scharfe Kante: Ecke um eine gedachte Rundung in der Wand gedreht (wandrippen-rundung.js, sharpRounding)
   "Ring: Querrippen über die Kante, Seitenlängsrippe": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
+  // die zweite Querrippe steht der Länge nach auf dem Ende der Traktrix (Knick des Deckels): Stoß mit geteilter Stirn (wandrippen-rundung.js, split)
+  "Ring: Stoß auf der Knicklinie": { wallRibLongOn: true, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 38, wallRibCrossTo: 108 },
+  // der Vernetzer faltet hier Dreiecke im Inneren einer Fläche (pruefung.js, meshTight)
+  "Ring: erste Querrippe bei z 46": { wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 46, wallRibCrossTo: 116 },
   "Ring: nur oben": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibSide: "top" },
   "Ring: mit Zylindern, drei Seitenlängsrippen": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankBossOn: true },
   "Ring: eckig, mit Längsrippen auf dem Deckel": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibCornerR: 0, wallRibLongOn: true },
