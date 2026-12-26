@@ -298,7 +298,7 @@ export default function App() {
   const bodyWarn = Boolean(
     flangeOverRaumecke || (flange?.invalidHoles > 0) || (mouthFlange?.conflicts?.length > 0) ||
     advice?.status === "thin" || (vanes && !vanes.ok) || (wallRibs?.missing > 0) ||
-    (volumes?.wallRibs?.droppedBosses > 0) || (volumes?.wallRibs?.droppedRings > 0),
+    (volumes?.wallRibs?.droppedBosses > 0) || (volumes?.wallRibs?.bossShort?.length > 0) || (volumes?.wallRibs?.droppedRings > 0),
   );
   const acousticsWarn = Boolean(wave?.error || (simOn && isPlaceholder(driver)));
 

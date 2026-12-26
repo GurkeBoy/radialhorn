@@ -296,6 +296,8 @@ export default {
   "wallRibs.addNode": "+ Knoten",
   "wallRibs.noHosts": "Für Knoten braucht es Längs- oder Querrippen.",
   "wallRibs.nodesMissing": "{n} Knoten ohne Rippe – sie entfallen",
+  "wallRibs.bossShort": "Rippen ragen bis {mm} mm über den Zylinder hinaus: seine Oberseite ist keine ebene Auflage, im STEP entstehen dort schmale Flächen.",
+  "wallRibs.bossRaise": "Auf {mm} mm anheben",
   "wallRibs.bossesDropped": "{n} Zylinder entfallen (nicht auf dem Deckel oder über der Höhenbegrenzung)",
   "wallRibs.boresLimited": "{n} Bohrungen kürzer als eingestellt (höchstens bis zur Wand)",
   "wallRibs.summary": "{n} Rippen, {b} Zylinder, zusammen ≈ {cm3} cm³ Werkstoff",

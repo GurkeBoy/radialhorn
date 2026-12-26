@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { Card, Group, Slider, Toggle, SegmentedButtons, Button, Note, Warn } from "./ui.jsx";
-import { WALL_RIB_SIDES, WALL_RIB_START_MODES, WALL_RIB_END_MODES, WALL_RIB_CROSS_SPANS, NODE_DEFAULT } from "../wall-ribs.js";
+import { WALL_RIB_SIDES, WALL_RIB_START_MODES, WALL_RIB_END_MODES, WALL_RIB_CROSS_SPANS, NODE_DEFAULT, bossHeightFor } from "../wall-ribs.js";
 import { FLANK_CROSS_MODES } from "../flank-ribs.js";
 import { RAMP_SHAPES } from "../plate-body.js";
 import { clamp } from "../utils.js";
@@ -11,6 +11,17 @@ const MAX_NODES = 32, MAX_SPOKES = 8;
 export function MmSlider({ label, value, lo, hi, onChange }) {
   const min = Math.floor(lo), max = Math.max(min + 1, Math.ceil(hi));
   return <Slider label={label} value={clamp(value, min, max)} min={min} max={max} step={1} unit="mm" onChange={onChange} />;
+}
+
+/** Rippen ragen über den Zylinder hinaus: Hinweis und Knopf, der die Höhe so stellt, dass er sie um mindestens 1 mm überdeckt. */
+function BossShort({ short, src, onRaise, t }) {
+  const b = short?.find(x => x.src === src);
+  if (!b) return null;
+  const mm = bossHeightFor(b.need);
+  return <>
+    <Warn>{t("wallRibs.bossShort", { mm: b.over.toFixed(1) })}</Warn>
+    <Button onClick={() => onRaise(mm)}>{t("wallRibs.bossRaise", { mm })}</Button>
+  </>;
 }
 
 /**
@@ -183,6 +194,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
         {!v.wallRibCrossBossAll && !crossIds.length && <Note>{t("wallRibs.noCrossings")}</Note>}
         <Slider label={t("wallRibs.bossD")} value={v.wallRibCrossBossD} min={4} max={60} step={0.5} unit="mm" onChange={set.wallRibCrossBossD} />
         <Slider label={t("wallRibs.bossH")} value={v.wallRibCrossBossH} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBossH} />
+        <BossShort short={stats?.bossShort} src="cross" onRaise={set.wallRibCrossBossH} t={t} />
         <Slider label={t("wallRibs.boreD")} value={v.wallRibCrossBoreD} min={0} max={40} step={0.1} unit="mm" onChange={set.wallRibCrossBoreD} />
         {v.wallRibCrossBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibCrossBoreDepth} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBoreDepth} />}
       </Group>}
@@ -211,6 +223,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
               {node.boss && <>
                 <Slider label={t("wallRibs.bossD")} value={node.bossD} min={4} max={60} step={0.5} unit="mm" onChange={bossD => setNode(i, { bossD })} />
                 <Slider label={t("wallRibs.bossH")} value={node.bossH} min={1} max={100} step={0.5} unit="mm" onChange={bossH => setNode(i, { bossH })} />
+                <BossShort short={stats?.bossShort} src={i} onRaise={bossH => setNode(i, { bossH })} t={t} />
                 <Slider label={t("wallRibs.boreD")} value={node.boreD} min={0} max={40} step={0.1} unit="mm" onChange={boreD => setNode(i, { boreD })} />
                 {node.boreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={node.boreDepth} min={1} max={100} step={0.5} unit="mm" onChange={boreDepth => setNode(i, { boreDepth })} />}
               </>}

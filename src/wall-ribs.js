@@ -38,6 +38,10 @@ const ARC_STEP = 3;           // Stützstellen der Querrippen auf dem Bogen [mm]
 const SPOKE_STEP = 5;         // Stützstellen der Abzweige [mm]
 const MIN_RUN = 3;            // kürzestes Rippenstück [mm]
 export const MIN_HEIGHT = 0.5;       // so hoch muss ein Zylinder über der Fläche mindestens bleiben (Höhenbegrenzung) [mm]
+const OVER_MIN = 0.01;               // kleinerer Überstand der Rippen über einen Zylinder: gleich hoch (Rechengenauigkeit des Netzes) [mm]
+const BOSS_LAP = 1;                  // so weit überdeckt ein angehobener Zylinder die Rippen mindestens [mm]
+/** Reglerwert (Raster 0,5 mm), mit dem ein Zylinder Rippen der Höhe need (über der Fläche in seiner Mitte) um BOSS_LAP überdeckt. */
+export const bossHeightFor = need => Math.ceil((need + BOSS_LAP) * 2 - 1e-9) / 2;
 export const MIN_BORE = 0.3;  // flachere Bohrungen entfallen [mm]
 const CAP_FLUSH = 0.02;       // Rippe endet, wo die Fläche bis auf so viel an die Höhenbegrenzung reicht (Keil, bündig) [mm]
 const EDGE_BISECTIONS = 24;   // Halbierungen für die genaue Endstelle einer Rippe
@@ -532,11 +536,11 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     }
   }
   const bosses = [], nodes = [];
-  const addBoss = (center, boss) => {
+  const addBoss = (center, boss, src) => {   // src: "cross" (Kreuzungen) oder Nummer des Knotens – wessen Höhenregler gilt
     if (!(boss?.d > 0)) return;
     const d = Math.max(boss.d, (boss.bore > 0 ? boss.bore : 0) + 2 * BOSS_MIN_WALL);
     if (bosses.some(b => dist(b.center, center) < (b.d + d) / 4)) return;   // schon einer an dieser Stelle
-    bosses.push({ id: `Z${bosses.length + 1}`, center, d, h: boss.h, bore: boss.bore > 0 ? boss.bore : 0, depth: boss.depth });
+    bosses.push({ id: `Z${bosses.length + 1}`, center, d, h: boss.h, bore: boss.bore > 0 ? boss.bore : 0, depth: boss.depth, src });
   };
   const xb = spec.crossBosses;
   if (xb) {
@@ -547,7 +551,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       const g = groups.find(g => g.some(p => dist(p, c.point) < near));
       g ? g.push(c.point) : groups.push([c.point]);
     }
-    for (const g of groups) addBoss([0, 1].map(i => g.reduce((sum, p) => sum + p[i], 0) / g.length), xb.boss);
+    for (const g of groups) addBoss([0, 1].map(i => g.reduce((sum, p) => sum + p[i], 0) / g.length), xb.boss, "cross");
   }
 
   // ---- Abzweige und Zylinder an Knoten
@@ -570,7 +574,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
         for (const r of splitRuns(path, onDeck, [false, true], true, ribCurve(s, form), us)) ribs.push({ id: `${node.rib}.${i + 1}`, kind: "spoke", ...r, form });
       }
     }
-    if (node.boss) addBoss(point, node.boss);
+    if (node.boss) addBoss(point, node.boss, i);
   }
 
   // ---- Rippen enden in der Wand der Zylinder (die Bohrung bleibt frei)
@@ -693,13 +697,14 @@ export function bossEndReach({ boss: b, t, hm, np, ny, dir, ring, root: rW }) {
  * @param edgeRound  z ↦ Radius der äußeren Längskante an der Wellenfront mit Achsenstelle z [mm] (Kantenradius, runder
  *                   Throat, Mundverrundung); ohne: aus dem Netz gemessen (Deckel voll hoch)
  * @param cornerRound z ↦ davon der Eckradius aus rundem Throat bzw. Mundverrundung [mm]; dort folgen freie Enden der Querrippen der Rundung
- * @returns {{ surfaces: object[], overlap: number, count: number, bosses: number, volume: number, limitedBores: number, droppedBosses: number }}
+ * @returns {{ surfaces: object[], overlap: number, count: number, bosses: number, volume: number, limitedBores: number, droppedBosses: number,
+ *   bossShort: { src, need, over }[] }}  bossShort: Zylinder, über die Rippen hinausragen, je Höhenregler (src): nötige Höhe, größter Überstand
  *   surfaces: Rippen (section "wandrippen", rib: true, faces eben) und Zylinder (body: Kennung, Flächen wie die Schale);
  *   overlap: Volumen [mm³], das doppelt im Netz steckt (Einbettung in die Wand, Kreuzungen, Abzweige, Zylinder);
  *   volume: Werkstoff, den die Rippen der Schale hinzufügen [mm³]
  */
 export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, cornerRound = null) {
-  const none = { surfaces: [], overlap: 0, count: 0, bosses: 0, volume: 0, limitedBores: 0, droppedBosses: 0 };
+  const none = { surfaces: [], overlap: 0, count: 0, bosses: 0, volume: 0, limitedBores: 0, droppedBosses: 0, bossShort: [] };
   if (!resolved || !(wall > 0)) return none;
   const probe = heightIndex(outerTris);
   const e = Math.min(EMBED_MAX, EMBED_FRACTION * wall);
@@ -709,6 +714,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
   const surfaceU = (sign, x, z) => { const hs = probe(x, z); return hs ? (sign > 0 ? hs.top : -hs.bottom) : null; };
   const surfaces = [], columns = new Map();   // Raster: Zelle → { top, surf } (u), je Seite
   let bodyVolume = 0, count = 0, bossCount = 0, limitedBores = 0, droppedBosses = 0;
+  const bossShort = new Map();
 
   const mark = (sign, key, top, surf) => {
     const c = columns.get(key);
@@ -896,12 +902,12 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
     // Fußpunkt – die Stirn der Rippen liegt dann in jeder Höhe gleich weit von ihr (wie bei senkrechten Rippen: np = 0)
     const axes = resolved.bosses.map(b => {
       const [cx, cz] = b.center, uc = surfaceU(sign, cx, cz);
-      if (uc === null) return { center: b.center, np: [0, 0], ny: 1, hm: H / 2 };
+      if (uc === null) return { center: b.center, np: [0, 0], ny: 1, hm: H / 2, ribs: [] };
       const tilted = resolved.normal && !resolved.bossNormal;
       const [sx, sz] = tilted ? slopeAt(sign, cx, cz, uc) : [0, 0], l = Math.hypot(1, sx, sz), ny = 1 / l;
       const top = cap === null ? H : Math.min(H, (cap - uc - t / 2 * Math.sqrt(Math.max(0, 1 - ny * ny))) / ny);
       const hm = Math.max(0, top) / 2;
-      return { center: [cx - hm * sx / l, cz - hm * sz / l], np: [-sx / l, -sz / l], ny: tilted ? ny : 1, hm };
+      return { center: [cx - hm * sx / l, cz - hm * sz / l], np: [-sx / l, -sz / l], ny: tilted ? ny : 1, hm, ribs: [] };
     });
     // Rippenenden an Zylindern: auf halber Höhe im Abstand cut von der Achse, aber in jeder Höhe in der Wand des Zylinders (die
     // Ecken ± t/2 innerhalb des Mantels), mit Kehle tief genug, dass ihr Fuß im Mantel liegt (sonst endete sie davor – sie wurde
@@ -947,6 +953,12 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
       const normals = pathNormals(rib.path);
       const ringCuts = ring ? flank.cylinders.filter(b => b.cross === rib0.id).map(b => [sign * b.yc - b.rc, sign * b.yc + b.rc, b.d / 2, b.rc]).sort((a, b) => a[0] - b[0]) : [];
       const factors = taperFactors(rib.path, rib.free, ramp.start, ramp.end, wrapWhole(ramp.through ? rib.whole : null), ramp.shape, H);
+      // Höhe der Rippe am Zylinder (für den Überstand über seine Oberseite)
+      for (const end of [0, 1]) {
+        if (ribIn.free[end]) continue;
+        const E = end === 0 ? ribIn.path[0] : ribIn.path.at(-1), bi = resolved.bosses.findIndex(b => Math.abs(dist(E, b.center) - b.cut) < 0.05);
+        if (bi >= 0) axes[bi].ribs.push({ q: Math.atan2(E[1] - resolved.bosses[bi].center[1], E[0] - resolved.bosses[bi].center[0]), h: H * (end === 0 ? factors[0] : factors.at(-1)) });
+      }
       // verrundete Kanten: Kehle (Wurzel) und Kopfrundung je Rippenart
       const edge = resolved.edges?.[rib0.kind === "long" ? "long" : "cross"] ?? { head: 0, root: 0 };
       const rW = edge.root, rK = Math.min(edge.head, t / 2), dip = Math.min(ROOT_DIP, e / 2);
@@ -1384,6 +1396,12 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
       const ay = tilted ? tilted.A[1] : 1, capAt = cap === null ? Infinity : (cap - uc - R * Math.sqrt(Math.max(0, 1 - ay * ay))) / ay;
       const top = Math.min(b.h, capAt);
       if (top < Math.max(0, ...outer) + MIN_HEIGHT) { droppedBosses++; return; }
+      // Überstand der Rippen: ihre Oberkante am Mantel (Mitte und ± t/2), entlang der Achse gemessen – gekippte Rippen am senkrechten Zylinder
+      // stehen dort h / ny über der Fläche
+      const half = Math.asin(Math.min(1, t / 2 / R)), tops = tilted ? [] : axes[bi].ribs;
+      if (tilted) for (const x of axes[bi].ribs) { const p = [Math.cos(x.q), Math.sin(x.q)]; tops.push({ ...x, q: Math.atan2(p[0] * tilted.V[0] + p[1] * tilted.V[2], p[0] * tilted.U[0] + p[1] * tilted.U[2]) }); }
+      const need = Math.max(-Infinity, ...tops.flatMap(x => [-half, 0, half].map(q => Math.min(hit(R, x.q + q) + x.h / axes[bi].ny, capAt))));
+      if (need > top + OVER_MIN) { const o = bossShort.get(b.src); bossShort.set(b.src, { src: b.src, need: Math.max(need, o?.need ?? 0), over: Math.max(need - top, o?.over ?? 0) }); }
       const bottom = low - e;
       let boreBottom = r > 0 ? top - b.depth : top;
       if (r > 0 && boreBottom < highBore) { boreBottom = highBore; limitedBores++; }
@@ -1454,7 +1472,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
   const lengthwise = nets(true), crosswise = nets(false);
   for (const j of flank.joints) added -= jointOverlap(j, lengthwise, crosswise);
   for (const { top, surf } of columns.values()) added += Math.max(0, top - surf) * RASTER * RASTER;
-  return { surfaces, overlap: Math.max(0, bodyVolume - added), count, bosses: bossCount, volume: added, limitedBores, droppedBosses };
+  return { surfaces, overlap: Math.max(0, bodyVolume - added), count, bosses: bossCount, volume: added, limitedBores, droppedBosses, bossShort: [...bossShort.values()] };
 }
 
 

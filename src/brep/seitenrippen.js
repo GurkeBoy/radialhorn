@@ -216,26 +216,36 @@ export function flankGeometry(d) {
         if (Math.abs(s1) + Math.abs(s2) < 1e-15) break;
       }
       if (!(t1 > L.a && t1 < F.tc && t2 > F.te && t2 < L.b)) throw new Error("Seitenrippen: Selbstschnitt der Faltung außerhalb der Rippe");
-      // Höhe über der Faltung (Grundriss-Prisma, 2026-12-20): auf [t1, t2] konstant Ym = Mittel aus Y(t1) und Y(t2), davor und danach auf
-      // der Länge w = t2 − t1 (im Parameter) linear an Y angeglichen. Dann ist der Fächer ein senkrechtes Prisma über seinem Grundriss
-      // (oben, unten ebene Dreiecke); vorher liefen dort Ober- und Unterseite in X zusammen, und das Vereinen mit dem Horn verlor die Rippe
-      // oder das ganze Horn. Abweichung von f·Y höchstens |f|·|Y(t2) − Y(t1)| / 2.
+      // Höhe über der Faltung (Grundriss-Prisma, 2026-12-20): auf [a1, b1] konstant Ym = Mittel aus Y(t1) und Y(t2), davor ab a0 und danach
+      // bis b0 linear an Y angeglichen. Dann ist die Rippe dort ein senkrechtes Prisma über ihrem Grundriss, oben und unten je eine ebene
+      // Fläche; ohne liefen im Fächer Ober- und Unterseite in X zusammen, und das Vereinen mit dem Horn verlor die Rippe oder das ganze Horn.
+      // a1, a0 und b1, b0 liegen entlang der Außenkante eine bzw. zwei Rippendicken von X (2026-12-26): endete die ebene Fläche am Fächer,
+      // blieb neben der Grenze der Wand (te) eine Kante von 0,028 mm, und die Außenfläche davor war 0,14 mm lang.
       const w = Math.min(t2 - t1, t1 - L.a, L.b - t2);
       if (F.ramp && (t1 - w < F.ramp[0] || t2 + w > F.ramp[1])) throw new Error("Seitenrippen: Rampe über einer Faltung (nicht abgedeckt)");
+      const at0 = L.folds.indexOf(F), prevF = L.folds[at0 - 1], nextF = L.folds[at0 + 1], [r0, r1] = F.ramp ?? [L.a, L.b];
+      // Stellen im Abstand t und 2t von X entlang der Außenkante; reicht der Platz nicht (Ende, Rampe, nächste Faltung): je zur Hälfte
+      const away = (from, lim) => {
+        const n = 4000, out = []; let q = O(from), len = 0;
+        for (let i = 1; i <= n && out.length < 2; i++) { const tau = from + (lim - from) * i / n, p = O(tau); len += Math.hypot(p[0] - q[0], p[1] - q[1]); q = p; if (len >= t * (out.length + 1)) out.push(tau); }
+        return out.length === 2 ? out : [(from + lim) / 2, lim];
+      };
+      const [a1, a0] = away(t1, prevF ? Math.max(r0, (prevF.te + F.tc) / 2) : r0), [b1, b0] = away(t2, nextF ? Math.min(r1, (F.te + nextF.tc) / 2) : r1);
       delete F.ramp;
-      Object.assign(F, { t1, t2, X: O(t1), w, Y1: Y(t1), Y2: Y(t2), Ym: (Y(t1) + Y(t2)) / 2 });
+      Object.assign(F, { t1, t2, a0, a1, b1, b0, X: O(t1), w, Ya: Y(a1), Yb: Y(b1), Ym: (Y(t1) + Y(t2)) / 2 });
     }
     L.folds.forEach((F, i) => { if (i && F.t1 - F.w < L.folds[i - 1].t2 + L.folds[i - 1].w) throw new Error("Seitenrippen: zwei Faltungen dicht hintereinander (nicht abgedeckt)"); });
     L.yc = tau => {
       for (const F of L.folds) {
-        if (tau >= F.t1 && tau <= F.t2) return L.f * F.Ym;
-        if (tau > F.t1 - F.w && tau < F.t1) return L.f * (Y(tau) + (F.Ym - F.Y1) * (tau - (F.t1 - F.w)) / F.w);
-        if (tau > F.t2 && tau < F.t2 + F.w) return L.f * (Y(tau) + (F.Ym - F.Y2) * (F.t2 + F.w - tau) / F.w);
+        if (tau >= F.a1 && tau <= F.b1) return L.f * F.Ym;
+        if (tau > F.a0 && tau < F.a1) return L.f * (Y(tau) + (F.Ym - F.Ya) * (tau - F.a0) / (F.a1 - F.a0));
+        if (tau > F.b1 && tau < F.b0) return L.f * (Y(tau) + (F.Ym - F.Yb) * (F.b0 - tau) / (F.b0 - F.b1));
       }
       return L.f * Y(tau);
     };
   }
   for (const b of bosses) for (const F of long[b.long].folds) if (b.tau > F.t1 - F.w && b.tau < F.t2 + F.w) throw new Error("Seitenrippen: Zylinder über einer Faltung (nicht abgedeckt)");
+  for (const b of bosses) b.yc = long[b.long].yc(b.tau);   // neben einer Faltung auf der angeglichenen Mitte der Rippe
   return { sp, Hs, t, e, frame, Y, long, cross, bosses, arcOf, tauAtArc, knicks, tauOf, rho };
 }
 
@@ -263,7 +273,7 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   const { oc, pnt, segment, arcEdge, faceOfAny, fitForm } = kit;
   const F = createSurfaces(kit), G = flankGeometry(d), { Hs, t, e, frame, Y } = G;
   const log = { laengs: G.long.length, quer: G.cross.length, anpassung: 0, gitter: [] };
-  const solids = [];
+  const solids = [], longs = [];
 
   // ── Längsrippen: vier Flächen um das Band, je Abschnitt; Ränder geteilt (fitPatches: gleiche Parameter, gleiche Kurven) ──
   // Abschnitte: Parameter u, Stelle τ(u), Höhe h(u) über der Wand. Mitte u = τ mit h = Hs; Rampen über den Parameter der Rampenkurve
@@ -272,9 +282,9 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   const sections = L => {
     const out = [], split = (u0, u1, inner) => { const b = [u0, ...inner.filter(u => u > u0 + 1e-9 && u < u1 - 1e-9).sort((x, y) => x - y).filter((u, i, a) => !i || u > a[i - 1] + 1e-9), u1]; return b.slice(0, -1).map((x, i) => [x, b[i + 1]]); };
     // über einer Faltung zwischen τ1 und τ2 der Fächer nach X (fan)
-    const fanOf = (x, y) => L.folds.find(F => x >= F.t1 - 1e-12 && y <= F.t2 + 1e-12);
+    const fanOf = (x, y) => L.folds.find(F => x >= F.t1 - 1e-12 && y <= F.t2 + 1e-12), flat = (x, y) => L.folds.some(F => x >= F.a1 - 1e-12 && y <= F.b1 + 1e-12);
     const R = L.ramp, plain = (t0, t1) => {
-      for (const [x, y] of split(t0, t1, [...L.cuts, ...L.folds.flatMap(F => [F.t1 - F.w, F.t1, F.t2, F.t2 + F.w])])) out.push({ u: [x, y], tau: u => u, h: () => Hs, fan: fanOf(x, y) ?? null });
+      for (const [x, y] of split(t0, t1, [...L.cuts, ...L.folds.flatMap(F => [F.a0, F.a1, F.t1, F.t2, F.b1, F.b0])])) out.push({ u: [x, y], tau: u => u, h: () => Hs, fan: fanOf(x, y) ?? null, flat: flat(x, y) });
     };
     if (!R) { plain(L.a, L.b); return out; }
     const knickX = (sv0, dir) => G.knicks.map(k => dir * (G.arcOf(k) - sv0));
@@ -304,19 +314,19 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
     const fit = F.fitPatches(pieces.map(p => secList.map(p)), secs, pieces.map(() => [0, 1]), EPS_FORM);
     log.anpassung = Math.max(log.anpassung, fit.maxDev);
     log.gitter.push(fit.gitter.w);
-    // im Fächer: außen entfällt (Fläche 0), oben und unten je ein ebenes Dreieck aus den Rändern der Nachbarn (Zeile t1 vor, Zeile t2
-    // nach dem Fächer, Oberkante bzw. Unterkante der Innenseite) – die Flächen der Anpassung liefen dort in X zusammen
-    const faces = fit.surfaces.flatMap((row, k) => row.filter((_, m) => !(secList[m].fan && k !== 3)).map(F.faceOfSurface));
+    // um die Faltung (flat, a1 bis b1): oben und unten je eine ebene Fläche aus den Rändern der Nachbarn, der Innenseite und den beiden
+    // Außenflächen, die in X zusammenstoßen; im Fächer (fan) entfällt die Außenfläche (Fläche 0)
+    const faces = fit.surfaces.flatMap((row, k) => row.filter((_, m) => k === 3 || !(secList[m].flat && (k !== 1 || secList[m].fan))).map(F.faceOfSurface));
     for (let m = 0; m < secList.length; m++) {
-      if (!secList[m].fan || (m && secList[m - 1].fan)) continue;
-      let n = m; while (n + 1 < secList.length && secList[n + 1].fan) n++;
-      if (!m || n + 1 >= secList.length) throw new Error("Seitenrippen: Fächer am Ende der Rippe");
-      const inner = v => secList.slice(m, n + 1).map((S, j) => new oc.BRepBuilderAPI_MakeEdge(fit.surfaces[3][m + j].VIso(v)).Edge());
-      for (const [k, v] of [[2, 0], [0, 1]]) faces.push(F.capOf([F.isoEdgeU(fit.surfaces[k][m - 1], secList[m - 1].u[1]), ...inner(v), F.isoEdgeU(fit.surfaces[k][n + 1], secList[n + 1].u[0])]));
+      if (!secList[m].flat || (m && secList[m - 1].flat)) continue;
+      let n = m; while (n + 1 < secList.length && secList[n + 1].flat) n++;
+      if (!m || n + 1 >= secList.length) throw new Error("Seitenrippen: Faltung am Ende der Rippe");
+      const idx = Array.from({ length: n - m + 1 }, (_, j) => m + j), rim = (k, v, list) => list.map(j => new oc.BRepBuilderAPI_MakeEdge(fit.surfaces[k][j].VIso(v)).Edge());
+      for (const [k, v] of [[2, 0], [0, 1]]) faces.push(F.capOf([F.isoEdgeU(fit.surfaces[k][m - 1], secList[m - 1].u[1]), ...rim(3, v, idx), F.isoEdgeU(fit.surfaces[k][n + 1], secList[n + 1].u[0]), ...rim(1, 1 - v, idx.filter(j => !secList[j].fan).reverse())]));
     }
     const capAt = (m, u) => F.capOf(fit.surfaces.map(row => F.isoEdgeU(row[m], u)));
     faces.push(capAt(0, secList[0].u[0]), capAt(secs.length - 1, secList.at(-1).u[1]));
-    solids.push(F.solidOf(faces));
+    longs.push(F.solidOf(faces));
     log.faltungen = (log.faltungen ?? 0) + L.folds.length;
   }
 
@@ -399,5 +409,9 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   log.zylinder = G.bosses.length;
   // Bohrungen als Maße (beide Seiten): Punkt O auf der Achse, Richtung A, Radius, von–bis entlang A
   const holes = G.bosses.filter(b => b.r > 0).flatMap(b => [1, -1].map(m => ({ O: [m * b.P[0], b.yc, b.P[1]], A: [m * b.N[0], 0, b.N[1]], r: b.r, from: b.bore, to: b.top + 1 })));
+  // Längsrippen zuletzt (der Aufrufer vereint der Reihe nach): Längs- und Querrippe sind gleich hoch, ihre Außenflächen liegen an der Kreuzung
+  // aufeinander, je für sich auf EPS_FORM angenähert – OpenCascade fand dort keinen Schnitt und verlor Stücke. Steht an der Kreuzung ein
+  // Zylinder, ist die Fläche der Querrippe in ihm verschwunden, bevor die Längsrippe dazukommt (2026-12-26)
+  solids.push(...longs);
   return { solids, bores, holes, log };
 }

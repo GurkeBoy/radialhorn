@@ -5,7 +5,7 @@
 import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, wavefrontAtAxis } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
-import { resolveWallRibs, wallRibOutlines, deckFootprint, checkRibNodes, checkCrossingIds, NODE_DEFAULT } from "./wall-ribs.js";
+import { resolveWallRibs, wallRibOutlines, deckFootprint, checkRibNodes, checkCrossingIds, NODE_DEFAULT, bossHeightFor } from "./wall-ribs.js";
 import { computeVolumes } from "./volume.js";
 import { createGeometryEngine } from "./geometry.js";
 import { DESIGN_DEFAULTS, buildProject, parseProject } from "./project.js";
@@ -349,6 +349,38 @@ describe("Zylinder an Kreuzungen", () => {
     const g = buildShellGeometry(s, RT, profile, null, W, null, 0, null, undefined, null, r);
     expect(g.wallRibs.bosses).toBe(12);
     for (const [name, tris] of bodiesOf(g.surfaces)) expect({ name, ...edgeCheck(tris) }).toEqual({ name, open: 0, flipped: 0 });
+  }, 120000);
+
+  it("Rippen ragen über den Zylinder: Überstand wie am Netz, vorgeschlagene Höhe behebt ihn; je Höhenregler", () => {
+    const shell = r => buildShellGeometry(s, RT, profile, null, W, null, 0, null, undefined, null, r);
+    const cross = h => resolve(spec({ all: true, ids: [], boss: { ...BOSS, h } }));
+    const r = cross(SPEC.height), g = shell(r), { bossShort } = g.wallRibs;
+    expect(bossShort).toHaveLength(1);
+    expect(bossShort[0].src).toBe("cross");
+    // unabhängig: höchste Stelle der Rippenkörper am Mantel (Flächen rundum abgetastet, 1°) gegen die Oberseite des Zylinders
+    const bodies = [...bodiesOf(g.surfaces)];
+    let seen = -Infinity;
+    r.bosses.forEach((b, i) => {
+      const top = Math.max(...bodies.find(([n]) => n === `bossT${i}`)[1].flat().map(p => p[1])), R = b.d / 2;
+      const near = bodies.flatMap(([name, tris]) => name.startsWith("boss") ? [] : tris).filter(tri => tri.some(p => Math.hypot(p[0] - b.center[0], p[2] - b.center[1]) < R + 10));
+      for (let a = 0; a < 360; a++) for (const [p, q, o] of near) {
+        const x = b.center[0] + R * Math.cos(a * Math.PI / 180) - p[0], z = b.center[1] + R * Math.sin(a * Math.PI / 180) - p[2];
+        const [ax, az, bx, bz] = [q[0] - p[0], q[2] - p[2], o[0] - p[0], o[2] - p[2]], D = ax * bz - az * bx;
+        if (Math.abs(D) < 1e-9) continue;
+        const u = (x * bz - z * bx) / D, v = (ax * z - az * x) / D;
+        if (u >= 0 && v >= 0 && u + v <= 1) seen = Math.max(seen, p[1] + u * (q[1] - p[1]) + v * (o[1] - p[1]) - top);
+      }
+    });
+    expect(seen).toBeGreaterThan(0.1);
+    expect(Math.abs(bossShort[0].over - seen)).toBeLessThan(0.05);
+    const raised = bossHeightFor(bossShort[0].need);
+    expect(raised).toBeGreaterThanOrEqual(SPEC.height + bossShort[0].over + 1 - 1e-9);
+    expect(shell(cross(raised)).wallRibs.bossShort).toEqual([]);
+    expect(shell(cross(bossShort[0].need - 0.05)).wallRibs.bossShort).toHaveLength(1);
+    // Höhenbegrenzung unter den Rippen und dem Zylinder: beide enden an ihr
+    expect(shell({ ...cross(raised), cap: 60 }).wallRibs.bossShort).toEqual([]);
+    const node = h => ({ rib: "L2", s: 260, spokes: [], mirror: true, boss: { ...BOSS, h } });
+    expect(shell(resolve({ long: LONG, nodes: [node(40), node(SPEC.height)].map((n, i) => ({ ...n, s: 200 + 100 * i })) })).wallRibs.bossShort.map(b => b.src)).toEqual([1]);
   }, 120000);
 
   it("checkCrossingIds: nur gültige Kennungen, doppelte einmal", () => {

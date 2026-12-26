@@ -1496,7 +1496,7 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
     vanes: vaneSet && vaneSet.count > 0 ? { count: vaneSet.count, overlap: vaneSet.overlap, cavity: vaneSet.cavity, thickness: vanes.thickness } : null,
     wallRibs: ribSet && (ribSet.count > 0 || ribSet.bosses > 0) ? {
-      count: ribSet.count, bosses: ribSet.bosses, overlap: ribSet.overlap, volume: ribSet.volume, limitedBores: ribSet.limitedBores, droppedBosses: ribSet.droppedBosses,
+      count: ribSet.count, bosses: ribSet.bosses, overlap: ribSet.overlap, volume: ribSet.volume, limitedBores: ribSet.limitedBores, droppedBosses: ribSet.droppedBosses, bossShort: ribSet.bossShort,
     } : null,
   };
 }
