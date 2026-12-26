@@ -32,7 +32,7 @@ const STEP_RUN = 1.5;
 const MIN_STEP = 0.05;
 /** Gerades Stück der Oberseite, dessen Lage die Konstruktion wählt, mindestens so lang [mm] (schmaler ließe es sich in CAD nicht verrunden). */
 const MIN_FLAT = 0.5;
-/** Gekippter Ring an der scharfen Außenkante: die Rippe dreht über eine gedachte Rundung in der Wand, um so viel größer als die Einbettung wie im Netz
+/** Ring an der scharfen Außenkante: die Rippe dreht über eine gedachte Rundung in der Wand, um so viel größer als die Einbettung wie im Netz
  *  (wall-ribs.js, ringOf: rv = e + 1) [mm]. */
 const SHARP_TURN = 1;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -60,7 +60,8 @@ function sharpRounding(d, G, F) {
   return {
     ...roundingSurf(G), sp0: sp,
     A: (tau, v) => { const { P, N } = F.frame(tau), q = rv * (1 - Math.cos(v * RIGHT)); return [P[0] - q * N[0], rv * Math.sin(v * RIGHT), P[1] - q * N[1]]; },
-    bounds: [sp.tauQ0, ...Array.from({ length: sp.K }, (_, k) => k + 1).filter(k => k > sp.tauQ0 + 1e-9)],
+    // ab τ = 0 (vor der Throat-Ebene): dicke Rippen nahe am Throat ragen am Rand über sie hinaus
+    bounds: Array.from({ length: sp.K + 1 }, (_, k) => k),
   };
 }
 
@@ -333,7 +334,6 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
   const w = d.wallRibs, half = w.thickness / 2, F = flankGeometry(d);
   let R = null;
   for (const c of sidesOnRounding(d, F)) {
-    if (c.connect) throw new Error(`Seitenrippe ${c.id}: Ring auf der Rundung (nicht abgedeckt)`);
     skip.add(c.id);
     // rechts und links (Beginn und Ende der Deckelrippe) baut roundEnds sie nur gemeinsam – sonst fehlte sie auf einer Seite
     const joined = new Set(ends.filter(X => X.joined === c.id).map(X => X.side));
@@ -495,20 +495,19 @@ export function capSections(G, X, cap, half, what) {
 }
 
 /**
- * „Über die Seiten verbinden“ am runden Throat: Querrippen, deren Ende auf der Rundung liegt, sind für den Bau durchgehende Rippen mit dem Umriss
- * des Rings (rib.ring: Seitenhöhe und Eckradius) statt des Rings an der scharfen Kante (rib.corner, ringGeometry); ihre Seitenrippe ist nicht mehr
- * als verbunden gekennzeichnet. An den Enden in Zylindern bleibt alles. Was die Formel der Schale nicht abdeckt, bleibt unverändert.
- * Gekippte Rippen gehen auch an der scharfen Kante diesen Weg (rib.sharp, sharpRounding), mit und ohne runden Throat.
+ * „Über die Seiten verbinden“: Querrippen, deren Ende an der Seite liegt, sind für den Bau durchgehende Rippen mit dem Umriss des Rings (rib.ring:
+ * Seitenhöhe und Eckradius, vorher rib.corner); ihre Seitenrippe ist nicht mehr als verbunden gekennzeichnet. Am runden Throat drehen sie um dessen
+ * Rundung, an der scharfen Kante (rib.sharp) um eine gedachte in der Wand (sharpRounding). An den Enden in Zylindern bleibt alles. Was die Formel der
+ * Schale nicht abdeckt, bleibt unverändert.
  */
 export function ringsOnRounding(d) {
   const w = d.wallRibs;
-  if (!(d.wall > 0) || !w?.flank || !w.ribs.some(r => r.corner) || !(d.morph?.r > 0 || w.normal) || d.edgeR > 0) return d;
+  if (!(d.wall > 0) || !w?.flank || !w.ribs.some(r => r.corner) || d.edgeR > 0) return d;
   let touched = () => false;
   if (d.morph?.r > 0) try { touched = roundingTouched(shellPlan(d)); } catch { return d; }
   const zs = new Set(), ribs = w.ribs.map(rib => {
     if (!rib.corner) return rib;
-    const c = ribCurve(d.s, rib.form), onRound = rib.range.map(t => touched(...c.P(t), w.thickness / 2)), sharp = w.normal && !onRound.some(Boolean), rim = sharp ? outerEnds(rib) : onRound;
-    if (!sharp && !rim.some(Boolean)) return rib;   // Stück zwischen zwei Zylindern oder Ring an der scharfen Kante
+    const c = ribCurve(d.s, rib.form), onRound = rib.range.map(t => touched(...c.P(t), w.thickness / 2)), sharp = !onRound.some(Boolean), rim = sharp ? outerEnds(rib) : onRound;
     zs.add(rib.z);
     const { corner, ...rest } = rib;
     return { ...rest, rim, rimZ: rib.z, ring: corner, ...(sharp ? { sharp } : {}) };
@@ -603,7 +602,7 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
 /**
  * Enden der Deckelrippen auf der Rundung.
  * @param d  brepInput mit wallRibs, G  deckGeometry(d)
- * @returns [{ rib, sp, m, side, joint, depth, secs, s1(vq), at(v, vq) → { P, N }, lam(x), rest }]  leer ohne runden Throat und gekippte Ringe
+ * @returns [{ rib, sp, m, side, joint, depth, secs, s1(vq), at(v, vq) → { P, N }, lam(x), rest }]  leer ohne runden Throat und Ringe
  *   s: Abstand vom Ende im Grundriss; joint: s am Stoß; x: Abstand hinter dem Deckelrand der Rundung
  *   gekippt mit Bauhöhe dazu capped (capSections); secs und lam bleiben ohne sie (die Prüfung rechnet sie selbst ein)
  */

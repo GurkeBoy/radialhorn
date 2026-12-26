@@ -1,4 +1,4 @@
-/** Ring über die Kante (Verbinden, Stufe "occ", seitenrippen.js ringGeometry, wandrippen.js): Bau, STEP, Prüfung gegen die Formel. Aufbau: wandrippen-helfer.js. */
+/** Ring über die Kante (Verbinden, Stufe "occ", wandrippen-rundung.js: sharpRounding): Bau, STEP, Prüfung gegen die Formel. Aufbau: wandrippen-helfer.js. */
 import { describe, it, expect } from "vitest";
 import { itCases, design, CASES } from "./wandrippen-helfer.js";
 import { brepUncovered } from "./export.js";

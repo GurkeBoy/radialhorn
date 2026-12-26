@@ -152,7 +152,6 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   const shapes = bossShapes(d, G), insideBoss = q => shapes.some(b => b && Math.hypot(q[0] - b.O[0], q[1] - b.O[2]) < b.R);
   for (const R of all) {
     if (R.Ls > 0 && R.Le > 0 && R.Ls + R.Le > R.m.L - 2 * STRIP) throw new Error(`Wandrippen: Rampen von ${R.rib.id} treffen sich (nicht abgedeckt)`);
-    if (ctx.ringed(R.rib)) throw new Error(`Wandrippen: Rampe an ${R.rib.id} mit Ring über die Kante (nicht abgedeckt)`);
     for (const E of R.ends) {
       const rim = ctx.rimEnds(R.rib)[E.side], sFar = rim ? -(ctx.rimExt + 2) : -EXT - STRIP;
       const at = s => { const t = E.at(s), p = R.sp.P(t), D = unit(R.sp.D(t)); return { t, p, n: [D[1], -D[0]], D }; };
@@ -175,7 +174,6 @@ export function withDeckRamps(kit, S, d, G, ctx) {
             if (Math.hypot(p[0] - q[0], p[1] - q[1]) >= wq + half + 0.5) continue;
             // Enden auf der Rundung suchen ihren Stoß selbst (wandrippen-rundung.js: jointOf), Maß dort: Abstand der Stirn
             if (!full && !E.round && Math.abs(s - E.Lr) <= STRIP + half + 0.5) throw new Error(`Wandrippen: ${o.id} am Stoß der Rampe von ${R.rib.id} (nicht abgedeckt)`);
-            if (ctx.ringed(o)) throw new Error(`Wandrippen: ${o.id} mit Ring in der Rampe von ${R.rib.id} (nicht abgedeckt)`);
             others.add(o);
           }
         }

@@ -7,7 +7,6 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { brepInput, brepUncovered } from "./export.js";
 import { deckGeometry } from "./wandrippen.js";
-import { ringGeometry } from "./seitenrippen.js";
 import { ribsAtBosses } from "./zylinder.js";
 import { endFoot, roundEnds } from "./wandrippen-rundung.js";
 
@@ -43,9 +42,9 @@ describe("Ring auf der Rundung", () => {
     });
 });
 
-describe("Gekippter Ring über die scharfe Kante", () => {
-  for (const [name, p] of [["Standard", {}], ["mit Zylindern auf dem Deckel", { wallRibLongOn: true, wallRibCrossBossOn: true }], ["runder Throat, eine Rippe an der scharfen Kante", { morphOn: true }]]) it(name, () => {
-    const d = design({ morphOn: false, wallRibNormal: true, wallRibCrossFrom: DESIGN_DEFAULTS.wallRibCrossFrom, wallRibCrossTo: DESIGN_DEFAULTS.wallRibCrossTo, ...p }), G = deckGeometry(d), H = d.wallRibs.height, Hs = d.wallRibs.flank.height;
+describe("Ring über die scharfe Kante", () => {
+  for (const normal of [true, false]) for (const [name, p] of [["Standard", {}], ["mit Zylindern auf dem Deckel", { wallRibLongOn: true, wallRibCrossBossOn: true }], ["runder Throat, eine Rippe an der scharfen Kante", { morphOn: true }]]) it(`${normal ? "gekippt" : "senkrecht"}: ${name}`, () => {
+    const d = design({ morphOn: false, wallRibNormal: normal, wallRibCrossFrom: DESIGN_DEFAULTS.wallRibCrossFrom, wallRibCrossTo: DESIGN_DEFAULTS.wallRibCrossTo, ...p }), G = deckGeometry(d), H = d.wallRibs.height, Hs = d.wallRibs.flank.height;
     expect(brepUncovered(d)).toEqual([]);
     const ends = roundEnds(ribsAtBosses(d, G), G);
     expect(ends.length).toBe(4);
@@ -53,7 +52,7 @@ describe("Gekippter Ring über die scharfe Kante", () => {
       const a = endFoot(X, X.secs[0], 0, 0), b = endFoot(X, X.secs.at(-1), 1, 0);
       expect(a.P[1]).toBe(0); expect(a.N[1]).toBe(0); expect(a.h).toBeCloseTo(Hs, 9);   // Seitenwand: senkrecht zu ihr, Seitenhöhe
       expect(b.h).toBeCloseTo(H, 6);   // Deckel: Rippenhöhe auf der Außenfläche
-      expect(b.P[1]).toBeCloseTo(G.refSurf(b.P[0], b.P[2])[0], 6);
+      expect(b.P[1]).toBeCloseTo(normal ? G.refSurf(b.P[0], b.P[2])[0] : G.outer().h(b.P[0], b.P[2]), 6);
       for (let i = 1; i < X.secs.length; i++) for (const vq of [-2, 0, 2]) {   // zusammenhängend
         const p = endFoot(X, X.secs[i - 1], 1, vq), q = endFoot(X, X.secs[i], 0, vq);
         expect(Math.hypot(...p.P.map((v, k) => v + p.h * p.N[k] - q.P[k] - q.h * q.N[k]))).toBeLessThan(1e-6);
@@ -63,12 +62,12 @@ describe("Gekippter Ring über die scharfe Kante", () => {
 });
 
 describe("Ring über die scharfe Kante mit Zylindern auf dem Deckel", () => {
-  it("Lage der Ringe wie ohne Zylinder, je Rippe genau einer rechts", () => {
+  it("Lage der Ringe wie ohne Zylinder, je Rippe an beiden Enden", () => {
     const sharp = { morphOn: false, wallRibLongOn: true, wallRibCrossFrom: DESIGN_DEFAULTS.wallRibCrossFrom, wallRibCrossTo: DESIGN_DEFAULTS.wallRibCrossTo };
-    const a = ringGeometry(design(sharp)), d = design({ ...sharp, wallRibCrossBossOn: true }), b = ringGeometry(d);
-    expect(d.wallRibs.ribs.filter(r => r.corner).length).toBeGreaterThan(a.length);   // Rippen an den Zylindern geteilt
+    const at = d => { const G = deckGeometry(d); return roundEnds(ribsAtBosses(d, G), G); }, a = at(design(sharp)), d = design({ ...sharp, wallRibCrossBossOn: true }), b = at(d);
+    expect(d.wallRibs.ribs.filter(r => r.ring).length).toBeGreaterThan(a.length / 2);   // Rippen an den Zylindern geteilt
     expect(brepUncovered(d)).toEqual([]);
-    expect(b.map(R => R.id)).toEqual(a.map(R => R.id));
-    b.forEach((R, i) => { for (const k of ["P0", "dir"]) R[k].forEach((v, j) => expect(v).toBeCloseTo(a[i][k][j], 8)); expect(R.T).toBeCloseTo(a[i].T, 8); });
+    expect(b.map(X => `${X.rib.id} ${X.side}`)).toEqual(a.map(X => `${X.rib.id} ${X.side}`));
+    b.forEach((X, i) => { for (const v of [0, 1]) X.at(v, 0).P.forEach((x, k) => expect(x).toBeCloseTo(a[i].at(v, 0).P[k], 8)); });
   });
 });

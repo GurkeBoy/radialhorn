@@ -16,7 +16,8 @@ export default defineConfig({
     // Zwei Stufen: "schnell" (npm test, vor jedem Commit) und "occ" (npm run test:occ: Vereinen mit
     // OpenCascade, Minuten je Test – bei Änderungen an Export, Rippen oder Körpern). Beide: npm run test:alle.
     projects: [
-      { extends: true, test: { name: "schnell", exclude: [...configDefaults.exclude, ...OCC_TESTS] } },
+      // validation/prototyp: Wegwerfskripte, dort können Kopien älterer Stände samt Tests liegen
+      { extends: true, test: { name: "schnell", exclude: [...configDefaults.exclude, "validation/prototyp/**", ...OCC_TESTS] } },
       // occ: mit RH_FORTSCHRITT=<Datei> schreibt jede Etappe von Bau und Prüfung eine Zeile (brep/fortschritt-setup.js)
       { extends: true, test: { name: "occ", include: OCC_TESTS, setupFiles: ["src/brep/fortschritt-setup.js"] } },
     ],

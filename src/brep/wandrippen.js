@@ -24,7 +24,7 @@ import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
-import { flankRibsCovered, flankGeometry, flankRibSolids, ringsAndEnds } from "./seitenrippen.js";
+import { flankRibsCovered, flankGeometry, flankRibSolids } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { capForm, cornerOf, onRule } from "./rippenseiten.js";
@@ -52,7 +52,7 @@ export function wallRibsCovered(d) {
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
   if (d.morph?.r > 0) return roundThroatCovered(d);
   if (!w.ribs.some(r => r.sharp)) return true;
-  try { const G = deckGeometry(d), e = ribsAtBosses(d, G); roundSides(e, G, roundEnds(e, G)); return true; } catch { return false; }   // gekippte Ringe an der scharfen Kante
+  try { const G = deckGeometry(d), e = ribsAtBosses(d, G); roundSides(e, G, roundEnds(e, G)); return true; } catch { return false; }   // Ringe an der scharfen Kante
 }
 
 /** Rippen, die die Rundung berühren: rib → bool. */
@@ -110,9 +110,8 @@ export function deckGeometry(d) {
   const log = {};
 
   /** Weg des Rippenstücks; Parameter ist t der Formel selbst (am Knick einer Teilung muss t = 0 genau getroffen werden). ext: Randenden verlängert. */
-  function curveOf(rib, ext = true, len = RIM_EXT, ends = null) {
-    // ends: Enden auf der Außenkontur (Ring über die Kante): dort geradeaus weiter, auch ohne rim; null: Ende an einem Zylinder
-    const c0 = ribCurve(s, rib.form), [a0, b0] = rib.range.map((u, i) => ends?.[i] ?? u), rim = ends ? ends.map(u => u !== null) : ext ? rib.rim ?? [false, false] : [false, false];
+  function curveOf(rib, ext = true, len = RIM_EXT) {
+    const c0 = ribCurve(s, rib.form), [a0, b0] = rib.range, rim = ext ? rib.rim ?? [false, false] : [false, false];
     const Da = c0.D(a0), Db = c0.D(b0), Pa = c0.P(a0), Pb = c0.P(b0);
     const a = rim[0] ? a0 - len / Math.hypot(...Da) : a0, b = rim[1] ? b0 + len / Math.hypot(...Db) : b0;
     const c = {
@@ -338,10 +337,8 @@ export function withWallRibs(kit, d0, body, deck, air) {
   };
   const capFace = (r0, r1) => { srcForms.push({ form: capForm(r0, r1), a: 0, b: 1 }); };   // gerade Stirn quer zur Rippe
   const cap = (p, m, u) => { if (tilt) capFace(p.rule(u), m.rule(u)); };
-  // Ring über die Kante: Lage je Ende (ringGeometry); der Grundriss der Rippe geht an der Außenkontur geradeaus weiter
-  const { rings, ends: ringEnds } = w.flank?.cross.some(c => c.connect?.top || c.connect?.bottom) ? ringsAndEnds(d) : { rings: [], ends: new Map() };
   function footprint(rib) {
-    const ends = ringEnds.get(rib) ?? null, sp = curveOf(rib, true, ends ? rib.corner.side + 2 : RIM_EXT, ends), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
+    const sp = curveOf(rib), fl = sideOf(sp, 1, half, rib.range), fr = sideOf(sp, -1, half, rib.range);
     const l0 = fl.P(sp.a), l1 = fl.P(sp.b), r0 = fr.P(sp.a), r1 = fr.P(sp.b);
     cap(fl, fr, sp.a); cap(fl, fr, sp.b);
     return faceOfAny([...fitSplit(fl, sp.a, sp.b, l0, l1), segment(l1, r1), ...fitSplit(fr, sp.a, sp.b, r0, r1), segment(r0, l0)]);
@@ -418,24 +415,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   let plan = null;
   const footOf = new Map();   // Grundriss je Rippenstück (Teilung: der gemeinsame Umriss) – für die Rampen (wandrippen-rampen.js)
   for (const [tr, brs] of forks) { const f = forkFace(tr, brs); [tr, ...brs].forEach(r => footOf.set(r, f)); plan = plan ? fuse(plan, f) : f; }
-  const feet = [];   // Grundrisse der Rippen mit Ring (über die Kante verbunden)
-  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); footOf.set(rib, f); if (ringEnds.has(rib)) feet.push(f); plan = plan ? fuse(plan, f) : f; }
-  // ── Ring über die Kante (ringGeometry): die Deckelrippe endet wie im Netz Wand + 2 mm vor dem Ende (cRing) an einer Geraden quer zu dir,
-  // dort beginnt der Ring – Deckelrippe und Ring aus demselben Grundriss, sie stoßen in einer ebenen Fläche. Grundriss des Rings: der Rippe
-  // jenseits der Geraden (die Rippe ist um Hs + 2 geradeaus über den Rand verlängert), je Ende rechts und gespiegelt links ──
-  const cRing = d.wall + 2, ringFeet = [];
-  const beyond = (R, sg) => {
-    const o = R.P0, dr = R.dir, n = R.n, wq = half + 2, a = -cRing, b = w.flank.height + 20;
-    const q = (s0, l) => [sg * (o[0] + s0 * dr[0] + l * n[0]), o[1] + s0 * dr[1] + l * n[1]];
-    const pts = [q(a, -wq), q(b, -wq), q(b, wq), q(a, wq)];
-    return faceOfAny(pts.map((p, i) => segment(p, pts[(i + 1) % 4])));
-  };
-  for (const R of rings) for (const sg of [1, -1]) {
-    const rect = beyond(R, sg), mine = feet.map(f => common(f, rect)).find(f => kit.areaOf(f) > 1e-6);
-    if (!mine) throw new Error(`Ring ${R.id}: Grundriss der Rippe jenseits der Trennlinie fehlt`);
-    ringFeet.push({ R, sg, foot: mine });
-    plan = cut(plan, rect);
-  }
+  for (const rib of w.ribs.filter(r => !used.has(r))) { const f = footprint(rib); footOf.set(rib, f); plan = plan ? fuse(plan, f) : f; }
   log.speicher.grundriss = memMB();
   step(`Wandrippen: Rippen (${tilt ? "gekippt" : "senkrecht"})`);
 
@@ -450,14 +430,14 @@ export function withWallRibs(kit, d0, body, deck, air) {
     if (deck.ribTop && !ramped) ribs = cut(common(deck.ribTop(H), upright(unify(plan))), deck.ribTop(-G.EMBED));
     plan = unify(common(plan, planOuter));
     // steht neben den Enden auf der Rundung noch eine Rippe auf ihr (Längsrippe am Throat bei dünner Wand): Körper, der ihr folgt
-    const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
+    const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && d.morph?.r > 0 && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
     const top = ribs ? null : over ? cut(deck.ribTop(H), deck.ribTop(-G.EMBED)) : cut(moveY(deck.outerHeight(), H), moveY(deck.outerHeight(), -G.EMBED));
     if (ramped) {   // Rampen: wandrippen-rampen.js
-      const r = withDeckRamps(kit, S, d, G, { top, rounds, box, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify });
+      const r = withDeckRamps(kit, S, d, G, { top, rounds, box, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, footOf: rib => footOf.get(rib), unify });
       ribs = r.ribs; capped = r.capped; Object.assign(log, r.log);
     } else ribs ??= common(top, upright(plan));
   } else if (rounds.length || ["long", "cross"].some(k => w.ramps[k].start > 0 || w.ramps[k].end > 0)) {
-    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, ringed: rib => ringEnds.has(rib), footOf: rib => footOf.get(rib), unify, capFace });
+    const r = withDeckRamps(kit, S, d, G, { tilt: true, rounds, box, layer: tiltLayer(), tool: tiltTool, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, footOf: rib => footOf.get(rib), unify, capFace });
     ribs = r.ribs; capped = r.capped; Object.assign(log, r.log);
   } else {
     ribs = common(tiltLayer(), tiltTool());
@@ -649,31 +629,6 @@ export function withWallRibs(kit, d0, body, deck, air) {
     log.seitenrippen = fr.log;
     flankBores = fr.bores;
     holes = fr.holes;
-  }
-  // Ring: Grundriss ∩ (Profil in der Ebene durch dir: von −cRing − 1 bis Hs, oben T = ref + H mit dem Eckbogen Ro außen, unten bis −T bzw.
-  // low; quer weit ausgezogen) ∪ Deckel + H über der Draufsicht – oben wie das Netz max(Deckel, ref) + H. Was im Horn liegt, nimmt die Luft.
-  if (ringFeet.length) {
-    const Hs = w.flank.height, top = common(common(moveY(deck.outerHeight(), H), box(-B, 0, -B, B, B, B)), upright(planOuter));
-    for (const { R, sg, foot } of ringFeet) {
-      const { T, Ro } = R, q = Math.SQRT1_2, x0 = -cRing - 1, edges = [];
-      if (R.low === null) {
-        edges.push(segment([x0, -T], [Hs - Ro, -T]));
-        if (Ro > 0) edges.push(kit.arcEdge([Hs - Ro, -T], [Hs - Ro + Ro * q, -T + Ro - Ro * q], [Hs, -T + Ro]));
-      } else edges.push(segment([x0, R.low], [Hs, R.low]));
-      edges.push(segment([Hs, R.low === null ? -T + Ro : R.low], [Hs, T - Ro]));
-      if (Ro > 0) edges.push(kit.arcEdge([Hs, T - Ro], [Hs - Ro + Ro * q, T - Ro + Ro * q], [Hs - Ro, T]));
-      edges.push(segment([Hs - Ro, T], [x0, T]), segment([x0, T], [x0, R.low ?? -T]));
-      const wide = half + 5, plate = prism(moveY(faceOfAny(edges), -wide), [0, 2 * wide, 0]);
-      const tr = new oc.gp_Trsf();
-      tr.SetDisplacement(new oc.gp_Ax3(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(0, 0, 1), new oc.gp_Dir(1, 0, 0)),
-        new oc.gp_Ax3(new oc.gp_Pnt(sg * R.P0[0], 0, R.P0[1]), new oc.gp_Dir(0, 1, 0), new oc.gp_Dir(sg * R.dir[0], 0, R.dir[1])));
-      let tool = fuse(apply(plate, tr), top);
-      if (R.low === null) tool = fuse(tool, mirrorY(top));
-      let ring = common(upright(foot), tool);
-      if (w.cap !== null) ring = common(ring, box(-B, -w.cap, -B, B, w.cap, B));
-      body = fuse(body, ring);
-    }
-    log.ringe = ringFeet.length;
   }
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));

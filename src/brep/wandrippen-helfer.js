@@ -45,16 +45,21 @@ export const CASES = {
   // Seitenrippen (seitenrippen.js)
   "Seite: drei Längsrippen, eigene Querrippen, ohne Deckelrippen": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankCrossCount: 3 },
   "Seite: Querrippen wie auf dem Deckel, eckig, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibCornerR: 0 },
+  // über die scharfe Kante: Ecke um eine gedachte Rundung in der Wand gedreht (wandrippen-rundung.js, sharpRounding)
   "Ring: Querrippen über die Kante, Seitenlängsrippe": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
   "Ring: nur oben": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibSide: "top" },
   "Ring: mit Zylindern, drei Seitenlängsrippen": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankBossOn: true },
   "Ring: eckig, mit Längsrippen auf dem Deckel": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibCornerR: 0, wallRibLongOn: true },
   "Ring: Zylinder auf dem Deckel": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibCrossBossOn: true },
-  // gekippt: Ecke um eine gedachte Rundung in der Wand gedreht (wandrippen-rundung.js, sharpRounding)
   "Ring: gekippt": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibNormal: true },
   "Ring: gekippt, nur oben, Eckradius 0": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibNormal: true, wallRibSide: "top", wallRibCornerR: 0 },
   "Ring: gekippt, Zylinder": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibNormal: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankBossOn: true },
   "Ring: nur Querrippen": { wallRibCrossOn: true, wallRibConnectOn: true },
+  // schmal am Throat (bis 2026-12-26 Fläche von 0,006 mm Breite); Bauhöhe 60 unter dem Deckel der zweiten Rippe, 70 knapp darüber (0,14 mm)
+  "Ring: ab z 30": { wallRibLongOn: false, wallRibConnectOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 400 },
+  "Ring: Bauhöhe 60": { wallRibLongOn: false, wallRibConnectOn: true, wallRibCapOn: true, wallRibCap: 60 },
+  "Ring: Bauhöhe 70": { wallRibLongOn: false, wallRibConnectOn: true, wallRibCapOn: true, wallRibCap: 70 },
+  "Ring: Throat-Flansch mit Stützrippen, ab z 30": { wallRibLongOn: false, wallRibConnectOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 400, flangeOn: true, ribsOn: true },
   "Seite: Zylinder an allen Kreuzungen": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 3, wallRibFlankCrossOn: true, wallRibFlankBossOn: true },
   "Seite: Zylinder ohne Bohrung, mit Deckelrippen": { wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankBossOn: true, wallRibFlankBoreD: 0 },
   "Seite: Rampen gerade an allen freien Enden": { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankCrossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true, wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true },
@@ -181,7 +186,7 @@ const PROBES = {
   "Seite: drei Längsrippen, eigene Querrippen, ohne Deckelrippen": [["Dicke 0,02 zu groß", thicker, ["seiteLaengs", "seiteQuerDicke"]]],
   "Seite: Zylinder an allen Kreuzungen": [["Zylinder 0,02 zu dick", d => flank(d, { bosses: slimmer(d.wallRibs.flank.bosses) }), ["seiteZylinderRadius"]]],
   "Seite: Rampen gerade an allen freien Enden": [["Rampen 0,1 zu lang", d => { const r = d.wallRibs.flank.ramps; return flank(d, { ramps: { long: shorter(r.long), cross: shorter(r.cross) } }); }, ["seiteRampe"]]],
-  "Ring: nur Querrippen": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["seiteRingOben"]]],
+  "Ring: nur Querrippen": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["rundungHoehe"]]],
   "Ring: gekippt": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["rundungHoehe"]]],
   "Rund: verbunden": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["rundungHoehe"]]],
   "Rund: Bauhöhe 55": [["Bauhöhe 0,02 zu hoch", d => ribs(d, { cap: d.wallRibs.cap - 0.02 }), ["rundungHoehe"]]],
@@ -205,10 +210,11 @@ export function itCases(names) {
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
       if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
       if (d.wallRibs.flank) expect(f.r.seiteStrahlen + (f.r.rundungStrahlen ?? 0)).toBeGreaterThan(0);
-      if (/^(Rund:|Ring: gekippt)/.test(name)) expect(f.r.rundungStrahlen).toBeGreaterThan(0);
+      if (/^(Rund|Ring):/.test(name)) expect(f.r.rundungStrahlen).toBeGreaterThan(0);
       // Splitter (kern.js, slivers), Regressionsgrenzen: gemessen ab 0,157 bzw. 0,27 mm (2026-12-24); vorher 0,007 und 0,02. Nicht mit
       // Seitenlängsrippe: an ihrer Faltung liegt ein Stück von 0,03 mm neben der Grenze der Wand (seitenrippen.js, offen)
-      if (/^(Rund:|Ring: gekippt)/.test(name) && !d.wallRibs.flank?.long) {
+      // Zylinder auf dem Deckel mit Ring: 0,098 mm am Zylinder, nicht am Ring
+      if (/^(Rund|Ring):/.test(name) && !d.wallRibs.flank?.long && !(name.startsWith("Ring:") && d.wallRibs.bosses.length)) {
         const { breite, breiteOrt, kante, kanteOrt } = f.r.splitter;
         expect(breite, `schmalste Fläche bei ${breiteOrt}`).toBeGreaterThan(0.13);
         expect(kante, `kürzeste Kante bei ${kanteOrt}`).toBeGreaterThan(0.25);

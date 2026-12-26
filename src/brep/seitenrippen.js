@@ -21,10 +21,7 @@
  * - Rampen an den freien Enden (wie das Netz: Länge entlang der Rippe, zu lang für das Stück → gekürzt, Höhe Hs · rampShape): Längsrippen
  *   in eigenen Abschnitten mit dem Parameter der Rampenkurve (rampCurve: Ellipse und Bogen über den Winkel, das Ende steht senkrecht),
  *   Querrippen mit angenäherter Außenkante im Profil. Wo die Rampe die Wand erreicht, endet die Rippe mit einer Stirn von −e bis zur Wand.
- * - Ring über die Kante (Verbinden, ringGeometry; gebaut in wandrippen.js): die Deckelquerrippe geht am Schnitt mit der Außenkontur
- *   geradeaus weiter; Wand + 2 davor beginnt der Ring aus demselben Grundriss – Profil in der Ebene durch die Richtung (oben Bezug + H,
- *   Eckbogen Ro, senkrecht bei Hs, unten bis −T bzw. kurz vor der anderen Seite) ∪ Deckel + H. Ein eigener Ring auf die Rippe vereint
- *   hinterließ einen leeren Splitterkörper (Volumen 0) an der Stoßfläche.
+ * - Verbinden mit den Deckelrippen: die Deckelrippe läuft als Ring über die Kante und ersetzt die Querrippe (wandrippen-rundung.js, ring).
  * - Faltung über hohler Wand (ρ < Hs, Standardhorn am Ende der Traktrix): die Rippe ist die Vereinigung ihrer Zeilen, außen mit einer
  *   Kante am Selbstschnitt X der Parallele (Entscheidung des Nutzers 2026-12-17); dazwischen laufen die Zeilen als Fächer nach X, ein Körper.
  *   Höhe dort konstant, davor und danach an f·Y angeglichen (L.yc): der Fächer ist ein Prisma über seinem Grundriss (2026-12-20).
@@ -33,7 +30,6 @@
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z).
  */
 import { cumulative, rampShape } from "../plate-body.js";
-import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { shellPlan } from "./morph.js";
 import { createSurfaces } from "./flaeche.js";
@@ -52,9 +48,9 @@ export function flankRibsCovered(d) {
   if (f.bosses?.some(b => !(b.h >= f.height))) return false;   // Zylinder niedriger als die Rippen: das Netz endet die Rippen darin, hier liefen sie über
   const e = d.wallRibs.edges?.flank;
   if (e?.head > 0 || e?.root > 0) return false;
-  const connected = f.cross.some(c => c.connect?.top || c.connect?.bottom);
-  if (connected && d.wallRibs.normal) return false;   // gekippte Ringe baut wandrippen-rundung.js (dort ohne connect)
-  try { flankGeometry(d); if (connected) ringGeometry(d); } catch { return false; }   // genähte Schale nicht abgedeckt, Längsrippe am Deckel, Ring mit Kantenrundung
+  // Verbunden baut wandrippen-rundung.js (ringsOnRounding nimmt das Kennzeichen weg); steht es noch da, deckt sie den Entwurf nicht ab
+  if (f.cross.some(c => c.connect?.top || c.connect?.bottom)) return false;
+  try { flankGeometry(d); } catch { return false; }   // genähte Schale nicht abgedeckt, Längsrippe am Deckel
   return true;
 }
 
@@ -108,7 +104,7 @@ export function flankGeometry(d) {
     const foot = [];
     for (const a of [-t / 2, t / 2]) for (const dd of [0, -e]) foot.push(sp.hOut(sp.wOf(P[0] + a * T[0] + dd * N[0], P[1] + a * T[1] + dd * N[1])));
     const yTop = Math.min(Yc, ...foot) - END_GAP, Ro = Math.min(fl.corner ?? 0, Hs);
-    return { id: c.id, z: c.z, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, connect: !!(c.connect?.top || c.connect?.bottom), ring: !!c.ring };
+    return { id: c.id, z: c.z, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, ring: !!c.ring };
   });
   // Zylinder an Kreuzungen (wie flank-ribs.js): Achse entlang N durch die Kreuzung auf Höhe yc = f·Y; entfällt, wenn er über den Deckel
   // reichte; von der Wand (tiefste Stelle unter dem Kreis, die Wand ist gekrümmt) − e bis h außen; Bohrung von außen bis h − Tiefe, höchstens
@@ -243,53 +239,9 @@ export function flankGeometry(d) {
   return { sp, Hs, t, e, frame, Y, long, cross, bosses, arcOf, tauAtArc, knicks, tauOf, rho };
 }
 
-/** Deckel gilt als voll hoch bis auf so viel (wie wall-ribs.js: FULL_TOL) [mm]. */
-const FULL_TOL = 0.02;
-
 /** Liegt das Ende einer verbundenen Querrippe an der Seite? Bei Rippen mit Zylindern nur an den äußeren Stücken (whole: Lage auf der ganzen Rippe). */
 export const outerEnds = rib => rib.whole ? [rib.whole.offset < 1e-6, rib.whole.offset + pathLength(rib.path) > rib.whole.length - 1e-6] : [true, true];
 const pathLength = path => path.reduce((l, p, i) => i ? l + Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) : 0, 0);
-
-/**
- * Ring über die Kante (verbundene Deckel-Querrippe, wie wall-ribs.js: ringOf; scharfe Kante, senkrechte Deckelrippen): an jedem Ende der
- * Rippe auf der rechten Seite. P0 = Schnitt der Mittellinie mit der Außenkontur (Seitenwand außen), dir = Tangente der Rippe dort nach
- * außen; die Rippe läuft geradeaus um Hs über die Wand hinaus. Profil in der senkrechten Ebene durch dir (dOut = Abstand von P0 entlang
- * dir, h): oben T = ref + H (ref: Deckel 2·Wand + 2 mm vor dem Ende auf dem Weg), außen bei Hs senkrecht, dazwischen der Eckbogen Ro =
- * min(Eckradius, Hs); unten bis zur Achse (beide Seiten: gespiegelt, ein Profil von −T bis T) bzw. bis knapp über die andere Kante
- * (low = −max(0,5, anderer Deckel − END_GAP)). Wirft, wo der Deckel am Ende nicht voll hoch ist (Kantenrundung re > 0: nicht gebaut).
- * @returns {{ rings: [{ id, rib, P0, dir, n, T, Ro, low, hEdge }], ends: Map }}  low null: bis −T (beide Seiten); ends: je Rippenstück am Rand (auch
- *   links) seine Parameter an den Enden auf der Außenkontur (dort geht der Grundriss geradeaus weiter), null an Zylindern
- */
-export const ringGeometry = d => ringsAndEnds(d).rings;
-export function ringsAndEnds(d) {
-  const w = d.wallRibs, fl = w.flank, G = flankGeometry(d), { sp, Hs, t } = G, wall = d.wall;
-  const hDeck = (x, z) => sp.hOut(sp.wOf(x, z));
-  const dOutOf = X => { const tau = G.tauOf(X), P = sp.offAt(tau), { N } = G.frame(tau); return (X[0] - P[0]) * N[0] + (X[1] - P[1]) * N[1]; };
-  const out = [], ends = new Map();
-  for (const rib of w.ribs.filter(r => r.kind === "cross" && r.corner)) {
-    const c = ribCurve(d.s, rib.form), [a0, b0] = rib.range;
-    const us = [null, null];
-    const outer = outerEnds(rib);
-    for (const end of [0, 1]) {
-      if (!outer[end]) continue;
-      const ue = end ? b0 : a0, sg = end ? 1 : -1, right = c.P(ue)[0] > 0, side = right ? dOutOf : X => dOutOf([-X[0], X[1]]);
-      const lD = Math.hypot(...c.D(ue)), du = 6 / lD, f = u => side(c.P(u));
-      let lo = ue - sg * du, hi = ue + sg * du;
-      if (!(f(lo) < 0 && f(hi) > 0)) throw new Error(`Ring ${rib.id}: Ende nicht an der Außenkontur`);
-      for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; f(m) < 0 ? (lo = m) : (hi = m); }
-      const u0 = (lo + hi) / 2, P0 = c.P(u0), D0 = c.D(u0), l0 = Math.hypot(...D0), dir = [sg * D0[0] / l0, sg * D0[1] / l0];
-      us[end] = u0; ends.set(rib, us);
-      if (!right) continue;   // rechte Seite gebaut; die linke spiegelt der Aufrufer (Parameter des Endes für den Grundriss: us)
-      const at = dist => c.P(u0 - sg * dist / Math.hypot(...c.D(u0 - sg * dist / l0)));   // auf dem Weg nach innen (Bogenlänge ≈)
-      const ref = hDeck(...at(2 * wall + 2));
-      if (!(hDeck(...P0) >= ref - FULL_TOL)) throw new Error(`Ring ${rib.id}: Deckel am Ende nicht voll hoch (Kantenrundung, nicht gebaut)`);
-      const other = hDeck(...at(wall + 1));
-      const n = [-dir[1], dir[0]], edge = [-t / 2, t / 2].map(a => hDeck(P0[0] + a * n[0], P0[1] + a * n[1]));
-      out.push({ id: rib.id, rib, P0, dir, n, T: ref + w.height, Ro: Math.min(fl.corner ?? 0, Hs), low: w.side === "both" ? null : -Math.max(0.5, other - END_GAP), hEdge: Math.min(...edge) });
-    }
-  }
-  return { rings: out, ends };
-}
 
 /**
  * Rampe als Kurve über u (wie plate-body.js: rampShape · H): Abstand x vom Ende und Höhe h; beginnt dort, wo h die Wand erreicht
@@ -404,7 +356,6 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
   // ── Querrippen: Profil in der Ebene (d nach außen = X, Höhe = Z) bei Y = −t/2, entlang Y um t ausgezogen, dann an die Stelle gesetzt ──
   for (const c of G.cross) {
     if (round.skip.has(c.id)) continue;   // auf der Rundung: unten
-    if (c.connect) continue;   // verbunden: der Ring ersetzt die Querrippe (ringSolids)
     const { Ro, cy, yTop } = c, x0 = -e;
     const arcX = y => Hs - Ro + Math.sqrt(Math.max(0, Ro * Ro - (y - cy) ** 2));
     const edges = [];
