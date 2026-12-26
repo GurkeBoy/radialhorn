@@ -5,7 +5,7 @@
 // Seitenwand (0, nach außen) bis zum Deckel (90°, nach oben). Die Rippe steht in jeder Zeile senkrecht zur Fläche: Höhe entlang des
 // Strahls, freie Enden liegen in einer Strahlebene (stumpf, senkrecht zur Wand). Rampen zählen die Länge entlang der Fläche.
 // Rampe „bündig zur Seite“ (flush): die Rippe läuft über die ganze Rundung, ihre Außenkante mündet in die Ebene der nächsten Wand (Deckelrippe
-// in die Seitenwand, Seitenrippe in Deckel bzw. Boden); die Länge zählt dann quer zu dieser Wand (flushHeight).
+// in die Seitenwand, Seitenrippe in Deckel bzw. Boden); die Länge zählt dann waagrecht entlang der Rippe bis zu dieser Wand (flushHeight).
 
 import { cumulative, profileTop, rampShape, tiltOf, tiltPoint } from "./plate-body.js";
 
@@ -76,20 +76,38 @@ export const rampGap = (ramp, H) => ramp?.shape === "round" && ramp.length > H ?
  * Höhe einer bündig auslaufenden Rippe über der Rundung auf dem Strahl im Winkel psi gegen die Wand, in deren Ebene sie ausläuft (Deckelrippe:
  * φ, Seitenrippe: 90° − φ). Außenkante: im Abstand x vor dieser Ebene um H · Rampe(x) über der Rundung, parallel zur Ebene gemessen – sie
  * läuft am Ende in die Ebene hinein und steht nirgends über sie hinaus.
+ * Trifft die Rippe schräg auf die Wand, ist die Rundung im Schnitt entlang der Rippe eine Ellipse: a ihre Tiefe entlang des Wegs (quer zur Wand rv),
+ * m der Weg entlang der Rippe je mm Höhe waagrecht nach außen (1: Höhe in der Ebene der Rippe; a / rv: Höhe senkrecht zur Wand). x zählt entlang der Rippe.
  */
-export function flushHeight(psi, { rv, H, ramp }) {
-  const inside = r => {
-    const w = r * Math.cos(psi), x = rv - w;
-    return x >= -1e-9 && r * Math.sin(psi) <= Math.sqrt(Math.max(0, rv * rv - w * w)) + H * rampAt(ramp, Math.max(0, x), H);
+export function flushHeight(psi, { rv, H, ramp, a = rv, m = 1 }) {
+  const inside = h => {
+    const w = (a + m * h) * Math.cos(psi), x = a - w;
+    return x >= -1e-9 && (rv + h) * Math.sin(psi) <= Math.sqrt(Math.max(0, a * a - w * w)) * rv / a + H * rampAt(ramp, Math.max(0, x), H);
   };
-  let lo = rv, hi = rv + 2 * H;
+  let lo = 0, hi = 2 * H;
   if (inside(hi)) return 2 * H;
   for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; inside(mid) ? (lo = mid) : (hi = mid); }
-  return lo - rv;
+  return lo;
+}
+
+/**
+ * Winkel und Höhe über der Rundung zu einem Punkt der Außenkante (Umkehrung zu flushHeight): w entlang der Rippe ab der Mitte der Rundung, u über ihr.
+ * Fuß (a·cos θ, rv·sin θ), Höhenrichtung (m·cos θ, sin θ); Newton vom Kreis aus (a = m·rv: schon genau).
+ */
+export function flushPoint(w, u, { rv, a = rv, m = 1 }) {
+  const c = a - m * rv;
+  let th = Math.atan2(m * u, w);
+  for (let i = 0; i < 30; i++) {
+    const s = Math.sin(th), k = Math.cos(th), d = (w * s - m * u * k - c * s * k) / (w * k + m * u * s - c * (k * k - s * s));
+    th -= d;
+    if (Math.abs(d) < 1e-15) break;
+  }
+  const s = Math.sin(th), k = Math.cos(th);
+  return { th, h: ((w - a * k) * m * k + (u - rv * s) * s) / (m * m * k * k + s * s) };
 }
 
 /** Winkel psi des Knicks am Beginn einer bündigen Rampe auf der Rundung (null: sie beginnt davor). */
-export const flushBreak = (rv, H, ramp) => ramp.length < rv ? Math.atan2(Math.sqrt(rv * rv - (rv - ramp.length) ** 2) + H, rv - ramp.length) : null;
+export const flushBreak = (rv, H, ramp, { a = rv, m = 1 } = {}) => ramp.length < a ? flushPoint(a - ramp.length, Math.sqrt(a * a - (a - ramp.length) ** 2) * rv / a + H, { rv, a, m }).th : null;
 
 /**
  * Zeilen der Rippe auf der Rundung.

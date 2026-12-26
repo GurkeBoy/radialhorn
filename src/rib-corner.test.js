@@ -5,7 +5,7 @@ import { solveHorn, makeProfile, throatMorph, cornerRadius, wavefrontAtAxis } fr
 import { buildShellGeometry, shellPlanOutline } from "./horn-mesh.js";
 import { surfaceTriangles } from "./flange-ribs.js";
 import { resolveWallRibs } from "./wall-ribs.js";
-import { DECK_END, flushHeight, SIDE_END } from "./rib-corner.js";
+import { DECK_END, flushHeight, flushPoint, SIDE_END } from "./rib-corner.js";
 import { edgeCheck, signedVolume } from "./test-helpers.js";
 
 const RT = 25.4, W = 10, Z = 50, T = 4, HD = 15, HS = 10;
@@ -143,6 +143,16 @@ describe("Querrippen an der gerundeten Außenkante", () => {
     for (let k = 1; k < 90; k++) { const a = k * Math.PI / 180; expect((25 + flushHeight(a, { rv: 25, H: 15, ramp })) * Math.cos(a)).toBeLessThan(25 + 1e-6); }
     const { side } = build({ sideRamp: { start: 20, end: 20, shape: "ellipse" } });
     expect(Math.max(...points(side, upper).map(angleOf))).toBeCloseTo(SIDE_END, 3);
+  });
+
+  it("bündige Rampe schräg zur Wand: Länge entlang der Rippe, Punkt und Höhe zueinander invers", () => {
+    const rv = 16.7, a = 18.7, H = 15, ramp = { length: 20, shape: "linear" };
+    for (const m of [1, a / rv]) for (let k = 1; k < 90; k++) {
+      const th = k * Math.PI / 180, h = flushHeight(th, { rv, H, ramp, a, m }), w = (a + m * h) * Math.cos(th), u = (rv + h) * Math.sin(th);
+      expect(u).toBeCloseTo(rv * Math.sqrt(1 - (w / a) ** 2) + H * (a - w) / ramp.length, 6);
+      const q = flushPoint(w, u, { rv, a, m });
+      expect(q.th).toBeCloseTo(th, 9); expect(q.h).toBeCloseTo(h, 9);
+    }
   });
 
   it("Radius größer als die Rippenhöhe: die Rippe beginnt, wo der Bogen die Fläche erreicht – kein Rest mit Höhe null davor", () => {

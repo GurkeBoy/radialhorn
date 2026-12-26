@@ -7,7 +7,8 @@ import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { brepInput, brepUncovered } from "./export.js";
 import { deckGeometry } from "./wandrippen.js";
-import { endFoot, roundEnds } from "./wandrippen-rundung.js";
+import { rampAt } from "../rib-corner.js";
+import { deckHeight, endFoot, rampAtCap, roundEnds } from "./wandrippen-rundung.js";
 
 const engine = createGeometryEngine();
 const design = p => {
@@ -65,4 +66,21 @@ describe("Bauhöhe in der Form der Rippenenden", () => {
       }
     });
   it("Bauhöhe unter dem Deckel: nicht abgedeckt", () => expect(brepUncovered(design({ wallRibCap: 45 }))).toEqual(["ribs"]));
+});
+
+// Bauhöhe 55 mit geraden Rampen kreuzte die Rampe 0,05 mm neben dem Deckelrand der Rundung: Kante von 0,07 mm (2026-12-26)
+describe("Rampe trifft die Bauhöhe nahe am Deckelrand der Rundung", () => {
+  const at = (ramp, hc, H) => { let lo = 0, hi = ramp.length; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; H * rampAt(ramp, m, H) < hc ? (lo = m) : (hi = m); } return lo; };
+  for (const shape of ["linear", "ellipse", "round"]) it(shape, () => {
+    const rv = 16.7, a = 18.7, H = 15, ramp = { length: 20, shape };
+    for (const flush of [true, false]) {
+      const before = flush ? a : deckHeight({ rv, H, ramp: { length: 100, shape: "linear" }, flush, a }).before, hAt = H * rampAt(ramp, before, H);
+      for (const d of [-0.4, -0.05, 0, 0.05, 0.4]) {
+        const hc = H * rampAt(ramp, before + d, H), out = rampAtCap(hc, { rv, H, ramp, flush, a });
+        expect(Math.abs(at(out, hc, H) - before)).toBeCloseTo(0.5, 5);
+        expect(Math.abs(out.length - ramp.length)).toBeLessThan(1.2);
+      }
+      for (const hc of [hAt - 3, H + 1, -1, Infinity]) expect(rampAtCap(hc, { rv, H, ramp, flush, a })).toBe(ramp);   // sonst bleibt sie, wie eingestellt
+    }
+  });
 });

@@ -1,5 +1,5 @@
 /**
- * Gekippte Rippen überall genau so dick wie eingestellt (rippenseiten.js), nur die Formel: Abstand der beiden Seitenflächen senkrecht zur
+ * Gekippte Rippen überall genau so dick wie eingestellt (rippenseiten.js) und Länge ihrer Rampen auf der Rundung, nur die Formel: Abstand der beiden Seitenflächen senkrecht zur
  * Mittelfläche, am Fuß und an der Oberkante. Die Formelprüfung am Körper sieht eine falsche Formel nicht (sie vergleicht mit derselben).
  */
 import { describe, it, expect } from "vitest";
@@ -43,6 +43,29 @@ describe("Dicke gekippter Rippen", () => {
         expect(Math.abs(t - T), `${X.rib.id} Abschnitt ${m}, Stelle ${w}, Höhe ${part * h}: ${t.toFixed(3)} mm`).toBeLessThan(0.07);
       }
     });
+
+  // Länge der Rampe entlang der Rippe (Entscheidung 2026-12-26), an der wirklichen Fußlinie nachgemessen: die Querrippe bei z ≈ 100 trifft schräg auf
+  // die Seitenwand (Tiefe der Rundung 18,7 statt 16,7 mm). Bis dahin zählte der STEP quer zur Wand, bis 1,4 mm zu niedrig. Regressionsgrenze:
+  // gemessen höchstens 0,23 mm, weil sich der Radius der Rundung entlang der Rippe ändert (16,7 bis 17,1) und die Formel den an der Wand nimmt.
+  const RAMP = { wallRibLongOn: false, wallRibCrossFrom: 30, wallRibCrossTo: 100, morphOn: true, morphLength: 200, wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true };
+  const foots = X => Array.from({ length: 2001 }, (_, i) => X.at(i / 2000, 0).P);
+  for (const normal of [true, false]) it(`Rampe zählt entlang der Fläche, ${normal ? "gekippt" : "senkrecht"}`, () => {
+    const d = design({ ...RAMP, wallRibNormal: normal }), { height: H, ramps } = d.wallRibs, L = ramps.cross.start;
+    for (const X of roundEnds(d, deckGeometry(d))) {
+      const F = foots(X), i0 = Math.round(50 / 90 * 2000); let s = 0;
+      for (let i = i0 + 1; i <= 2000; i++) { s += Math.hypot(...sub(F[i], F[i - 1])); if (i % 100 === 0) expect(Math.abs(X.height.h(i / 2000 * Math.PI / 2) - H * Math.min(1, s / L)), `${X.rib.id} Winkel ${i / 2000 * 90}`).toBeLessThan(0.25); }
+    }
+  });
+  it("bündige Rampe zählt entlang der Rippe", () => {
+    const d = design({ ...RAMP, wallRibNormal: false, wallRibCrossRampFlush: true }), { height: H, ramps } = d.wallRibs, L = ramps.cross.start;
+    for (const X of roundEnds(d, deckGeometry(d))) {
+      const F = foots(X), run = p => Math.hypot(p[0] - F[0][0], p[2] - F[0][2]);
+      for (let i = 200; i < 2000; i += 100) {   // Oberkante über der Stelle x des Wegs: um H · x / L über der Fläche dort
+        const f = X.at(i / 2000, 0), h = X.height.h(i / 2000 * Math.PI / 2), top = f.P.map((v, k) => v + h * f.N[k]), x = run(top), under = F.find(p => run(p) >= x);
+        expect(Math.abs(top[1] - under[1] - H * Math.min(1, x / L)), `${X.rib.id} Winkel ${i / 2000 * 90}`).toBeLessThan(0.25);
+      }
+    }
+  });
 
   it("Ecke zweier Seitenflächen: gemeinsame Kurve liegt auf beiden", () => {
     // zwei Ebenen, jede mit eigener Richtung: Schnitt ist eine Gerade, aber keine der beiden Richtungen

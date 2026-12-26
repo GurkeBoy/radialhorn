@@ -13,7 +13,7 @@
  * erst auf dem Deckel beginnt oder die Rampe am anderen Ende trifft.
  */
 import { shellPlan, roundingTouched } from "./morph.js";
-import { DECK_END, flushBreak, flushHeight, rampAt, rampGap } from "../rib-corner.js";
+import { DECK_END, flushBreak, flushHeight, flushPoint, rampAt, rampGap } from "../rib-corner.js";
 import { EPS_FORM } from "./formen.js";
 import { flankGeometry } from "./seitenrippen.js";
 import { arcMap, JOINT_GAP, knickLines, ROUGH_EPS, STRIP } from "./wandrippen-rampen.js";
@@ -29,6 +29,8 @@ const RIGHT = Math.PI / 2, E = 1e-4;
 const STEP_RUN = 1.5;
 /** Stück der Oberseite neben der Kreuzung mit der Bauhöhe mindestens so lang bzw. hoch [mm] (wie zwischen zwei Knicklinien, wandrippen-rampen.js). */
 const MIN_STEP = 0.05;
+/** Gerades Stück der Oberseite, dessen Lage die Konstruktion wählt, mindestens so lang [mm] (schmaler ließe es sich in CAD nicht verrunden). */
+const MIN_FLAT = 0.5;
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 /** Rundung als Fläche: A(τ, v), Grenzen ihrer Abschnitte, Höhe des Deckels darüber (Bezugsfläche gekippt, sonst Außenfläche). */
@@ -197,20 +199,46 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }
   return { at, find, wall, cu, rMin, rough, r: at(0, 0).r };
 }
 
+/** Lauflänge auf der Rundung ab DECK_END entlang der Rippe (Ellipse a × rv, flushHeight; a = rv: Kreis) und ihre Umkehrung. */
+function arcOf(rv, a) {
+  const f = th => Math.hypot(a * Math.sin(th), rv * Math.cos(th)), n = 32;
+  const x = th => { const h = (th - DECK_END) / n; let sum = f(DECK_END) + f(th); for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * f(DECK_END + i * h); return sum * h / 3; };
+  const angle = len => { let th = DECK_END + len / rv; for (let i = 0; i < 20; i++) { const d = (x(th) - len) / f(th); th -= d; if (Math.abs(d) < 1e-15) break; } return th; };
+  return { x, angle };
+}
+
 /**
  * Höhe einer Deckelrippe über der Rundung (θ von der Seitenwand) und über dem Deckel dahinter, wie die 3D-Ansicht (wall-ribs.js).
- * @returns {{ lo, h(θ), deck(x) (x Abstand hinter dem Deckelrand), rest (Ende der Rampe dahinter), kinks: θ mit Knick, zero (Ende auf der Fläche) }}
+ * Rampen zählen ihre Länge entlang der Rippe: a, m wie flushHeight (Entscheidung 2026-12-26; vorher quer zur Wand).
+ * @returns {{ lo, h(θ), deck(x) (x Abstand hinter dem Deckelrand), rest (Ende der Rampe dahinter), before (Lauflänge bis zum Deckelrand), kinks: θ mit Knick, zero (Ende auf der Fläche) }}
  */
-export function deckHeight({ rv, H, ramp, flush }) {
-  const on = ramp.length > 0, gap = on ? rampGap(ramp, H) : 0, fl = flush && on;
-  const lo = fl ? Math.acos(Math.max(-1, 1 - gap / rv)) : DECK_END + gap / rv, before = fl ? rv : (RIGHT - DECK_END) * rv;
-  const h = fl ? th => flushHeight(th, { rv, H, ramp }) : th => H * rampAt(ramp, Math.max(0, (th - DECK_END) * rv), H);
+export function deckHeight({ rv, H, ramp, flush, a = rv, m = 1 }) {
+  const on = ramp.length > 0, gap = on ? rampGap(ramp, H) : 0, fl = flush && on, arc = arcOf(rv, a);
+  const lo = fl ? Math.acos(Math.max(-1, 1 - gap / a)) : arc.angle(gap), before = fl ? a : arc.x(RIGHT);
+  const h = fl ? th => flushHeight(th, { rv, H, ramp, a, m }) : th => H * rampAt(ramp, Math.max(0, arc.x(th)), H);
   const kinks = [];
   if (fl) {
-    const k = flushBreak(rv, H, ramp); if (k !== null) kinks.push(k);
-    const step = H * rampAt(ramp, 0, H); if (gap === 0 && step > 1e-9) kinks.push(Math.atan2(step, rv));   // Bogen kürzer als H: erst in der Ebene der Wand hinauf
-  } else if (on && DECK_END + ramp.length / rv < RIGHT) kinks.push(DECK_END + ramp.length / rv);
-  return { lo, h, deck: x => H * rampAt(ramp, before + x, H), rest: on ? Math.max(0, ramp.length - before) : 0, kinks, zero: h(lo) < 1e-6 };
+    const k = flushBreak(rv, H, ramp, { a, m }); if (k !== null) kinks.push(k);
+    const step = H * rampAt(ramp, 0, H); if (gap === 0 && step > 1e-9) kinks.push(flushPoint(a, step, { rv, a, m }).th);   // Bogen kürzer als H: erst in der Ebene der Wand hinauf
+  } else if (on && ramp.length < before) kinks.push(arc.angle(ramp.length));
+  return { lo, h, deck: x => H * rampAt(ramp, before + x, H), rest: on ? Math.max(0, ramp.length - before) : 0, before, kinks, zero: h(lo) < 1e-6 };
+}
+
+/**
+ * Rampenlänge mit Bauhöhe: erreicht die Rampe die Ebene fast genau am Deckelrand der Rundung, bliebe zwischen beiden (sie laufen parallel) ein
+ * Streifen beliebig kleiner Breite (Bauhöhe 55, Querrippe bei z ≈ 100: 0,05 mm, gemessen 2026-12-26). Sie wird dann um so viel länger oder kürzer
+ * (die kleinere Änderung), dass MIN_FLAT dazwischen liegt.
+ * @param hc  Höhe der Ebene über der Fläche am Deckelrand; o wie deckHeight
+ */
+export function rampAtCap(hc, o) {
+  const { rv, H, ramp, flush, a = rv } = o;
+  if (!(ramp.length > 0) || !(hc > 0 && hc < H)) return ramp;
+  const before = flush ? a : arcOf(rv, a).x(RIGHT), find = (f, lo, hi) => { for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; f(m) < 0 ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
+  // Lauflänge der Kreuzung hinter dem Deckelrand; wächst mit der Rampenlänge
+  const past = length => (H * rampAt({ ...ramp, length }, 0, H) >= hc ? 0 : find(x => H * rampAt({ ...ramp, length }, x, H) - hc, 0, length)) - before;
+  if (Math.abs(past(ramp.length)) >= MIN_FLAT) return ramp;
+  const [short, long] = [-1, 1].map(sg => find(length => past(length) - sg * MIN_FLAT, ramp.length / 2, 2 * ramp.length));
+  return { ...ramp, length: ramp.length - short < long - ramp.length ? short : long };
 }
 
 /**
@@ -220,7 +248,7 @@ export function deckHeight({ rv, H, ramp, flush }) {
  * Bogen als dieselbe Kurve unter die Fläche (dort senkrecht bzw. schräg). Bündige Rampen berührten die Wand am Ende nur; sie sind dorthin
  * linear um bis zu TAIL_DEPTH abgesenkt (kein eigenes Endstück: dessen Kanten waren 0,3 mm lang).
  */
-export function heightSections(hd, { rv, H, ramp, flush, depth }) {
+export function heightSections(hd, { rv, H, ramp, flush, depth, a = rv, m = 1 }) {
   const low = Math.min(TAIL_DEPTH, depth / 2), between = (a, b, f) => ({ at: w => f(a + (b - a) * w) });
   const byAngle = (a, b) => between(a, b, th => ({ v: th / RIGHT, h: hd.h(th) }));
   const cut = (from, ks) => [from, ...ks.filter(k => k > from + 1e-3 && k < RIGHT - 1e-3).sort((x, y) => x - y), RIGHT];
@@ -229,11 +257,11 @@ export function heightSections(hd, { rv, H, ramp, flush, depth }) {
   const L = ramp.length, line = ramp.shape === "linear", c = ramp.shape === "ellipse" ? [H, 0] : [L, H - L];   // Halbachse und Mitte in der Höhe
   // Höhe g und Weg s der Rampe über p: Gerade p = s, sonst der Winkel ihres Kreises bzw. ihrer Ellipse
   const sOf = p => line ? p : L * (1 - Math.cos(p)), gOf = p => line ? H * p / L : c[1] + c[0] * Math.sin(p), pEnd = line ? L : RIGHT;
-  const at = p => {
+  const arc = arcOf(rv, a), at = p => {
     const x = sOf(p), g = gOf(p);
-    if (!flush) return { th: DECK_END + x / rv, h: g };
-    const a = rv - x, u = Math.sqrt(Math.max(0, rv * rv - a * a)) + g;   // parallel zur Ebene der nächsten Wand über der Rundung (flushHeight)
-    return { th: Math.atan2(u, a), h: Math.hypot(a, u) - rv };
+    if (!flush) return { th: arc.angle(x), h: g };
+    const w = a - x;   // parallel zur Ebene der nächsten Wand über der Rundung (flushHeight)
+    return flushPoint(w, Math.sqrt(Math.max(0, a * a - w * w)) * rv / a + g, { rv, a, m });
   };
   const root = (f, lo, hi) => { for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; f(m) < 0 ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
   const byRamp = (a, b) => between(a, b, p => { const q = at(p); return { v: q.th / RIGHT, h: q.h }; });
@@ -488,9 +516,11 @@ export function roundEnds(d, G) {
       const deck = G.tilt ? { frame: t => { const f = G.frame(form, t), m1 = a => [mir * a[0], a[1], a[2]]; return { P: m1(f.P), N: m1(f.N), B: m1(f.B), own: f }; }, onLine: (f, vq, lam) => G.onLine(f.own, vq, lam) } : null;
       const map = cornerMap(R, { plan, deck, out: G.tilt ? null : dirOf, tEnd, scale: Math.abs(sp.b - sp.a), half, what });
       const depth = depthOf(G.tilt ? -G.LAM_LO : d.wall / 2 + 1, map, what);
-      const ramp = { length: side ? cr.end : cr.start, shape: cr.shape }, hd = deckHeight({ rv: map.r, H: w.height, ramp, flush: cr.flush });
-      if (hd.lo > RIGHT - 0.05) throw new Error(`${what}: Rampe beginnt erst auf dem Deckel (nicht abgedeckt)`);
       const s1 = vq => { const a = m.aOf(map.find(1, vq)[0]); return side ? m.L - a : a; };
+      // Schnitt der Rundung entlang der Rippe: Tiefe bis zum Deckelrand; gekippt geht die Höhe senkrecht zur Wand nach außen
+      const along = { a: s1(0), m: G.tilt ? s1(0) / map.r : 1 }, rim = map.at(1, 0), o = { rv: map.r, H: w.height, flush: cr.flush, ...along };
+      const ramp = rampAtCap(w.cap === null ? Infinity : (w.cap - rim.P[1]) / rim.N[1], { ...o, ramp: { length: side ? cr.end : cr.start, shape: cr.shape } }), hd = deckHeight({ ...o, ramp });
+      if (hd.lo > RIGHT - 0.05) throw new Error(`${what}: Rampe beginnt erst auf dem Deckel (nicht abgedeckt)`);
       const at = (v, vq) => { const q = map.at(v, vq); return { ...q, P: [mir * q.P[0], q.P[1], q.P[2]], N: [mir * q.N[0], q.N[1], q.N[2]] }; };
       const { joint, roughDeck } = jointOf(d, G, { rib, sp, m, side, s1, from: Math.max(s1(-half), s1(0), s1(half)) + hd.rest, what });
       // Seitenrippe derselben Stelle, die sie auf der Rundung überlappt: eine durchgehende Rippe bis zur halben Höhe des Horns, unten gespiegelt
@@ -503,7 +533,7 @@ export function roundEnds(d, G) {
         mine.push({ rib, sp, m, side, rough: map.rough, roughDeck, depth: Math.min(depth, F.e), at, s1, foot, height: hd, r: map.r, secs, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
         continue;
       }
-      mine.push({ rib, sp, m, side, rough: map.rough, roughDeck, depth, at, s1, height: hd, r: map.r, secs: heightSections(hd, { rv: map.r, H: w.height, ramp, flush: cr.flush, depth }),
+      mine.push({ rib, sp, m, side, rough: map.rough, roughDeck, depth, at, s1, height: hd, r: map.r, secs: heightSections(hd, { rv: map.r, H: w.height, ramp, flush: cr.flush, depth, ...along }),
         lam: hd.deck, rest: hd.rest, joint });
     }
     if (mine.length === 2 && mine[0].joint + mine[1].joint > m.L - JOINT) throw new Error(`${what}: Enden treffen sich (nicht abgedeckt)`);
