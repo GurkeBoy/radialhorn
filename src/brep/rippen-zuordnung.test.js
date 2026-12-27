@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { CASES, design } from "./wandrippen-helfer.js";
-import { deckGeometry } from "./wandrippen.js";
+import { deckGeometry, wallRibsCovered } from "./wandrippen.js";
 import { ribsAtBosses } from "./zylinder.js";
 import { roundEnds, roundSides } from "./wandrippen-rundung.js";
 
@@ -22,6 +22,12 @@ describe("Seiten-Querrippen auf der Rundung: jede Seite genau einmal", () => {
       expect([id, alone, joined]).toEqual(alone ? [id, 1, []] : [id, 0, [0, 1]]);
     }
   });
+});
+
+describe("Seitenlängsrippen am runden Throat", () => {
+  // die ebene Seite endet am Throat 20,0 mm über der Mitte; Oberkante der äußeren Rippe bei zweien 17,1, bei dreien 24,7 mm
+  it.each([[1, true], [2, true], [3, false]])("%i Rippen: aus den Formeln %s", (count, covered) =>
+    expect(wallRibsCovered(design({ ...CASES["Rund: zwei Seitenlängsrippen, eigene Querrippen"], wallRibFlankLongCount: count, wallRibFlankCrossOn: false }))).toBe(covered));
 });
 
 describe("Fälle der Wandrippen", () => {

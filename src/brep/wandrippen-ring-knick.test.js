@@ -12,5 +12,13 @@ describe("Ring über die Kante am Ende der Traktrix", () => {
       for (const X of ends) expect(X.joint, `z ${from}, ${X.rib.id}`).toBeLessThan(25);   // Längsrippe ab etwa 40 mm; gemessen höchstens 17,2 (2026-12-26)
     }
   });
+  it("ebenso bei anderen Hörnern: erste Querrippe so, dass die zweite auf der Knicklinie steht", () => {
+    const HORNS = [[22, { openingAngle: 110, wallRibThickness: 6 }], [39, { wandstaerke: 12, wallRibThickness: 3 }], [38, { wandstaerke: 25, wallRibHeight: 25 }],
+      [93, { L: 750, Lt: 100, hMouth: 280 }], [18, { L: 350, Lt: 45, hMouth: 140 }], [38, { wallRibThickness: 8 }]];
+    for (const [from, p] of HORNS) {
+      const d = design({ ...CASES["Ring: Stoß auf der Knicklinie"], ...p, wallRibCrossFrom: from, wallRibCrossTo: from + 70 });
+      for (const X of roundEnds(d, deckGeometry(d))) expect(X.joint, `z ${from}, ${JSON.stringify(p)}, ${X.rib.id}`).toBeLessThan(10);   // gemessen höchstens 7,6 (2026-12-27)
+    }
+  });
   itCases(["Ring: Stoß auf der Knicklinie", "Ring: erste Querrippe bei z 46"]);
 });

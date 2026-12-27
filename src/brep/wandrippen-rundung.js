@@ -244,7 +244,9 @@ export function deckHeight({ rv, H, ramp, flush, a = rv, m = 1 }) {
     const k = flushBreak(rv, H, ramp, { a, m }); if (k !== null) kinks.push(k);
     const step = H * rampAt(ramp, 0, H); if (gap === 0 && step > 1e-9) kinks.push(flushPoint(a, step, { rv, a, m }).th);   // Bogen kürzer als H: erst in der Ebene der Wand hinauf
   } else if (on && ramp.length < before) kinks.push(arc.angle(ramp.length));
-  return { lo, h, deck: x => H * rampAt(ramp, before + x, H), rest: on ? Math.max(0, ramp.length - before) : 0, before, kinks, zero: h(lo) < 1e-6 };
+  // Winkel, bei dem die Rampe endet; auch hinter dem Deckelrand
+  const end = !on ? null : fl ? flushPoint(a - ramp.length, Math.sqrt(Math.max(0, a * a - (a - ramp.length) ** 2)) * rv / a + H, { rv, a, m }).th : arc.angle(ramp.length);
+  return { lo, h, end, deck: x => H * rampAt(ramp, before + x, H), rest: on ? Math.max(0, ramp.length - before) : 0, before, kinks, zero: h(lo) < 1e-6 };
 }
 
 /**
@@ -274,18 +276,20 @@ export function heightSections(hd, { rv, H, ramp, flush, depth, a = rv, m = 1 })
   // Ende der Rampe auf der Rundung oder erst auf dem Deckel dahinter
   const pTop = at(pEnd).th > RIGHT ? root(p => at(p).th - RIGHT, 0, pEnd) : pEnd, thTop = at(pTop).th;
   const rest = RIGHT - thTop > 1e-9 ? pieces([thTop, RIGHT]) : [];
+  // Abschnitt der Rampe bis zum Deckelrand; endet sie erst dahinter, dazu dieselbe Kurve bis zu ihrem Ende (whole, für rampSeam)
+  const onRim = f => pTop < pEnd ? { ...f(pTop), whole: f(pEnd) } : f(pTop);
   if (c[1] > 1e-9 && !line) {   // Bogen kleiner als die Rippe: beginnt mit einer Stufe
     const p0 = at(0).th, front = flush && p0 > hd.lo + 1e-6 ? [byAngle(hd.lo, p0)] : [];
-    return [...front, byRamp(0, pTop), ...rest];
+    return [...front, onRim(e => byRamp(0, e)), ...rest];
   }
   if (!flush || (!line && -c[1] >= low)) {   // läuft von selbst durch die Fläche
     const p0 = line ? -low * L / H : Math.asin((-low - c[1]) / c[0]);
     if (at(p0).th < 0) throw new Error("Rippe auf der Rundung: Auslauf reicht über die Rundung (nicht abgedeckt)");
-    return [byRamp(p0, pTop), ...rest];
+    return [onRim(e => byRamp(p0, e)), ...rest];
   }
   // bündig: die ganze Rampe zum freien Ende hin um bis zu low abgesenkt – eine Fläche, die die Wand schneidet, statt sie nur zu berühren
   // (Gerade: der Winkel wächst am Rand mit der Wurzel des Wegs – Parameter quadratisch, sonst keine glatte Fläche)
-  return [between(0, 1, k => { const p = pTop * (line ? k * k : k), q = at(p); return { v: q.th / RIGHT, h: q.h - low * (1 - p / pTop) }; }), ...rest];
+  return [onRim(e => between(0, 1, k => { const p = e * (line ? k * k : k), q = at(p); return { v: q.th / RIGHT, h: q.h - low * (1 - p / e) }; })), ...rest];
 }
 
 /**
@@ -311,11 +315,28 @@ function matchSections(secs, c, map, F, what) {
   if (!c.meets) return secs;
   const { t, Hs } = F, fade = fadeOut(c, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)), t);
   if (!fade) throw new Error(`${what}: Längsrippe zu nah an der Rundung (nicht abgedeckt)`);
-  const { a, b, part } = fade;
   const up = p => (p[0] - c.P[0]) * c.N[0] + (p[2] - c.P[1]) * c.N[1];
+  return fadeSections(secs, fade, (y, vq) => c.top(vq) - up(map.wall(y, vq).P) - Hs, Hs);
+}
+
+/**
+ * Dasselbe für die Seitenrippe, die mit einer gekippten Deckelrippe durchgeht (meetAt, flankGeometry): ihre Höhe zählt entlang der Wandnormalen, ihre
+ * Außenseite liegt auf der der Längsrippe (Unterschied bis 0,07 mm). Senkrechte stehen bis 16° schräg zur Normalen, dort schneiden sich beide
+ * Außenseiten (bis 2,3 mm auseinander, gemessen 2026-12-27): sie bleiben, wie sie sind. flat: so weit unter der Rundung ist sie nicht mehr
+ * gerade (Rampe, Eckbogen). Ohne Platz zum Ausblenden bleibt es bei gleicher Höhe über der Wand.
+ * @returns {{ secs, meet: { c, faces (Seitenflächen: Fuß P, Richtung N im Grundriss), level (an der Längsrippe angeglichen) } }}
+ */
+function meetSections(secs, c, map, F, flat, tilt) {
+  const { t, Hs } = F, face = vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }, faces = [face(-t / 2), face(t / 2)], m = tilt ? F.meetAt(c, face) : null;
+  const fade = m && fadeOut(m, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)) - flat, t);
+  return fade ? { secs: fadeSections(secs, fade, (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
+}
+
+/** Abschnitte der Seitenwand um rise(y, vq) [mm] höher, anteilig nach part(y) (fadeOut), geteilt an dessen Grenzen. */
+function fadeSections(secs, { a, b, part }, rise, Hs) {
   return secs.flatMap(sc => {
     if (!sc.y) return [sc];
-    const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * (c.top(vq) - up(map.wall(y, vq).P) - Hs) / Hs) : h; }, lo = sc.y(0, 0), hi = sc.y(1, 0);
+    const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * rise(y, vq) / Hs) : h; }, lo = sc.y(0, 0), hi = sc.y(1, 0);
     const k = [vq => sc.y(0, vq), ...[-b, -a, a, b].filter(y => y > lo + 0.3 && y < hi - 0.3).map(y => () => y), vq => sc.y(1, vq)];
     return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy }));
   });
@@ -346,19 +367,20 @@ const sameSpot = (rib, c) => rib.rimZ !== undefined && c.z !== undefined && Math
 
 /**
  * Seitenrippen auf der Rundung als eigene Körper (rechts); die mit einer Deckelrippe durchgehenden baut roundEnds mit.
- * @returns {{ own: [{ c, depth, secs, foot(sc, w, vq) → { P, N, h } }], skip: Set der Querrippen (id), die der gewöhnliche Bau auslässt }}
+ * @returns {{ own: [{ c, depth, secs, foot(sc, w, vq) → { P, N, h } }], skip: Set der Querrippen (id), die der gewöhnliche Bau auslässt,
+ *   joined: [{ c, faces, level }] durchgehende; level: an ihren Seitenflächen enden die Längsrippen (meetSections) }}
  */
 export function roundSides(d, G, ends = roundEnds(d, G)) {
-  const own = [], skip = new Set();
-  if (!d.wallRibs.flank || !(d.morph?.r > 0 || d.wallRibs.flank.cross.some(c => c.ring))) return { own, skip };
+  const own = [], skip = new Set(), joined = [];
+  if (!d.wallRibs.flank || !(d.morph?.r > 0 || d.wallRibs.flank.cross.some(c => c.ring))) return { own, skip, joined };
   const w = d.wallRibs, half = w.thickness / 2, F = flankGeometry(d);
   let R = null;
   for (const c of sidesOnRounding(d, F)) {
     skip.add(c.id);
     // rechts und links (Beginn und Ende der Deckelrippe) baut roundEnds sie nur gemeinsam – sonst fehlte sie auf einer Seite
-    const joined = new Set(ends.filter(X => X.joined === c.id).map(X => X.side));
-    if (joined.size === 2) continue;
-    if (joined.size) throw new Error(`Seitenrippe ${c.id}: nur auf einer Seite mit der Deckelrippe durchgehend (nicht abgedeckt)`);
+    const through = ends.filter(X => X.joined === c.id), at = new Set(through.map(X => X.side));
+    if (at.size === 2) { joined.push({ ...through[0].meet, level: through.every(X => X.meet.level) }); continue; }
+    if (at.size) throw new Error(`Seitenrippe ${c.id}: nur auf einer Seite mit der Deckelrippe durchgehend (nicht abgedeckt)`);
     R ??= roundingOf(d, G, F.sp);
     const what = `Seitenrippe ${c.id} auf der Rundung`;
     const map = cornerMap(R, { plan: (t, vq) => [c.P[0] - t * c.N[0] + vq * c.T[0], c.P[1] - t * c.N[1] + vq * c.T[1]], out: G.tilt ? null : () => c.N, tEnd: 0, scale: 10, half, what });
@@ -367,7 +389,7 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
     const secs = [...corner(0).map(sc => ({ ...sc, low: true })), ...matchSections(wallSections(map, hd, null), c, map, F, what), ...corner(1).reverse().map(sc => ({ ...sc, back: true }))];
     own.push({ c, rough: map.rough, depth, secs, half, foot: (sc, x, vq) => footAt(map, sc, x, vq) });
   }
-  return { own, skip };
+  return { own, skip, joined };
 }
 
 /** Fußpunkt, Richtung und Höhe einer Seitenrippe an der Stelle w des Abschnitts (low: unterhalb der Achse gespiegelt). */
@@ -379,21 +401,27 @@ function footAt(map, sc, w, vq) {
 
 /** Stück auf dem Deckel zwischen Rundung und Stoß als Abschnitt für die Prüfung (endFoot). */
 export function deckSection(G, X) {
-  const O = G.tilt ? null : G.outer(), C = X.capped?.seam ? X.capped : null, plus = (p, k, q) => p.map((v, i) => v + k * q[i]);
+  const O = G.tilt ? null : G.outer(), C = X.capped?.seam ? X.capped : X.lean ?? null, plus = (p, k, q) => p.map((v, i) => v + k * q[i]);
   const at = (s, vq) => {
-    const t = X.m.tOf(X.side ? X.m.L - s : s), h = X.lam(s - X.s1(vq));
+    const t = X.m.tOf(X.side ? X.m.L - s : s), h = C?.H ?? X.lam(s - X.s1(vq));
     if (G.tilt) { const f = G.frame(X.sp, t), q = G.onLine(f, vq, 0); return { P: q.p, N: f.N, h: G.onLine(f, vq, h).mu - q.mu }; }
     const p = X.sp.P(t), D = X.sp.D(t), l = Math.hypot(...D), x = p[0] + vq * D[1] / l, z = p[1] - vq * D[0] / l;
     return { P: [x, O.h(x, z), z], N: [0, 1, 0], h };
   };
   const from = C ? C.seam : X.s1, sOf = (w, vq) => { const s0 = from(vq); return s0 + (X.joint - s0) * w; };
   if (!C) return { deck: (w, vq) => at(sOf(w, vq), vq) };
-  // Naht an der Bauhöhe (capSections): Punkt bei s im Anteil f der Höhe (0 Unterseite, 1 Oberkante in der Ebene). Rundung und Deckel liegen
+  // Naht an der Bauhöhe oder am Ende der Rampe (leaningSeam): Punkt bei s im Anteil f der Höhe (0 Unterseite, 1 Oberkante in der Ebene). Rundung und Deckel liegen
   // neben dem Deckelrand etwas auseinander; der Abstand an der Naht klingt bis zum Stoß ab. Unterseite dort in der Tiefe des übrigen Stücks
   const bed = G.tilt ? G.DELTA : G.EMBED, bare = (s, f, vq, x) => { const q = at(s, vq), low = -X.depth + x * (X.depth - bed); return plus(q.P, low + f * (C.toCap(q) - low), q.N); }, memo = new Map();
   const gap = (f, vq) => { const key = f.toFixed(12) + "|" + vq.toFixed(12); if (!memo.has(key)) memo.set(key, plus(C.point(1, f, vq), -1, bare(C.start(f, vq), f, vq, 0))); return memo.get(key); };
   const point = (s, f, vq) => { const s0 = C.start(f, vq), x = (s - s0) / (X.joint - s0); return plus(bare(s, f, vq, x), 1 - x, gap(f, vq)); };
-  return { point, side: (w, vq) => { const s = sOf(w, vq), top = C.toCap(at(s, vq)); return point(s, (X.depth + top / 2) / (X.depth + top), vq); }, deck: (w, vq) => { const q = at(sOf(w, vq), vq); return { ...q, h: C.toCap(q) }; } };
+  return { point, side: (w, vq) => { const s = sOf(w, vq), top = C.toCap(at(s, vq)); return point(s, (X.depth + top / 2) / (X.depth + top), vq); }, deck: (w, vq) => {
+    const s = sOf(w, vq), q = at(s, vq);
+    if (!C.H) return { ...q, h: C.toCap(q) };
+    // Ende der Rampe: bis zum Deckelrand folgt die Oberseite der Rundung, der Unterschied zum Deckel (bei 0,2 mm Abstand 0,001, bei 0,5 mm 0,003 mm) klingt mit dem Abstand ab
+    const T = point(s, 1, vq), h = T.reduce((m, v, k) => m + (v - q.P[k]) * q.N[k], 0);
+    return { P: plus(T, -h, q.N), N: q.N, h };
+  } };
 }
 
 /** Fußpunkt, Richtung und Höhe eines Endes einer Deckelrippe (roundEnds) an der Stelle w des Abschnitts sc, Querlage vq. */
@@ -488,30 +516,71 @@ export function capSections(G, X, cap, half, what) {
       return memo.get(key);
     };
     for (const vq of qs) if (gap(top(sc, 0, vq), top(sc, cross(vq), vq)) < MIN_STEP) not("an der Grenze zweier Abschnitte");
-    // Die Naht steht schräg: am Fuß auf dem Deckelrand (dort hat die Schale ihre Kante), oben auf der Kreuzung – sonst bliebe unten der Streifen
-    // (0,045 mm, gemessen 2026-12-26). Stelle im Abschnitt beim Anteil f der Höhe (0 Unterseite, 1 Oberkante), am Ende des Abschnitts
-    const lowOf = f => f.raise ? f.raise(-X.depth) : -X.depth, lean = new Map();
-    // Am Fuß läuft sie entlang der Höhenrichtung und neigt sich erst darüber (u² mit Grenze 4/3): Fußpunkt und Kante der Schale liegen in der Höhe
-    // bis 7·10⁻⁴ mm auseinander, eine schon dort schräge Naht verfehlte die Kante um 6·10⁻⁵ mm
-    const leanOf = vq => {
-      const key = vq.toFixed(12);
-      if (!lean.has(key)) {
-        let a = 0, b = 1;
-        while (sc.at(b).v < 1) { a = b; b += 0.02; if (b > 5) not("Deckelrand nicht gefunden"); }
-        for (let i = 0; i < 60; i++) { const x = (a + b) / 2; if (sc.at(x).v < 1) a = x; else b = x; }
-        const top1 = capHeight(endFoot(X, sc, cross(vq), vq), cap), low1 = lowOf(X.at(1, vq));
-        lean.set(key, { rim: (a + b) / 2, f0: -low1 / (top1 - low1) });
-      }
-      return lean.get(key);
-    };
-    const leanAt = (f, vq) => { const { rim, f0 } = leanOf(vq), u = (f - f0) / (1 - f0); return rim + (cross(vq) - rim) * 4 * u * u / (1 + 3 * u * u); };
-    const point = (w, f, vq) => {
-      const q = endFoot(X, sc, w * leanAt(f, vq), vq), t = f === 0 ? 0 : (o => Math.min(o.h, capHeight(o, cap)))(endFoot(X, sc, w * cross(vq), vq)), low = lowOf(q), lam = low + f * (t - low);
-      return q.P.map((v, k) => v + lam * q.N[k]);
-    };
     const whole = o => ({ of: o, from: () => 0, to: () => 1, cap });
-    return { secs: [...X.secs.slice(0, m).map(whole), { of: sc, from: () => 0, to: cross, cap }], flat: true, deck: null, beyond, toCap: f => capHeight(f, cap), seam: vq => X.sAt(sc.at(cross(vq)).v, vq), point, footAt: vq => leanOf(vq).f0, start: (f, vq) => X.sAt(sc.at(leanAt(f, vq)).v, vq) };
+    return { secs: [...X.secs.slice(0, m).map(whole), { of: sc, from: () => 0, to: cross, cap }], flat: true, deck: null, beyond, toCap: f => capHeight(f, cap), ...leaningSeam(X, sc, cross, f => capHeight(f, cap), not) };
   }
+}
+
+/**
+ * Schräge Naht zwischen Rundung und Deckel, wenn die Oberseite dicht neben dem Deckelrand eine Kante hat (Bauhöhe: capSections, Ende der Rampe:
+ * rampSeam): am Fuß auf dem Deckelrand, oben auf dieser Kante.
+ * @param sc  letzter Abschnitt vor der Kante, er läuft mit seiner Formel über sein Ende hinaus; cross(vq): Stelle der Kante darin
+ * @param top(f)  Höhe der Oberseite höchstens (f: endFoot)
+ */
+function leaningSeam(X, sc, cross, top, not) {
+  // Die Naht steht schräg: am Fuß auf dem Deckelrand (dort hat die Schale ihre Kante), oben auf der Kreuzung – sonst bliebe unten der Streifen
+  // (0,045 mm, gemessen 2026-12-26). Stelle im Abschnitt beim Anteil f der Höhe (0 Unterseite, 1 Oberkante), am Ende des Abschnitts
+  const lowOf = f => f.raise ? f.raise(-X.depth) : -X.depth, lean = new Map();
+  // Am Fuß läuft sie entlang der Höhenrichtung und neigt sich erst darüber (u² mit Grenze 4/3): Fußpunkt und Kante der Schale liegen in der Höhe
+  // bis 7·10⁻⁴ mm auseinander, eine schon dort schräge Naht verfehlte die Kante um 6·10⁻⁵ mm
+  const leanOf = vq => {
+    const key = vq.toFixed(12);
+    if (!lean.has(key)) {
+      let a = 0, b = 1;
+      while (sc.at(b).v < 1) { a = b; b += 0.02; if (b > 5) not("Deckelrand nicht gefunden"); }
+      for (let i = 0; i < 60; i++) { const x = (a + b) / 2; if (sc.at(x).v < 1) a = x; else b = x; }
+      const top1 = (o => Math.min(o.h, top(o)))(endFoot(X, sc, cross(vq), vq)), low1 = lowOf(X.at(1, vq));
+      lean.set(key, { rim: (a + b) / 2, f0: -low1 / (top1 - low1) });
+    }
+    return lean.get(key);
+  };
+  const leanAt = (f, vq) => { const { rim, f0 } = leanOf(vq), u = (f - f0) / (1 - f0); return rim + (cross(vq) - rim) * 4 * u * u / (1 + 3 * u * u); };
+  const point = (w, f, vq) => {
+    const q = endFoot(X, sc, w * leanAt(f, vq), vq), t = f === 0 ? 0 : (o => Math.min(o.h, top(o)))(endFoot(X, sc, w * cross(vq), vq)), low = lowOf(q), lam = low + f * (t - low);
+    return q.P.map((v, k) => v + lam * q.N[k]);
+  };
+  return { seam: vq => X.sAt(sc.at(cross(vq)).v, vq), point, footAt: vq => leanOf(vq).f0, start: (f, vq) => X.sAt(sc.at(leanAt(f, vq)).v, vq) };
+}
+
+/**
+ * Ende der Rampe dicht am Deckelrand der Rundung (Abstand unter MIN_FLAT, davor oder dahinter): die Naht läuft oben dorthin, sonst bliebe zwischen
+ * beiden ein Streifen beliebig kleiner Breite (0,07 mm bei 20 mm Rampe am runden Throat, gemessen 2026-12-27). Nur ohne Bauhöhe.
+ * @returns {{ secs, seam, point, footAt, start, toCap, H } | null}  wie capSections; H: volle Höhe ab der Naht
+ */
+function rampSeam(X, H, half, what) {
+  const n = X.secs.length, last = X.secs[n - 1], qs = [-half, 0, half], top = (sc, w, vq) => { const f = endFoot(X, sc, w, vq); return f.P.map((v, k) => v + f.h * f.N[k]); };
+  if (X.height.end === null || !last.at) return null;
+  const near = (sc, a, b) => qs.some(vq => { const q = top(sc, b, vq); return Math.hypot(...top(sc, a, vq).map((v, k) => v - q[k])) < MIN_FLAT; });
+  // die Deckelrippe bildet dort die Oberseite (nicht eine höhere Seitenrippe)
+  const own = (sc, w) => { const q = sc.at(w); return Math.abs(q.h - X.height.h(q.v * RIGHT)) < 1e-6; };
+  const before = X.height.end < RIGHT;
+  let sc = before ? X.secs[n - 2] : last;
+  if (before) { if (!sc?.at || Math.abs(last.at(0).v * RIGHT - X.height.end) > 1e-9 || !own(last, 1) || !near(last, 0, 1)) return null; }
+  else {
+    const vEnd = X.height.end / RIGHT;
+    if (!(vEnd > 1 + 1e-12) || (vEnd - 1) * RIGHT * X.r > 2 * MIN_FLAT) return null;
+    if (last.whole) sc = last.whole;
+    else {   // mit der Seitenrippe durchgehend: die Formel des Abschnitts läuft über den Rand hinaus weiter
+      let a = 1, b = 1;
+      while (last.at(b).v < vEnd) { a = b; b += 0.02; if (b > 2) return null; }
+      for (let i = 0; i < 60; i++) { const x = (a + b) / 2; if (last.at(x).v < vEnd) a = x; else b = x; }
+      const end = (a + b) / 2;
+      sc = { at: w => last.at(w * end) };
+    }
+    if (!own(last, 1) || !own(sc, 1) || !near({ at: w => ({ v: 1 + (vEnd - 1) * w, h: X.height.h(RIGHT + (vEnd - 1) * RIGHT * w) }) }, 0, 1)) return null;
+  }
+  const not = why => { throw new Error(`${what}: Ende der Rampe ${why} (nicht abgedeckt)`); }, secs = [...X.secs.slice(0, before ? n - 2 : n - 1), sc];
+  return { secs, H, toCap: q => q.h, ...leaningSeam(X, sc, () => 1, () => Infinity, not) };
 }
 
 /**
@@ -540,7 +609,7 @@ export function ringsOnRounding(d) {
  * Umriss des Rings über Seitenwand und Rundung, wie die 3D-Ansicht (wall-ribs.js, ringOf): außen Hs vor der Wand, oben H über dem Deckel,
  * dazwischen ein Bogen, der um den Eckradius größer ist als die Rundung. Abschnitte über den Punkt der Außenkante (flushPoint): alle tangential.
  * @param o  { rv, H, Hs, r (Eckradius), a, m (flushHeight), re (Kantenradius der Wand: 0 an der scharfen Kante) }
- * @returns {{ secs (Rundung, v 0 … 1), wall(cu, from) → Abschnitte auf der Seitenwand }}
+ * @returns {{ secs (Rundung, v 0 … 1), wall(cu, from) → Abschnitte auf der Seitenwand, high: so weit reicht der Bogen auf sie hinunter }}
  */
 function ringSections({ rv, H, Hs, r, a, m, re = rv }) {
   const A = a / m, Ro = Math.min(re + Math.min(r, Hs), A + Hs), snap = x => Math.abs(x) < MIN_FLAT ? 0 : x;
@@ -558,7 +627,7 @@ function ringSections({ rv, H, Hs, r, a, m, re = rv }) {
     if (knots.some((k, i) => i && k(0) - knots[i - 1](0) < MIN_FLAT)) throw new Error("Ring auf der Rundung: kein gerades Stück an der Seitenwand (nicht abgedeckt)");
     return knots.slice(1).map((k, i) => ({ wall: true, y: (x, vq) => { const p = knots[i](vq); return p + (k(vq) - p) * x; }, hy: (y, vq) => hy(y, map.cu(vq)) }));
   };
-  return { secs, wall };
+  return { secs, wall, high };
 }
 
 /**
@@ -638,7 +707,7 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
  * @param d  brepInput mit wallRibs, G  deckGeometry(d)
  * @returns [{ rib, sp, m, side, joint, depth, secs, s1(vq), at(v, vq) → { P, N }, lam(x), rest }]  leer ohne runden Throat und Ringe
  *   s: Abstand vom Ende im Grundriss; joint: s am Stoß; x: Abstand hinter dem Deckelrand der Rundung
- *   gekippt mit Bauhöhe dazu capped (capSections); secs und lam bleiben ohne sie (die Prüfung rechnet sie selbst ein)
+ *   lean: schräge Naht am Ende der Rampe (rampSeam) oder null; gekippt mit Bauhöhe dazu capped (capSections); secs und lam bleiben ohne sie (die Prüfung rechnet sie selbst ein)
  */
 export function roundEnds(d, G) {
   const w = d.wallRibs, half = w.thickness / 2, morph = d.morph?.r > 0, sharp = w.ribs.some(r => r.sharp), out = [];
@@ -677,7 +746,8 @@ export function roundEnds(d, G) {
         if (!c) throw new Error(`${what}: Ring ohne Seitenrippe (nicht abgedeckt)`);
         for (const b of F.bosses) if (b.cross === c.id && Math.abs(b.yc) + b.R > cu - 0.05) throw new Error(`${what}: Zylinder ${b.id} auf der Rundung (nicht abgedeckt)`);
         const R1 = ringSections({ rv: map.r, H: w.height, Hs, r: rib.ring.r, ...along, ...(rib.sharp ? { re: 0 } : {}) }), { joint, roughDeck } = jointOf(d, G, { rib, sp, m, side, s1, from: rimS, what });
-        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, secs: [...R1.wall(map, w.side === "both" ? 0 : END_GAP - cu), ...R1.secs], joined: c.id, lam: () => w.height, rest: 0, joint });
+        const M = meetSections(R1.wall(map, w.side === "both" ? 0 : END_GAP - cu), c, map, F, R1.high, G.tilt);
+        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, meet: M.meet, secs: [...M.secs, ...R1.secs], joined: c.id, lam: () => w.height, rest: 0, joint });
         continue;
       }
       const o = { rv: map.r, H: w.height, flush: cr.flush, ...along };
@@ -689,8 +759,9 @@ export function roundEnds(d, G) {
       if (joined) {
         const r = w.flank.ramps.cross;
         if (w.side !== "both" || r.start !== r.end) throw new Error(`${what}: durchgehende Rippe oben und unten verschieden (nicht abgedeckt)`);
-        const secs = [...wallSections(map, hs, 0).map(sc => ({ ...sc, wall: true })), ...joinedSections(hd, hs[1], map.r)];
-        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, height: hd, secs, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
+        const M = meetSections(wallSections(map, hs, 0).map(sc => ({ ...sc, wall: true })), c, map, F, hs[1].rest, G.tilt);
+        const secs = [...M.secs, ...joinedSections(hd, hs[1], map.r)];
+        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, meet: M.meet, height: hd, secs, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
         continue;
       }
       mine.push({ ...base, roughDeck, depth, height: hd, secs: heightSections(hd, { rv: map.r, H: w.height, ramp, flush: cr.flush, depth, ...along }),
@@ -700,7 +771,7 @@ export function roundEnds(d, G) {
     if (w.cap !== null) for (const X of mine) {
       // senkrecht geht auch der Schnitt (die Ebene streift z. B. die Kante des stumpfen Endes); gekippt verlor er Rippen
       try { X.capped = capSections(G, X, w.cap, half, what); } catch (e) { if (G.tilt) throw e; }
-    }
+    } else for (const X of mine) if (X.height) X.lean = rampSeam(X, w.height, half, what);
     out.push(...mine);
   }
   if (!out.every(X => X.capped)) for (const X of out) delete X.capped;   // ein Weg für alle

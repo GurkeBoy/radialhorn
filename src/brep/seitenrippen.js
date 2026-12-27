@@ -61,7 +61,7 @@ export function flankRibsCovered(d) {
  * Lage der Seitenrippen aus den Formeln der Schale (ohne OpenCascade; für Bau und Prüfung).
  * @returns {{ sp, Hs, t, e, frame(τ), Y(τ), long: [{ f, a, b, cuts }], cross: [{ id, tau, P, N, T, Y, yTop, Ro, cy }] }}
  */
-export function flankGeometry(d) {
+export function flankGeometry(d, through = []) {
   const w = d.wallRibs, fl = w.flank, sp = shellPlan(d), t = w.thickness, Hs = fl.height, e = Math.min(EMBED_MAX, EMBED_FRACTION * d.wall);
   const frame = tau => {
     // Richtung der Parallele = Richtung der Innenwand, aus der Ableitung der Formel (bis 2026-12-17 zentrale Differenz mit 1e-6: das
@@ -179,6 +179,11 @@ export function flankGeometry(d) {
   const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
   const O = tau => { const { P, N } = frame(tau); return [P[0] + Hs * N[0], P[1] + Hs * N[1]]; };
   const acrossOf = (c, p) => (p[0] - c.P[0]) * c.T[0] + (p[1] - c.P[1]) * c.T[1];
+  const real = through.filter(({ c }) => !bosses.some(b => b.cross === c.id));
+  const beside = [...cross.filter(c => !c.ring && !real.some(x => x.c.id === c.id)), ...real.map(({ c, faces: [a, b] }) => {
+    const N = a.N.map((v, k) => (v + b.N[k]) / 2), l = Math.hypot(...N), sg = (N[1] * c.T[0] - N[0] * c.T[1]) > 0 ? 1 : -1;
+    return { id: c.id, P: a.P.map((v, k) => (v + b.P[k]) / 2), T: [sg * N[1] / l, -sg * N[0] / l] };
+  })];
   for (const L of long) {
     L.folds = [];
     const bounds = [L.a, ...Array.from({ length: sp.K - 1 }, (_, k) => k + 1).filter(k => k > L.a && k < L.b), L.b];
@@ -236,9 +241,10 @@ export function flankGeometry(d) {
       };
       // Knapp neben einer Querrippe bzw. ihrem Zylinder (halbe Breite h, bis eine halbe Dicke daneben) bliebe zwischen Seitenfläche und Teilung ein
       // schmaler Streifen: die Teilung weiter von X weg, bis in die Mitte der Querrippe oder eine Dicke neben die Seitenfläche
+      // (durchgehende an ihrer wirklichen Lage: through; mit Zylinder zählt dessen Rand, und der steht auf c.P)
       const clear = (from, lim) => {
         const dir = Math.sign(lim - from), at = away(from, lim);
-        for (const i of [0, 1]) for (const c of cross.filter(c => !c.ring)) {
+        for (const i of [0, 1]) for (const c of beside) {
           const tau = at[i];
           const v = acrossOf(c, O(tau)) * dir, h = bosses.find(b => b.cross === c.id)?.R ?? t / 2;
           if (Math.abs(v) <= h - t / 4 || Math.abs(v) >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) > 4 * Hs) continue;
@@ -276,6 +282,25 @@ export function flankGeometry(d) {
     for (let i = 0; i < 4000; i++) { const b = a + step; if (b < sp.tauQ0 || b > sp.K) break; if ((g(a) < 0) !== (g(b) < 0)) return bisect(g, Math.min(a, b), Math.max(a, b)); a = b; }
     throw new Error("Seitenrippen: Querrippe an einer Längsrippe am Ende der Wand (nicht abgedeckt)");
   };
+  /**
+   * Dasselbe für eine mit der Deckelrippe durchgehende Querrippe c (roundEnds): sie steht bis 2,8 mm neben c.P und bis 16° schräg zu c.N, darum an
+   * ihren eigenen Seitenflächen gerechnet. face(vq): Fuß P und Richtung N an der Seitenwand im Grundriss, Querlage vq.
+   * @returns {{ top(vq), reach }}  top: Höhe entlang N; null: Längsrippe endet dort, hat eine Rampe oder einen Zylinder
+   */
+  const meetAt = (c, face) => {
+    if (!long.length || bosses.some(b => b.cross === c.id)) return null;
+    const faces = [-t / 2, t / 2].map(face), ends = [];
+    for (const { P, N } of faces) {
+      const T = [N[1], -N[0]], sg = T[0] * c.T[0] + T[1] * c.T[1] > 0 ? 1 : -1, off = p => sg * ((p[0] - P[0]) * T[0] + (p[1] - P[1]) * T[1]), g = tau => off(O(tau));
+      if (!long.every(L => g(L.a) < 0 && g(L.b) > 0)) return null;
+      let from = c.tau, dir = g(from) < 0 ? 1 : -1;
+      for (const F of long[0].folds) { const right = off(F.X) < 0; if (c.tau > F.t1 && c.tau < F.t2 || (right ? c.tau <= F.t1 : c.tau >= F.t2)) { from = right ? F.t2 : F.t1; dir = right ? 1 : -1; } }
+      let tau; try { tau = root(g, from, dir); } catch { return null; }
+      if (long.some(L => L.hOf(tau) < Hs - 1e-9)) return null;
+      const p = O(tau); ends.push((p[0] - P[0]) * N[0] + (p[1] - P[1]) * N[1] - Hs);
+    }
+    return { top: q => { const x = 2 * q / t; return Hs + x * ((ends[1] - ends[0]) + (ends[1] + ends[0]) * x) / 2; }, reach: Math.max(...long.map(L => Math.abs(L.yc(c.tau)))) + t };
+  };
   for (const c of cross) {
     // die Längsrippen laufen ganz durch, ohne Rampe an der Kreuzung; sonst bleibt es bei gleicher Höhe über der Wand
     c.meets = long.length > 0 && !c.ring && !bosses.some(b => b.cross === c.id) && long.every(L => acrossOf(c, O(L.a)) < -t / 2 && acrossOf(c, O(L.b)) > t / 2);
@@ -300,7 +325,7 @@ export function flankGeometry(d) {
     c.mid = [Math.max(-top, -c.yTop + (c.ramp?.start ?? 0)), Math.min(top, c.yTop - (c.ramp?.end ?? 0))];
     c.fade = fadeOut(c, Math.min(-c.mid[0], c.mid[1]), t);
   }
-  return { sp, Hs, t, e, frame, Y, long, cross, bosses, arcOf, tauAtArc, knicks, tauOf, rho };
+  return { sp, Hs, t, e, frame, Y, long, cross, bosses, meetAt, arcOf, tauAtArc, knicks, tauOf, rho };
 }
 
 /**
@@ -314,9 +339,8 @@ export function fadeOut(c, room, t) {
   return { a, b, part: y => { const x = Math.min(1, Math.max(0, (b - Math.abs(y)) / (b - a))); return x * x * x * (x * (6 * x - 15) + 10); } };
 }
 /**
- * Ist die Außenseite der Querrippe an die Längsrippe angeglichen? round: Ergebnis von roundSides (wandrippen-rundung.js). Nur eigene Seitenrippen:
- * mit einer Deckelrippe durchgehende setzen deren Weg fort und liegen auf der Wand bis 2,8 mm neben c.P und bis 16° schräg zu c.N (gemessen
- * 2026-12-26); ein Schnitt der Längsrippe nach c ließe neben ihnen eine Lücke.
+ * Ist die Außenseite der eigenen Querrippe an die Längsrippe angeglichen? round: Ergebnis von roundSides (wandrippen-rundung.js). Mit einer
+ * Deckelrippe durchgehende stehen in round.joined (meetAt).
  */
 export const matched = (c, round) => !!c.meets && (round.skip.has(c.id) ? round.own.some(X => X.c.id === c.id) : !!c.fade);
 
@@ -339,9 +363,9 @@ export function rampCurve(shape, L, H) {
  * @param round  Querrippen auf der gerundeten Außenkante (wandrippen-rundung.js: roundSides)
  * @returns {{ solids: TopoDS_Shape[], log }}
  */
-export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
+export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joined: [] }) {
   const { oc, pnt, segment, arcEdge, faceOfAny, fitForm } = kit;
-  const F = createSurfaces(kit), G = flankGeometry(d), { Hs, t, e, frame, Y } = G, eL = LONG_EMBED * G.e;
+  const F = createSurfaces(kit), G = flankGeometry(d, round.joined), { Hs, t, e, frame, Y } = G, eL = LONG_EMBED * G.e;
   const log = { laengs: G.long.length, quer: G.cross.length, anpassung: 0, gitter: [] };
   const solids = [], longs = [];
 
@@ -399,10 +423,11 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set() }) {
     // an angeglichenen Querrippen (matched) geteilt, genau an ihren Seitenflächen: dort sind beide gleich hoch, in der Querrippe liegt keine zweite
     // Außenfläche auf der ersten
     let rest = F.solidOf(faces);
-    for (const c of G.cross) if (matched(c, round)) {
-      const p = (a, n) => [c.P[0] + a * c.T[0] + n * c.N[0], c.P[1] + a * c.T[1] + n * c.N[1]], lo = -eL - t, hi = Hs + t, tr = new oc.gp_Trsf();
+    const own = c => [-t / 2, t / 2].map(a => ({ P: [c.P[0] + a * c.T[0], c.P[1] + a * c.T[1]], N: c.N }));
+    for (const { c, faces } of [...G.cross.filter(c => matched(c, round)).map(c => ({ c, faces: own(c) })), ...round.joined.filter(x => x.level)]) {
+      const p = (i, n) => [0, 1].map(k => faces[i].P[k] + n * faces[i].N[k]), lo = -eL - t, hi = Hs + t, tr = new oc.gp_Trsf();
       tr.SetTranslation(new oc.gp_Vec(0, yc(c.tau) - 2 * t, 0));
-      const plate = new oc.BRepBuilderAPI_Transform(kit.polygon([p(-t / 2, lo), p(t / 2, lo), p(t / 2, hi), p(-t / 2, hi)]), tr, true, false).Shape();
+      const plate = new oc.BRepBuilderAPI_Transform(kit.polygon([p(0, lo), p(1, lo), p(1, hi), p(0, hi)]), tr, true, false).Shape();
       rest = kit.cut(rest, new oc.BRepPrimAPI_MakePrism(plate, new oc.gp_Vec(0, 4 * t, 0), false, true).Shape());
     }
     longs.push(...kit.parts(rest, "TopAbs_SOLID"));

@@ -2,6 +2,8 @@
 import { describe, it, expect } from "vitest";
 import { design, CASES } from "./wandrippen-helfer.js";
 import { flankGeometry } from "./seitenrippen.js";
+import { deckGeometry } from "./wandrippen.js";
+import { roundSides } from "./wandrippen-rundung.js";
 
 describe("Seitenrippen: Faltung über hohler Wand", () => {
   const G = flankGeometry(design(CASES["Seite: Rampen Bogen kurz und lang, Längsrippe mitten"])), L = G.long[0], O = tau => { const { P, N } = G.frame(tau); return [P[0] + G.Hs * N[0], P[1] + G.Hs * N[1]]; };
@@ -24,5 +26,15 @@ describe("Seitenrippen: Faltung über hohler Wand", () => {
     const d = design(CASES["Seite: Rampen Bogen kurz und lang, Längsrippe mitten"]);
     const G2 = flankGeometry({ ...d, wallRibs: { ...d.wallRibs, flank: { ...d.wallRibs.flank, height: 7 } } });
     expect(G2.long[0].folds).toEqual([]);
+  });
+  it("Teilungen neben der Faltung liegen nicht am Rand eines Zylinders", () => {
+    // er steht auf der Nennlage der Querrippe, auch wenn sie mit der Deckelrippe durchgeht und selbst daneben steht
+    for (const n of ["Rund: durchgehend, Zylinder", "Rund: verbunden, Zylinder"]) {
+      const d = design(CASES[n]), F = flankGeometry(d, roundSides(d, deckGeometry(d)).joined);
+      for (const { folds } of F.long) for (const f of folds) for (const tau of [f.a0, f.a1, f.b1, f.b0]) for (const b of F.bosses) {
+        const { P } = F.frame(tau), gap = Math.abs((P[0] - b.P[0]) * b.T[0] + (P[1] - b.P[1]) * b.T[1]) - b.R;
+        expect(Math.abs(gap), `${n}, Zylinder ${b.cross}`).toBeGreaterThan(F.t / 4);
+      }
+    }
   });
 });

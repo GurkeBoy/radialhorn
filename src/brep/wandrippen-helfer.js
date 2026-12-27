@@ -30,7 +30,6 @@ export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...
 const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, SIDES = { wallRibLongOn: false, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck" };
 const SIDE_RAMPS = { wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" };
 const CROSSING = { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "own", wallRibFlankCrossCount: 3, wallRibFlankCrossFrom: 38, wallRibFlankCrossTo: 158 };
-const NARROW = new Set(["Rund: durchgehend, Zylinder"]);
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -51,6 +50,10 @@ export const CASES = {
   "Ring: Querrippen über die Kante, Seitenlängsrippe": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
   // die zweite Querrippe steht der Länge nach auf dem Ende der Traktrix (Knick des Deckels): Stoß mit geteilter Stirn (wandrippen-rundung.js, split)
   "Ring: Stoß auf der Knicklinie": { wallRibLongOn: true, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 38, wallRibCrossTo: 108 },
+  "Ring: Stoß auf der Knicklinie, 110°, Rippen 6 mm": { openingAngle: 110, wallRibThickness: 6, wallRibLongOn: true, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 24, wallRibCrossTo: 94 },
+  // gekippt ist die durchgehende Rippe so hoch wie die Seitenlängsrippe: ihre Außenseiten lagen aufeinander (wandrippen-rundung.js, meetSections)
+  "Ring: gekippt, Seitenlängsrippe, ab z 50": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 50, wallRibCrossTo: 120 },
+  "Ring: gekippt, Seitenlängsrippe, an deren Faltung": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 100 },
   // der Vernetzer faltet hier Dreiecke im Inneren einer Fläche (pruefung.js, meshTight)
   "Ring: erste Querrippe bei z 46": { wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 46, wallRibCrossTo: 116 },
   "Ring: nur oben": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibSide: "top" },
@@ -132,6 +135,7 @@ export const CASES = {
   "Rund: verbunden, gekippt": { ...ROUND, wallRibConnectOn: true, wallRibNormal: true },
   "Rund: verbunden, nur oben, Eckradius 0": { ...ROUND, wallRibLongOn: false, wallRibConnectOn: true, wallRibSide: "top", wallRibCornerR: 0 },
   "Rund: verbunden, Höhe 8, Bauhöhe 51": { ...ROUND, wallRibLongOn: false, wallRibConnectOn: true, wallRibHeight: 8, wallRibCapOn: true, wallRibCap: 51 },
+  "Rund: Rampe endet hinter dem Deckelrand": { ...ROUND, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampStart: 20.3, wallRibCrossRampEnd: 20.3, wallRibCrossTo: 80, wallRibLongOn: true },
   "Rund: verbunden, Zylinder": { ...ROUND, wallRibConnectOn: true, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankBossOn: true },
   // neben der Rundung wie ohne runden Throat
   "Rund daneben: gekippte Längsrippen": { morphOn: true, wallRibCrossOn: false, wallRibNormal: true },
@@ -140,6 +144,9 @@ export const CASES = {
   "Rund daneben: Ring, Seitenlängsrippe": { morphOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true },
   // Kreuzungen der Seitenrippen ohne Zylinder (matched in seitenrippen.js); die mittlere Querrippe steht über der Faltung der Längsrippe
   "Rund: Seitenrippen stumpf, Kreuzung ohne Zylinder": { ...CROSSING, morphOn: true, morphLength: 200 },
+  // am Übergang auf der ebenen Seite über und unter der Mitte (bis 2026-12-27 nicht abgedeckt)
+  "Rund: zwei Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 2, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
+  "Rund: zwei Seitenlängsrippen, Zylinder und Rampen": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 2, wallRibFlankBossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true },
   "Seite: Kreuzung über der Faltung": CROSSING,
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };
@@ -223,9 +230,8 @@ export function itCases(names) {
       // Splitter (kern.js, slivers), Regressionsgrenzen: gemessen ab 0,157 bzw. 0,27 mm (2026-12-24); vorher 0,007 und 0,02.
       // An der Faltung der Seitenlängsrippe bis 2026-12-26 0,028 mm
       // Zylinder auf dem Deckel mit Ring: so hoch wie die Rippen, sie ragen über ihn hinaus (0,098 mm; die App warnt, bossShort)
-      // Ein Horn am runden Throat mit Rampen (NARROW): 0,069 mm breiter Streifen an der Deckelrippe Q2 neben dem Stoß zum Ende auf der Rundung, mit und
-      // ohne Seitenlängsrippe gleich – offen
-      if (/^(Rund|Ring):/.test(name) && !NARROW.has(name) && !(name.startsWith("Ring:") && d.wallRibs.bosses.length)) {
+      // Rampenende dicht am Deckelrand der Rundung bis 2026-12-27 0,069 mm (rampSeam)
+      if (/^(Rund|Ring):/.test(name) && !(name.startsWith("Ring:") && d.wallRibs.bosses.length)) {
         const { breite, breiteOrt, kante, kanteOrt } = f.r.splitter;
         expect(breite, `schmalste Fläche bei ${breiteOrt}`).toBeGreaterThan(0.13);
         expect(kante, `kürzeste Kante bei ${kanteOrt}`).toBeGreaterThan(0.25);

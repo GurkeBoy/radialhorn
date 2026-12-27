@@ -966,7 +966,7 @@ export function roundCheck(kit, d0, b, dense = true) {
   const r = { rundungStrahlen: 0, rundungHoehe: 0, rundungSeiten: 0, rundungGlatt: 0 };
   const G = deckGeometry(d0), d = ribsAtBosses(d0, G), w = d.wallRibs, rounds = roundEnds(d, G), sides = roundSides(d, G, rounds), half = w.thickness / 2, S = createSurfaces(kit);
   const flips = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1], my = p => [p[0], -p[1], p[2]], mx = p => [-p[0], p[1], p[2]], same = p => p;
-  const all = [...rounds.map(X => ({ rib: X.rib, what: `${X.rib.id} ${X.side ? "Ende" : "Beginn"}`, rough: sc => sc.deck ? X.roughDeck : X.rough, secs: [...(X.capped?.seam ? X.capped.secs : X.secs), deckSection(G, X)], foot: (sc, x, vq) => endFoot(X, sc, x, vq), under: X.rib.sharp ? (sc, x) => underEdge(X, sc, x, G.tilt) : () => 0, maps: flips.map(f => f > 0 ? same : my) })),
+  const all = [...rounds.map(X => ({ rib: X.rib, what: `${X.rib.id} ${X.side ? "Ende" : "Beginn"}`, rough: sc => sc.deck ? X.roughDeck : X.rough, secs: [...(X.capped?.seam ? X.capped.secs : X.lean?.secs ?? X.secs), deckSection(G, X)], foot: (sc, x, vq) => endFoot(X, sc, x, vq), under: X.rib.sharp ? (sc, x) => underEdge(X, sc, x, G.tilt) : () => 0, maps: flips.map(f => f > 0 ? same : my) })),
     ...sides.own.map(X => ({ what: `Seite ${X.c.id}`, rough: () => X.rough, secs: X.secs, foot: X.foot, under: () => 0, maps: [same, mx] }))];
   const bosses = w.flank ? flankGeometry(d).bosses : [], list = [];
   // Beginnt ein Seitenstrahl in einer anderen Deckelrippe (dünne Wand: sie mündet dort schräg ein), sagt er nichts über die eigene Seite
@@ -1019,7 +1019,8 @@ export function roundCheck(kit, d0, b, dense = true) {
  * - Zylinder: Achse (Bohrungsboden bzw. Oberseite), Ring (Oberseite), diagonal durch die Achse (Radien, Bohrung) – eigenes Bündel.
  */
 export function flankRibCheck(kit, d, b, dense = true) {
-  const S = createSurfaces(kit), G = flankGeometry(d), { Hs, t, frame, Y } = G, BIG = 10000;
+  const round = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)) : { own: [], skip: new Set(), joined: [] }, onRound = round.skip;   // auf der gerundeten Außenkante: roundCheck
+  const S = createSurfaces(kit), G = flankGeometry(d, round.joined), { Hs, t, frame, Y } = G, BIG = 10000;
   const r = { seiteStrahlen: 0, seiteLaengs: 0, seiteAussen: 0, seiteQuerDicke: 0, seiteQuerOben: 0, seiteZylinderOben: 0, seiteZylinderRadius: 0, seiteRampe: 0 };
   const bundles = [[], [], [], [], []], at = (P, N, T, a, dd, y) => [P[0] + a * T[0] + dd * N[0], y, P[1] + a * T[1] + dd * N[1]];
   const mx = p => [-p[0], p[1], p[2]];
@@ -1064,7 +1065,6 @@ export function flankRibCheck(kit, d, b, dense = true) {
     }
   }
   // Querrippe an einer Längsrippe: Außenseite c.top, auf der Höhe jeder Längsrippe, bis kurz vor den Rand
-  const round = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)) : { own: [], skip: new Set() }, onRound = round.skip;   // auf der gerundeten Außenkante: roundCheck
   for (const c of G.cross) if (matched(c, round)) for (const L of G.long) {
     const yc = L.yc(c.tau);
     if (c.ramp && Math.abs(yc) > c.yTop - Math.max(c.ramp.start, c.ramp.end)) continue;
