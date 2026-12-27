@@ -72,6 +72,39 @@ describe("seitliche Wandrippen", () => {
     }
   }, 120000);
 
+  // Entscheidung 2026-12-27: wie die Deckelrippen; eine Stirn quer zur schrägen Wand stand außen mehrere Millimeter vor dem Throat
+  it.each([["stumpf", {}, HS], ["stumpf mit Kehle und Kopfradius", { edges: { head: 1, root: 2 } }, HS], ["Rampe Ellipse 20", { ramps: { long: { start: 20, shape: "ellipse" } } }, null],
+    ["Rampe Bogen 8", { ramps: { long: { start: 8, shape: "round" } } }, null], ["Rampe gerade 3, ganz vor der Ebene", { ramps: { long: { start: 3 } } }, HS], ["Rampe gerade 30, nichts davor", { ramps: { long: { start: 30 } } }, 0]])(
+    "Längsrippe endet am Throat in der Ebene z = 0: %s", (_, more, reach) => {
+      const ribs = flankSurfaces(build(resolve({}, { long: FLANK_LONG, ...more })));
+      expect(ribs.length).toBe(2);
+      for (const f of ribs) {
+        expect({ name: f.name, ...edgeCheck(f.triangles) }).toEqual({ name: f.name, open: 0, flipped: 0 });
+        const pts = f.triangles.flat();
+        expect(Math.min(...pts.map(p => p[2]))).toBeGreaterThan(-1e-3);
+        expect(Math.max(...pts.map(outside))).toBeLessThan(HS + 0.5);
+        // Stirn in der Ebene: so weit steht sie dort von der Wand ab
+        const front = pts.filter(p => Math.abs(p[2]) < 1e-3).map(outside);
+        if (reach !== null) expect(Math.max(0, ...front)).toBeCloseTo(reach, 1);
+        else { expect(Math.max(...front)).toBeGreaterThan(1); expect(Math.max(...front)).toBeLessThan(HS); }
+      }
+    }, 120000);
+
+  it("Volumen der Längsrippe: Dicke × Fläche in der Draufsicht außerhalb der Wand, ab der Throat-Ebene", () => {
+    const n = pathNormals(outline), M = 60;
+    let area = 0;
+    for (let i = 0; i < M; i++) {
+      const d = HS * (i + 0.5) / M, line = outline.map((p, k) => [p[0] + d * n[k][0], p[1] + d * n[k][1]]);
+      for (let k = 0; k + 1 < line.length; k++) {
+        const [p, q] = [line[k], line[k + 1]], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        area += HS / M * l * (p[1] >= 0 ? 1 : q[1] <= 0 ? 0 : q[1] / (q[1] - p[1]));
+      }
+    }
+    const w = build(resolve({}, { long: FLANK_LONG })).wallRibs;
+    // die Stirn quer zur Wand gab je Seite rund 100 mm³ mehr
+    expect(Math.abs(w.volume - 2 * T * area)).toBeLessThan(40);
+  }, 120000);
+
   it("zwei Längsrippen laufen mit dem Deckel auseinander (fester Anteil der Wandhöhe)", () => {
     const g = build(resolve({}, { long: { ...FLANK_LONG, count: 2 } }));
     const upper = flankSurfaces(g).flatMap(f => f.triangles.flat()).filter(p => p[1] > 0);

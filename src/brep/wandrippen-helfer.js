@@ -147,6 +147,8 @@ export const CASES = {
   // am Übergang auf der ebenen Seite über und unter der Mitte (bis 2026-12-27 nicht abgedeckt)
   "Rund: zwei Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 2, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
   "Rund: zwei Seitenlängsrippen, Zylinder und Rampen": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 2, wallRibFlankBossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true },
+  "Rund: drei Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 3, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
+  "Rund: fünf Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 34, wallRibFlankCrossTo: 154 },
   "Seite: Kreuzung über der Faltung": CROSSING,
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
 };

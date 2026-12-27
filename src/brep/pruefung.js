@@ -990,7 +990,9 @@ export function roundCheck(kit, d0, b, dense = true) {
       if (!inLong(m(plus(f.P, f.N, f.h)))) list.push({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + f.h)) / Math.hypot(1, k)) });
       if (f.h - low >= 1) for (const e of [1, -1]) {
         const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = sc.side ? sc.side(x, e * half) : plus(q.P, q.N, (low + Math.min(q.h, f.h)) / 2);
-        list.push({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => { if (hs[0][0] > 1e-9 || !(inOther(X, plus(Q, n, START)) || inLong(m(plus(Q, n, START))))) note("rundungSeiten", Math.abs(hs[0][0] - START)); } });
+        list.push({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => {
+          // … oder kreuzt er auf dem Weg zur Seite eine Seitenlängsrippe (er läuft auf der Rundung schräg, an ihrer Kante 0,0006 bis 0,13 mm), misst er deren Rand
+          if (!inOther(X, plus(Q, n, START)) && !Array.from({ length: 21 }, (_, i) => START * i / 20).some(k => inLong(m(plus(Q, n, k))))) note("rundungSeiten", Math.abs(hs[0][0] - START)); } });
       }
     }
   }
@@ -1039,7 +1041,7 @@ export function flankRibCheck(kit, d, b, dense = true) {
       if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: senkrecht bei τ ${tau.toFixed(3)} ${hs.length} Stücke statt ${want.length}`);
       hs.forEach(([a0, a1], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(a0 - BIG - (want[i] - t / 2)), Math.abs(a1 - BIG - (want[i] + t / 2))); });
     });
-    for (const yc of want) shoot(2, [at(P, N, T, 0, Hs + 3, yc), at(P, N, T, 0, 1, yc)], `Längsrippe außen bei τ ${tau.toFixed(3)}`, outside(hs => Math.abs(hs[0][0] - 3)));
+    for (const l of G.long) shoot(2, [at(P, N, T, 0, Hs + l.back(tau) + 3, l.yc(tau)), at(P, N, T, 0, l.back(tau) + 1, l.yc(tau))], `Längsrippe außen bei τ ${tau.toFixed(3)}`, outside(hs => Math.abs(hs[0][0] - 3)));
   }
   // Faltung: Kante X (Selbstschnitt der Parallele) – Strahl auf der Winkelhalbierenden der Normalen bei τ1 und τ2, Eintritt genau in X;
   // daneben je eine Zeile außerhalb der Schleife mit voller Höhe. Eigenes Bündel: der Strahl auf X kreuzt die Nachbarn fast parallel
@@ -1061,14 +1063,19 @@ export function flankRibCheck(kit, d, b, dense = true) {
     for (const tau of [F.t1 - (F.tc - F.t1) / 2, F.t2 + (F.t2 - F.te) * 50]) {
       if (near(tau)) continue;
       const { P, N, T } = frame(tau);
-      shoot(2, [at(P, N, T, 0, Hs + 3, L.yc(tau)), at(P, N, T, 0, 1, L.yc(tau))], `Längsrippe außen neben der Faltung τ ${tau.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
+      shoot(2, [at(P, N, T, 0, Hs + L.back(tau) + 3, L.yc(tau)), at(P, N, T, 0, L.back(tau) + 1, L.yc(tau))], `Längsrippe außen neben der Faltung τ ${tau.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     }
   }
   // Querrippe an einer Längsrippe: Außenseite c.top, auf der Höhe jeder Längsrippe, bis kurz vor den Rand
   for (const c of G.cross) if (matched(c, round)) for (const L of G.long) {
-    const yc = L.yc(c.tau);
+    const yc = L.yc(c.tau), top = (c.levels.find(l => Math.abs(yc) >= l.lo && Math.abs(yc) <= l.hi) ?? c).top;
     if (c.ramp && Math.abs(yc) > c.yTop - Math.max(c.ramp.start, c.ramp.end)) continue;
-    for (const f of pick(dense, [-0.95, -0.5, 0.5, 0.95], [-0.95, 0.95])) shoot(4, [at(c.P, c.N, c.T, f * t / 2, Hs + 3, yc), at(c.P, c.N, c.T, f * t / 2, 1, yc)], `Querrippe ${c.id} an der Längsrippe, quer ${f}`, outside(hs => Math.abs(hs[0][0] - (Hs + 3 - c.top(f * t / 2)))));
+    for (const f of pick(dense, [-0.95, -0.5, 0.5, 0.95], [-0.95, 0.95])) shoot(4, [at(c.P, c.N, c.T, f * t / 2, Hs + 3, yc), at(c.P, c.N, c.T, f * t / 2, 1, yc)], `Querrippe ${c.id} an der Längsrippe, quer ${f}`, outside(hs => Math.abs(hs[0][0] - (Hs + 3 - top(f * t / 2)))));
+  }
+  // Ende in der Throat-Ebene: längs der Hornachse von vorn auf die Stirn, auf halber Höhe – vor der Ebene steht nichts
+  for (const L of G.long) if (L.front?.ahead && (!L.ramp?.start || L.front.full)) {
+    const { P, N, T } = frame(L.a), hm = Hs / 2 + L.back(L.a), x = P[0] + hm * N[0] - hm * N[1] / T[1] * T[0];
+    shoot(3, [[x, L.yc(L.a), -30], [x, L.yc(L.a), 2]], `Längsrippe f ${L.f.toFixed(2)} Stirn am Throat`, outside(hs => Math.abs(hs[0][0] - 30)));
   }
   // Rampen der Längsrippen: entlang N von außen bis in die Wand, Eintritt bei der Höhe Hs · rampShape (über die Lauflänge, nicht über den
   // Parameter des Baus)
@@ -1076,10 +1083,14 @@ export function flankRibCheck(kit, d, b, dense = true) {
     const R = L.ramp, xs = pick(dense, [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95], [0.3, 0.7]);
     const taus = [...(R.start > 0 ? xs.map(f => G.tauAtArc(R.sa + f * R.start)) : []), ...(R.end > 0 ? xs.map(f => G.tauAtArc(R.sb - f * R.end)) : [])];
     for (const tau of taus) {
-      if (near(tau)) continue;
-      const { P, N, T } = frame(tau), yc = L.yc(tau), h = L.hOf(tau), sv = G.arcOf(tau), q = 1e-4;
+      // auf der Rundung liegt die Oberseite am Fuß auf der Wand (foot), nicht mehr genau auf der Normalen der Stelle: der Strahl läuft durch ihren Punkt
+      // (am Fuß unter der Wand: Eintritt an der Wand, Höhe 0)
+      const { P, N } = frame(tau), h = L.hOf(tau), top = L.topAt(tau, h, 0, R.foot[G.arcOf(tau) - R.sa <= R.start ? 0 : 1]);
+      const Q = (top[0] - P[0]) * N[0] + (top[2] - P[1]) * N[1] < L.back(tau) ? L.topAt(tau, 0, 0, null) : top;
+      if (near(tau) || L.front && Q[2] < 0.05) continue;   // vor der Throat-Ebene abgeschnitten
+      const sv = G.arcOf(tau), q = 1e-4;
       const k = (L.hOf(G.tauAtArc(sv + q)) - L.hOf(G.tauAtArc(sv - q))) / (2 * q);
-      shoot(2, [at(P, N, T, 0, Hs + 3, yc), at(P, N, T, 0, -1, yc)], `Längsrippe Rampe bei τ ${tau.toFixed(3)}`, hs => { r.seiteRampe = Math.max(r.seiteRampe, slanted(hs[0][0] - (Hs + 3 - Math.max(h, 0)), k)); });
+      shoot(2, [[Q[0] + 3 * N[0], Q[1], Q[2] + 3 * N[1]], [Q[0] - (h + 1) * N[0], Q[1], Q[2] - (h + 1) * N[1]]], `Längsrippe Rampe bei τ ${tau.toFixed(3)}`, hs => { r.seiteRampe = Math.max(r.seiteRampe, slanted(hs[0][0] - 3, k)); });
     }
   }
   // Abweichung entlang N an einer Stelle mit Steigung k (Höhe über der Lauflänge): senkrecht zur Fläche |Δ| / √(1 + k²) – die Anpassung

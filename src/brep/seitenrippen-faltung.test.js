@@ -22,6 +22,27 @@ describe("Seitenrippen: Faltung über hohler Wand", () => {
     expect(F.t1 < F.tc && F.te < F.t2).toBe(true);
     for (const tau of [F.t1, F.t2]) expect(Math.hypot(O(tau)[0] - F.X[0], O(tau)[1] - F.X[1])).toBeLessThan(1e-9);
   });
+  it("die Rippe knickt nur einmal, an der Teilung der Wand, und bleibt sonst auf ihrer Bahn f·Y", () => {
+    // bis 2026-12-27 lag sie dahinter bis 0,27 mm daneben und knickte auf 7,3° und zurück auf 3,5°
+    for (const count of [2, 5]) for (const morphOn of [false, true]) {
+      const g = flankGeometry(design({ ...CASES["Seite: Kreuzung über der Faltung"], morphOn, morphLength: 200, wallRibFlankCrossOn: false, wallRibFlankLongCount: count })), R = g.long.at(-1), [F] = R.folds;
+      // Steigung entlang der Außenkante [Grad] knapp hinter der Kante X und nach dem Angleichen
+      const slope = (a, b) => { const p = R.O(a), q = R.O(b); return Math.atan2(R.yc(b) - R.yc(a), Math.hypot(q[0] - p[0], q[1] - p[1])) * 180 / Math.PI; };
+      const end = slope(F.b0, F.b0 + 1e-3);
+      for (let i = 0; i < 40; i++) { const a = F.t2 + (F.b0 - F.t2) * i / 40; expect(Math.abs(slope(a, a + 1e-3) - end)).toBeLessThan(0.5); }
+      expect(Math.abs(slope(F.a1, F.t1))).toBeLessThan(1e-6);
+      // der Rest ist der Sprung von Y in den letzten 0,3 mm vor der Teilung (Regressionsgrenze, gemessen 0,055 mm)
+      for (let i = 0; i <= 200; i++) { const tau = F.a0 + (F.b0 - F.a0) * i / 200; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.06); }
+      // die Trennlinie läuft durch die Teilung der Wand
+      for (const dy of [-g.t / 2, g.t / 2]) {
+        const y = R.f * F.Yx + dy, on = morphOn && y > g.sp.mo.at(1, F.te - 1, 0)[1], low = F.low(dy), u = [F.X[0] - low[0], F.X[1] - low[1]];
+        // auf der Rundung: die Zeile der Teilung, auf die Höhe y halbiert
+        let W = g.frame(F.te).P;
+        if (on) { let a = 0, b = 1; for (let i = 0; i < 60; i++) { const m = (a + b) / 2; if (g.sp.mo.at(1, F.te - 1, m)[1] < y) a = m; else b = m; } const q = g.sp.mo.at(1, F.te - 1, a); W = [q[0], q[2]]; }
+        expect(Math.abs((W[0] - low[0]) * u[1] - (W[1] - low[1]) * u[0]) / Math.hypot(...u)).toBeLessThan(1e-9);
+      }
+    }
+  });
   it("Rippe niedriger als der kleinste Krümmungsradius: keine Faltung", () => {
     const d = design(CASES["Seite: Rampen Bogen kurz und lang, Längsrippe mitten"]);
     const G2 = flankGeometry({ ...d, wallRibs: { ...d.wallRibs, flank: { ...d.wallRibs.flank, height: 7 } } });
@@ -31,7 +52,7 @@ describe("Seitenrippen: Faltung über hohler Wand", () => {
     // er steht auf der Nennlage der Querrippe, auch wenn sie mit der Deckelrippe durchgeht und selbst daneben steht
     for (const n of ["Rund: durchgehend, Zylinder", "Rund: verbunden, Zylinder"]) {
       const d = design(CASES[n]), F = flankGeometry(d, roundSides(d, deckGeometry(d)).joined);
-      for (const { folds } of F.long) for (const f of folds) for (const tau of [f.a0, f.a1, f.b1, f.b0]) for (const b of F.bosses) {
+      for (const { folds } of F.long) for (const f of folds) for (const tau of [f.a0, f.a1, f.b0]) for (const b of F.bosses) {
         const { P } = F.frame(tau), gap = Math.abs((P[0] - b.P[0]) * b.T[0] + (P[1] - b.P[1]) * b.T[1]) - b.R;
         expect(Math.abs(gap), `${n}, Zylinder ${b.cross}`).toBeGreaterThan(F.t / 4);
       }

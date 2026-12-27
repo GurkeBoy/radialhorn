@@ -37,6 +37,7 @@ const BOSS_MIN_WALL = 0.8;    // Wand des Zylinders um die Bohrung mindestens [m
 const BORE_GAP = 0.25;        // Rippenstirn so weit vor der Bohrung eines Zylinders [mm] (wie auf dem Deckel)
 const BOSS_RING = 16;         // Punkte je Kreis beim Abtasten der Wand unter einem Zylinder
 const MIN_HEIGHT = 0.5;       // so weit muss ein Zylinder mindestens über die Wand reichen [mm]
+const FRONT_FADE = 20;       // Längsrippen: Ende in der Throat-Ebene, die Zeilen stehen nach dieser Länge wieder quer zur Wand [mm]
 const END_SNAP = 1;           // Längsrippen: so nah am Konturende (Mund, Throat) wird das Ende genau auf die Stirnebene gesetzt [mm]
 const ARC_STEP = 0.5;         // Stützstellen im Eckbogen am Ende der Querrippen [mm]
 const ARC_TOL = 0.02;         // … Ausdünnen der Höhen dort höchstens [mm] (sonst sind die Sehnen als Facetten zu sehen)
@@ -229,6 +230,7 @@ export function embedded(path, rows, t) {
  * @param wall    Wandstärke [mm]
  * @param o       { thickness, embed, cap (Bauhöhe oder null), edgeRound (z ↦ Radius der äußeren Längskante, sonst gemessen),
  *                 cornerRound (z ↦ davon runder Throat bzw. Mundecke), normal (senkrecht zur Wand gekippt), mate (z, ±1 ↦ Deckel- bzw. Bodenrippe dort: { line, lo } oder null),
+ *                 throatPlane (ohne Throat-Flansch: Längsrippen enden in der Ebene z = 0),
  *                 edges ({ head, root }: Kopfradius und Kehle [mm], wie auf dem Deckel) };
  *                 Rampen und Zylinder aus flank (ramps, bosses).
  *                 Verbundene Querrippen baut wall-ribs.js als Ring (die Deckelrippe läuft die Seite hinunter).
@@ -367,7 +369,35 @@ export function flankRibBodies(flank, probe, wall, o) {
     const rampLen = Math.max(ramp.start, ramp.end);
     const base = Array.from({ length: m + 1 }, (_, i) => from + len * i / m);
     const flip = (() => { const { N, T } = frame((from + to) / 2); return -N[0] * T[1] + T[0] * N[1] < 0; })();
-    const map = ([y, d, sv]) => { const { P, N } = frame(sv); return [P[0] + d * N[0], y, P[1] + d * N[1]]; };
+    const along = ([y, d, sv]) => { const { P, N } = frame(sv); return [P[0] + d * N[0], y, P[1] + d * N[1]]; };
+    // Ende in der Throat-Ebene z = 0 (Entscheidung des Nutzers 2026-12-27, wie die Deckelrippen und der STEP-Export): eine Stirn entlang der Normalen
+    // stand außen bis 3,7 mm davor. Die Rippe beginnt, wo ihre Außenkante hinter der Ebene liegt (s1); darunter ziehen die Zeilen nach vorn bis an
+    // die Ebene – vor dem Beginn der Kontur geradeaus –, über FRONT_FADE auslaufend. Kürzt path und rows; null: nichts steht davor
+    const throatEnd = (path, rows, rowAt) => {
+      const place = (sv, d) => { const { P, N, T } = frame(sv), x = Math.min(0, sv); return [P[0] + d * N[0] + x * T[0], P[1] + d * N[1] + x * T[1]]; };
+      const zTop = (r, sv) => place(sv, r.top)[1];
+      // letzte Zeile davor, nicht die erste dahinter: am Fuß einer steilen Rampe liegt die erste Zeile in der Ebene, erst die nächsten stehen davor
+      // (Zeilen ohne Höhe sind 0,001 mm hoch, rowAt)
+      const first = path.findLastIndex(([, sv], i) => zTop(rows[i], sv) < -1e-3) + 1;
+      if (first === 0) return null;
+      if (first >= path.length) { path.length = 0; return null; }
+      let lo = path[first - 1][1], hi = path[first][1], best = rows[first];
+      for (let i = 0; i < BISECTIONS; i++) { const mid = (lo + hi) / 2, r = rowAt(mid, hi); if (r && zTop(r, mid) >= 0) { hi = mid; best = r; } else lo = mid; }
+      const s1 = hi, ys = path.map(p => [p[1], p[0]]);
+      const yAt = sv => { let i = 0; while (i < ys.length - 2 && ys[i + 1][0] < sv) i++; const u = Math.min(1, Math.max(0, (sv - ys[i][0]) / (ys[i + 1][0] - ys[i][0] || 1))); return ys[i][1] + (ys[i + 1][1] - ys[i][1]) * u; };
+      // Stelle, an der die Parallele im Abstand d die Ebene erreicht, nicht vor dem eingestellten Beginn
+      const reach = d => { let a = from > 1e-9 ? from : -2 * wall, b = s1; if (place(a, d)[1] >= 0) return a; if (place(b, d)[1] <= 0) return b; for (let i = 0; i < 60; i++) { const m = (a + b) / 2; place(m, d)[1] < 0 ? (a = m) : (b = m); } return (a + b) / 2; };
+      path.splice(0, first, [best.y, s1]);
+      rows.splice(0, first, best);
+      if (path.length > 1 && path[1][1] - s1 < 1e-6) { path.splice(1, 1); rows.splice(1, 1); }
+      const shift = d => s1 - reach(d);
+      const map = ([y, d, sv]) => {
+        const x = 1 - (sv - s1) / FRONT_FADE, sq = x > 0 ? sv - x * shift(d) : sv;
+        const p = place(sq, d);
+        return [p[0], y + yAt(sq) - yAt(sv), p[1]];
+      };
+      return { map, embedded: (best.w - best.bottom) * (shift(best.bottom) + shift(best.w)) / 2 };
+    };
     flank.long.fractions.forEach((f, ri) => {
       // Zylinder auf dieser Rippe: dort ist sie unterbrochen, die Stirn liegt in der Zylinderwand
       const cuts = built.filter(b => b.long === ri).map(b => [b.s - b.rc, b.s + b.rc]).sort((a, b) => a[0] - b[0]);
@@ -425,7 +455,9 @@ export function flankRibBodies(flank, probe, wall, o) {
         while (q + 1 < rows.length && rows[q + 1]) q++;
         const path = stations.slice(k, q + 1).map((sv, i) => [rows[k + i].y, sv]), pr = rows.slice(k, q + 1);
         k = q + 1;
+        const end = o.throatPlane && path[0][1] - from < 1e-9 ? throatEnd(path, pr, rowAt) : null;
         if (path.length < 2 || path.at(-1)[1] - path[0][1] < MIN_RUN) continue;
+        const map = end?.map ?? along;
         // ausdünnen in Weltkoordinaten: in Wandkoordinaten (Höhe × Lauflänge) ist der Weg fast gerade, die Abbildung auf die
         // gekrümmte Kontur aber nicht – ausgedünnt vor der Abbildung blieb eine Sehne quer durch die Luft
         const kept = simplifyMapped(path, pr, map, curvedLong ? ARC_TOL : SIMPLIFY, t / 2);
@@ -435,6 +467,7 @@ export function flankRibBodies(flank, probe, wall, o) {
         const widths = pathNormals(kept.path).map(n => t * Math.abs(n[0]));
         const { faces, ruled } = plateBody(kept.path, widths, kept.rows, { map, flip });
         push(`flankLong${ri}_${path[0][1].toFixed(0)}`, mapFaces(faces, map, flip), kept.path, kept.rows, ruled, widths, true);
+        if (end) out.overlap += 2 * widths[0] * end.embedded;   // Einbettung vor dem Beginn der Außenkante
       }
     });
   }
@@ -671,14 +704,18 @@ export function jointOverlap({ O, N, T, half, ribHalf, wallAt }, along, across) 
 }
 
 /** Umrisse in der Draufsicht (h = 0): Querrippen als Rechteck an der Wand, Längsrippen als Band entlang der Kontur, beide Seiten. */
-export function flankOutlines(flank, thickness) {
+export function flankOutlines(flank, thickness, throatPlane = false) {
   if (!flank) return [];
   const frame = frameOf(flank.outline), Hs = flank.height, list = [];
   const both = o => [o, { left: o.left.map(([x, z]) => [-x, z]), right: o.right.map(([x, z]) => [-x, z]) }];
   if (flank.long) {
     const m = Math.max(2, Math.ceil((flank.long.to - flank.long.from) / STEP));
     const fr = Array.from({ length: m + 1 }, (_, i) => frame(flank.long.from + (flank.long.to - flank.long.from) * i / m));
-    list.push(...both({ left: fr.map(f => f.P), right: fr.map(f => [f.P[0] + Hs * f.N[0], f.P[1] + Hs * f.N[1]]) }));
+    let right = fr.map(f => [f.P[0] + Hs * f.N[0], f.P[1] + Hs * f.N[1]]);
+    // Ende in der Throat-Ebene (flankRibBodies)
+    const n = right.findIndex(p => p[1] >= 0);
+    if (throatPlane && n > 0) { const [a, b] = [right[n - 1], right[n]], u = a[1] / (a[1] - b[1]); right = [[a[0] + (b[0] - a[0]) * u, 0], ...right.slice(n)]; }
+    list.push(...both({ left: fr.map(f => f.P), right }));
   }
   for (const c of flank.cross) {
     const { P, N, T } = frame(c.s), a = [P[0] - thickness / 2 * T[0], P[1] - thickness / 2 * T[1]], b = [P[0] + thickness / 2 * T[0], P[1] + thickness / 2 * T[1]];

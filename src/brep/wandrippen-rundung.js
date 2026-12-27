@@ -28,6 +28,7 @@ const MIN_DEPTH = 0.5;
 /** Tiefe, bis zu der jeder Auslauf unter die Fläche geht [mm]. */
 const TAIL_DEPTH = 0.3;
 const RIGHT = Math.PI / 2, E = 1e-4;
+const bisect = (f, lo, hi, n = 100) => { const s = f(lo) < 0; for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; (f(m) < 0) === s ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
 /** Durchgehende Rippe: Länge der Schräge an einem stumpfen Ende der einen auf der anderen [mm] (schmaler wäre sie in CAD nicht zu verrunden). */
 const STEP_RUN = 1.5;
 /** Stück der Oberseite neben der Kreuzung mit der Bauhöhe mindestens so lang bzw. hoch [mm] (wie zwischen zwei Knicklinien, wandrippen-rampen.js). */
@@ -309,14 +310,70 @@ function wallSections(map, hd, from) {
 
 /**
  * Seitenrippe, die eine Längsrippe kreuzt (c.meets, flankGeometry): Außenseite c.top statt gleicher Höhe über der Wand, bis |y| = reach, bis kurz vor
- * den Rand der Rundung (höchstens zwei Rippendicken) weich zurück; in Rampen anteilig. Geteilt, wo das Ausblenden beginnt und endet.
+ * den Rand der Rundung (höchstens zwei Rippendicken) weich zurück; in Rampen anteilig. Geteilt, wo das Ausblenden beginnt und endet. Reicht der
+ * Platz dort nicht oder steht eine Längsrippe selbst auf der Rundung: levelRound.
+ * @param all  { low, wall, back } Abschnitte unten auf der Rundung, an der Seitenwand, oben auf der Rundung
  */
-function matchSections(secs, c, map, F, what) {
-  if (!c.meets) return secs;
-  const { t, Hs } = F, fade = fadeOut(c, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)), t);
-  if (!fade) throw new Error(`${what}: Längsrippe zu nah an der Rundung (nicht abgedeckt)`);
-  const up = p => (p[0] - c.P[0]) * c.N[0] + (p[2] - c.P[1]) * c.N[1];
-  return fadeSections(secs, fade, (y, vq) => c.top(vq) - up(map.wall(y, vq).P) - Hs, Hs);
+function matchSections(all, c, map, F, what) {
+  const { low, wall, back } = all;
+  if (!c.meets) return { secs: [...low, ...wall, ...back] };
+  const { t, Hs } = F, up = p => (p[0] - c.P[0]) * c.N[0] + (p[2] - c.P[1]) * c.N[1];
+  const fade = c.levels.length === 1 && c.levels[0].lo === 0 ? fadeOut(c, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)), t) : null;
+  if (fade) return { secs: [...low, ...fadeSections(wall, fade, (y, vq) => c.top(vq) - up(map.wall(y, vq).P) - Hs, Hs), ...back] };
+  return levelRound(all, c, map, F, what, up);
+}
+
+/** Bis zu diesem Winkel auf der Rundung (von der Seitenwand) darf eine Seitenrippe an eine Längsrippe angeglichen sein: darüber liegt ihre Oberkante mehr zum Deckel als zur Seite. */
+const LEVEL_MAX = Math.PI / 4;
+
+/**
+ * Angleichen über den Rand der Rundung hinweg. Lage s auf der Außenseite: Höhe ihrer Oberkante über der Mitte (an der Wand y, auf der Rundung
+ * cu + (r + Hs) · sin θ; an der Wand auf cu der Rippenmitte bezogen, damit beide am Rand übereinstimmen). In den Bereichen c.levels liegt die
+ * Außenseite auf der der Längsrippe, dazwischen und dahinter (höchstens zwei Rippendicken) geht sie weich über.
+ * @returns {{ secs, tops: [(w, vq) → Punkt der Oberseite] }}  tops: Teilung der Oberseite für den Bau. In einem Bereich ist sie eine Fläche über die
+ *   Höhe, ohne Naht am Rand der Rundung – die lag je nach Horn beliebig nah an der Kante der Längsrippe (0,04 und 0,01 mm, gemessen 2026-12-27)
+ */
+function levelRound({ low, wall, back }, c, map, F, what, up) {
+  const { t, Hs } = F, c0 = map.cu(0), R = map.r + Hs, L = c.levels, end = c0 + R * Math.sin(LEVEL_MAX), hi = L.at(-1).hi;
+  const soft = x => { const u = Math.min(1, Math.max(0, x)); return u * u * u * (u * (6 * u - 15) + 10); };
+  // Übergänge [von, bis]: vor dem ersten Bereich (0 → 1), zwischen zweien, hinter dem letzten (1 → 0)
+  const steps = [...(L[0].lo > 0 ? [[Math.max(0, L[0].lo - 2 * t), L[0].lo]] : []), ...L.slice(1).map((l, i) => [L[i].hi, l.lo]), [hi, Math.min(hi + 2 * t, end)]];
+  if (steps.some(([a, b]) => b - a < t / 2)) throw new Error(`${what}: zwischen Längsrippen oder zum Deckel hin kein Platz zum Angleichen (nicht abgedeckt)`);
+  const first = L[0].lo > 0 ? 1 : 0;
+  // Anteil je Bereich an der Lage s
+  const parts = s => L.map((l, i) => { const a = steps[i + first - 1], b = steps[i + first]; return (a ? soft((s - a[0]) / (a[1] - a[0])) : 1) * (1 - soft((s - b[0]) / (b[1] - b[0]))); });
+  // Höhe h über dem Fuß q, so weit angehoben bzw. gesenkt, dass die Oberkante in den Bereichen auf der Längsrippe liegt
+  const lift = (h, s, q, vq) => {
+    const cos = q.N[0] * c.N[0] + q.N[2] * c.N[1];
+    let sum = 0; parts(s).forEach((k, i) => { if (k > 0) sum += k * ((L[i].top(vq) - up(q.P)) / cos - Hs); });
+    return h * (1 + sum / Hs);
+  };
+  const cuts = steps.flat().filter(s => s > 0);
+  const flat = wall.flatMap(sc => {
+    const g = vq => map.cu(vq) / c0, a = sc.y(0, 0), b = sc.y(1, 0), hy = (y, vq) => lift(sc.hy(y, vq), Math.abs(y) / g(vq), map.wall(y, vq), vq);
+    const k = [vq => sc.y(0, vq), ...[...cuts.map(s => -s).reverse(), ...cuts].filter(y => y > a + 0.3 && y < b - 0.3).map(y => vq => y * g(vq)), vq => sc.y(1, vq)];
+    return k.slice(1).map((to, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (to(vq) - p) * w; }, hy }));
+  });
+  const round = sc => {
+    const sOf = w => c0 + R * Math.sin(sc.at(w).v * RIGHT), s0 = sOf(0), s1 = sOf(1), ws = [0];
+    for (const s of cuts.filter(s => s > Math.min(s0, s1) + 0.3 && s < Math.max(s0, s1) - 0.3).sort((x, y) => s1 > s0 ? x - y : y - x)) ws.push(bisect(w => sOf(w) - s, 0, 1));
+    ws.push(1);
+    const out = ws.slice(1).map((b, i) => ({ ...sc, at: (w, vq = 0) => { const q = sc.at(ws[i] + (b - ws[i]) * w); return { v: q.v, h: lift(q.h, c0 + R * Math.sin(q.v * RIGHT), map.at(q.v, vq), vq) }; } }));
+    return sc.back ? out.reverse() : out;
+  };
+  const secs = [...low.flatMap(round), ...flat, ...back.flatMap(round)], tops = [];
+  const topOf = (sc, w, vq) => { const f = footAt(map, sc, w, vq); return f.P.map((v, k) => v + f.h * f.N[k]); }, half = t / 2;
+  // liegt der Abschnitt ganz in einem Bereich auf der Außenseite der Längsrippe? (nicht in einer Rampe, dort anteilig)
+  const zoneOf = sc => L.find(l => [0, 0.5, 1].every(w => [-half, 0, half].every(vq => Math.abs(up(topOf(sc, w, vq)) - l.top(vq)) < 1e-7)));
+  for (let i = 0; i < secs.length; i++) {
+    const l = zoneOf(secs[i]); let n = i;
+    if (!l) { const sc = secs[i]; tops.push((w, vq) => topOf(sc, w, vq)); continue; }
+    while (n + 1 < secs.length && zoneOf(secs[n + 1]) === l) n++;
+    const a = secs[i], b = secs[n];
+    tops.push((w, vq) => { const y0 = topOf(a, 0, vq)[1], y1 = topOf(b, 1, vq)[1], h = l.top(vq); return [c.P[0] + vq * c.T[0] + h * c.N[0], y0 + (y1 - y0) * w, c.P[1] + vq * c.T[1] + h * c.N[1]]; });
+    i = n;
+  }
+  return { secs, tops };
 }
 
 /**
@@ -327,6 +384,8 @@ function matchSections(secs, c, map, F, what) {
  * @returns {{ secs, meet: { c, faces (Seitenflächen: Fuß P, Richtung N im Grundriss), level (an der Längsrippe angeglichen) } }}
  */
 function meetSections(secs, c, map, F, flat, tilt) {
+  // gekippt auf der Rundung stehen die Seiten der Querrippe weder eben noch senkrecht: Angleichen dort nicht gebaut, ohne blieb ein Zwickel von 0,0001 mm
+  if (tilt && F.long.some(L => Math.abs(L.yc(c.tau)) + F.t / 2 > map.cu(0))) throw new Error("Gekippte Rippe über die Kante an einer Längsrippe auf der Rundung (nicht abgedeckt)");
   const { t, Hs } = F, face = vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }, faces = [face(-t / 2), face(t / 2)], m = tilt ? F.meetAt(c, face) : null;
   const fade = m && fadeOut(m, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)) - flat, t);
   return fade ? { secs: fadeSections(secs, fade, (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
@@ -386,8 +445,8 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
     const map = cornerMap(R, { plan: (t, vq) => [c.P[0] - t * c.N[0] + vq * c.T[0], c.P[1] - t * c.N[1] + vq * c.T[1]], out: G.tilt ? null : () => c.N, tEnd: 0, scale: 10, half, what });
     const depth = depthOf(F.e, map, what), hd = sideHeights(w.flank, map, F.bosses.filter(b => b.cross === c.id), what), rc = w.flank.ramps?.cross ?? { start: 0, end: 0 }, o = i => ({ rv: map.r, H: w.flank.height, flush: rc.flush, depth, ramp: { length: (i ? rc.end : rc.start) || 0, shape: rc.shape } });
     const corner = i => sideSections(hd[i], o(i));
-    const secs = [...corner(0).map(sc => ({ ...sc, low: true })), ...matchSections(wallSections(map, hd, null), c, map, F, what), ...corner(1).reverse().map(sc => ({ ...sc, back: true }))];
-    own.push({ c, rough: map.rough, depth, secs, half, foot: (sc, x, vq) => footAt(map, sc, x, vq) });
+    const { secs, tops } = matchSections({ low: corner(0).map(sc => ({ ...sc, low: true })), wall: wallSections(map, hd, null), back: corner(1).reverse().map(sc => ({ ...sc, back: true })) }, c, map, F, what);
+    own.push({ c, rough: map.rough, depth, secs, tops, half, foot: (sc, x, vq) => footAt(map, sc, x, vq) });
   }
   return { own, skip, joined };
 }
@@ -395,7 +454,7 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
 /** Fußpunkt, Richtung und Höhe einer Seitenrippe an der Stelle w des Abschnitts (low: unterhalb der Achse gespiegelt). */
 function footAt(map, sc, w, vq) {
   if (sc.y) { const y = sc.y(w, vq), q = map.wall(y, vq); return { P: q.P, N: q.N, h: sc.hy(y, vq) }; }
-  const { v, h } = sc.at(sc.back ? 1 - w : w), q = map.at(v, vq);
+  const { v, h } = sc.at(sc.back ? 1 - w : w, vq), q = map.at(v, vq);
   return sc.low ? { P: [q.P[0], -q.P[1], q.P[2]], N: [q.N[0], -q.N[1], q.N[2]], h } : { P: q.P, N: q.N, h };
 }
 

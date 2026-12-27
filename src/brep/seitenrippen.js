@@ -9,7 +9,9 @@
  * - Längsrippe (Anteil f): Band hochkant auf der Wand, Mitte yc = f·Y(τ), Dicke t in der Höhe, von e in der Wand bis Hs außen; jede Zeile
  *   waagerecht entlang N. Vier Flächen (unten, außen, oben, innen) als angepasste Flächen F(τ, v) mit den Parametern der Formel (fitPatches,
  *   EPS_FORM), geteilt an den Stückgrenzen der Wand und den Knicken von Y (Höhenlinien der Außenseite, shellPlan.w.aussen); Stirnflächen eben
- *   entlang N (am Mund bündig mit der Stirn der Seitenwand).
+ *   entlang N (am Mund bündig mit der Stirn der Seitenwand). Am Throat endet sie ohne Flansch in der Throat-Ebene z = 0 (Entscheidung des Nutzers
+ *   2026-12-27, wie die Deckelrippen): entlang N stand sie außen bis 3,7 mm davor. Sie läuft vor die Ebene weiter und wird dort abgeschnitten (L.front).
+ *   Am runden Throat steht das Band teils auf der Rundung: es rückt mit der Wand in seiner Mitte zurück (L.back), innen und außen gleich viel.
  * - Querrippe: senkrechte Platte quer zur Wand (Ebene aus N und der Senkrechten) an der Stelle τc, Dicke t entlang T. Profil in der Ebene:
  *   von e in der Wand bis Hs außen, Höhe ±yTop, die äußere Ecke oben und unten als Kreisbogen mit Ro = min(Eckradius, Hs) um
  *   (Hs − Ro, ±(Y − Ro)) (wie das Netz bei scharfer Kante: dort ist der Rückzug der Wand re = 0). Profil exakt (Strecken, Kreisbögen),
@@ -24,7 +26,8 @@
  * - Verbinden mit den Deckelrippen: die Deckelrippe läuft als Ring über die Kante und ersetzt die Querrippe (wandrippen-rundung.js, ring).
  * - Faltung über hohler Wand (ρ < Hs, Standardhorn am Ende der Traktrix): die Rippe ist die Vereinigung ihrer Zeilen, außen mit einer
  *   Kante am Selbstschnitt X der Parallele (Entscheidung des Nutzers 2026-12-17); dazwischen laufen die Zeilen als Fächer nach X, ein Körper.
- *   Höhe dort konstant, davor und danach an f·Y angeglichen (L.yc): der Fächer ist ein Prisma über seinem Grundriss (2026-12-20).
+ *   Höhe bis zur Teilung der Wand dort konstant, dahinter wieder f·Y (L.yc): der Fächer ist ein Prisma über seinem Grundriss (2026-12-20),
+ *   die Rippe knickt nur einmal, an der Stelle der Wand (2026-12-27).
  * Nicht abgedeckt (flankRibsCovered): Kopf- und Kehlradien, Zylinder niedriger als die Rippen; Rampe, Zylinder oder Rippenende über einer
  * Faltung bzw. ihrem Angleichbereich.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z).
@@ -41,6 +44,8 @@ const EMBED_MAX = 3, EMBED_FRACTION = 0.4;   // wie wall-ribs.js
 // Längsrippen stecken tiefer in der Wand als alle Querrippen (die höchstens e tief). Gleich tief lagen beide Unterseiten an der Kreuzung aufeinander,
 // je für sich angenähert: auf gekrümmter Wand fand OpenCascade den Schnitt je nach Lage nicht und verlor Stücke (2026-12-26). Höchstens 0,6 der Wand
 const LONG_EMBED = 1.5;
+// Rampe der Längsrippe auf der Rundung: so weit hinter ihrem Anfang kommt sie aus der Wand [mm]
+const FOOT_GAP = 0.3;
 
 const bisect = (f, lo, hi, n = 100) => { const s = f(lo) < 0; for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; (f(m) < 0) === s ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
 
@@ -95,8 +100,21 @@ export function flankGeometry(d, through = []) {
 
   const long = !fl.long ? [] : fl.long.fractions.map(f => {
     const a = tauAtS(fl.long.from), b = tauAtS(fl.long.to);
-    return { f, a, b, cuts: cutsIn(a, b) };
+    // tau0: ab dem Rand der Kontur auch vor der Throat-Ebene (τ = 0: Innenwand in der Ebene, die Wand außen schon ganz davor)
+    const tau0 = a === sp.tauQ0 ? 0 : a;
+    return { f, a, b, tau0, cuts: cutsIn(tau0, b) };
   });
+  // Runder Throat: über der ebenen Seite weicht die Wand in der Rundung zurück. Die Rippe folgt ihr (Entscheidung des Nutzers 2026-12-27, wie die
+  // Ansicht): jede Zeile bleibt waagerecht, ihre Höhe zählt von der Wand in ihrer Mitte
+  const mo = d.morph?.r > 0 ? sp.mo : null;
+  for (const L of long) {
+    L.back = tau => retreat(mo, frame, tau, Math.abs(L.f) * Y(tau));
+    // wo die Mitte die Rundung verlässt, springt die Krümmung der Außenseite: Flächengrenze
+    L.onset = [];
+    if (!mo || !(L.tau0 < mo.tauL)) continue;
+    const n = 400, on = tau => L.back(tau) < 0 ? -1 : 1, xs = Array.from({ length: n + 1 }, (_, i) => L.tau0 + (Math.min(L.b, mo.tauL) - L.tau0) * i / n);
+    for (let i = 0; i < n; i++) if (on(xs[i]) !== on(xs[i + 1])) L.onset.push(bisect(on, xs[i], xs[i + 1]));
+  }
   // Band unter dem Deckel (das Netz klemmt yc auf ±(Y − t/2 − END_GAP); hier nicht nachgebaut: liegt es dort, ist der Fall nicht abgedeckt)
   for (const L of long) for (let i = 0; i <= 200; i++) {
     const tau = L.a + (L.b - L.a) * i / 200, Yv = Y(tau);
@@ -158,7 +176,23 @@ export function flankGeometry(d, through = []) {
     const sa = arcOf(L.a), sb = arcOf(L.b);
     const cuts = bosses.filter(b => b.long === i).map(b => [arcOf(b.tau) - b.rc, arcOf(b.tau) + b.rc]).sort((x, y) => x[0] - y[0]);
     const rr = shorten(r, sa, sb, cuts);
-    L.ramp = { ...rr, sa, sb };
+    // Läuft die Rampe auf der Rundung aus, steht die Wand unter ihr quer zur Rippe schräg und gekrümmt. Ihr Fuß folgt dort der Wand (foot: Versatz
+    // der Oberseite je Querlage dy), am Throat deren Rand in der Ebene; mit der Höhe dreht sie sich in die Zeile entlang N. Sie beginnt etwas
+    // unter der Wand und läuft durch sie hindurch, über die ganze Breite FOOT_GAP hinter dem Anfang. Genau auf der Wand lägen zwei für sich
+    // angenäherte Kurven aufeinander: das Vereinen gab Kanten von 0,001 mm oder verlor das Horn (gemessen 2026-12-27; auf der ebenen Seite ist
+    // der Rand eine Strecke). Vorher war die ganze Rampe abgesenkt: bei fünf Rippen kam sie in der Mitte erst 1,7 mm hinter dem Throat heraus
+    const foot = (sEnd, dir, Lr, atThroat) => {
+      if (!mo || !(Lr > 0) || rampShape(rr.shape, 0, Lr, Hs) > 1e-9) return null;
+      // ein Kreisbogen länger als die Rippe hoch ist, erreicht die Wand erst hinter dem Anfang (x > 0)
+      const c = rampCurve(rr.shape, Lr, Hs), x0 = c.x(c.u0), u = c.u0 + (c.u1 - c.u0) * 1e-4, deep = FOOT_GAP * Math.min(1, (c.h(u) - c.h(c.u0)) / (c.x(u) - x0));
+      const plane = atThroat && x0 === 0, tau = tauAtArc(sEnd + dir * x0), { P, N } = frame(tau), yc = Math.abs(L.f) * Y(tau), sg = L.f < 0 ? -1 : 1, b0 = L.back(tau);
+      if (!(retreat(mo, frame, tau, yc + t / 2) < 0)) return null;
+      return dy => {
+        const y = yc + sg * dy, b = plane ? 0 : retreat(mo, frame, tau, y), Q = plane ? throatEdge(mo, y) : [P[0] + b * N[0], P[1] + b * N[1]];
+        return [Q[0] - P[0] - (b0 + deep) * N[0], Q[1] - P[1] - (b0 + deep) * N[1]];
+      };
+    };
+    L.ramp = { ...rr, sa, sb, foot: [foot(sa, 1, rr.start, zShell === 0 && L.a === sp.tauQ0), foot(sb, -1, rr.end, false)] };
     L.hOf = tau => { const sv = arcOf(tau); return Hs * Math.max(0, Math.min(rampShape(rr.shape, sv - sa, rr.start, Hs), rampShape(rr.shape, sb - sv, rr.end, Hs))); };
   }
   for (const c of cross) {
@@ -177,13 +211,35 @@ export function flankGeometry(d, through = []) {
   // in der Höhe mit dem Band ihrer Stelle. Verworfen: die Zeilen dazwischen bis ρ kürzen und die faltfreien Stücke vereinen – die gekürzten
   // Zeilen enden auf der Evolute, die jede Zeile berührt; das Nachbarstück trifft streifend, der vereinte Körper war ungültig ──
   const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
+  // Außenkante: ohne Rücksprung (flache Seite) und je Längsrippe
   const O = tau => { const { P, N } = frame(tau); return [P[0] + Hs * N[0], P[1] + Hs * N[1]]; };
+  for (const L of long) L.O = tau => { const { P, N } = frame(tau), h = Hs + L.back(tau); return [P[0] + h * N[0], P[1] + h * N[1]]; };
   const acrossOf = (c, p) => (p[0] - c.P[0]) * c.T[0] + (p[1] - c.P[1]) * c.T[1];
   const real = through.filter(({ c }) => !bosses.some(b => b.cross === c.id));
   const beside = [...cross.filter(c => !c.ring && !real.some(x => x.c.id === c.id)), ...real.map(({ c, faces: [a, b] }) => {
     const N = a.N.map((v, k) => (v + b.N[k]) / 2), l = Math.hypot(...N), sg = (N[1] * c.T[0] - N[0] * c.T[1]) > 0 ? 1 : -1;
     return { id: c.id, P: a.P.map((v, k) => (v + b.P[k]) / 2), T: [sg * N[1] / l, -sg * N[0] / l] };
   })];
+  // Teilung, an der eine Längsrippe die Rundung verlässt (onset): knapp neben der Seitenfläche einer Querrippe oder dem Rand ihres Zylinders bliebe ein
+  // schmaler Streifen (0,002 mm, gemessen 2026-12-27). Sie rückt an die nähere Grenze des Bands [h − t/2, h + t/2], der Rücksprung davor mit – nach
+  // sechs Rippendicken wieder an seiner Stelle; er beginnt quadratisch, die Rippe verschiebt sich nur um Hundertstel
+  for (const L of long) L.onset = (L.onset ?? []).map(o => {
+    for (const c of beside) {
+      const h = bosses.find(b => b.cross === c.id)?.R ?? t / 2, at = tau => acrossOf(c, L.O(tau)), v = Math.abs(at(o)), sg = at(o) < 0 ? -1 : 1;
+      if (v <= h - t / 2 || v >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(o).P[k] - c.P[k])) > 4 * Hs) continue;
+      const raw = L.back, goal = sg * (v < h ? h - t / 2 : h + t / 2), perMm = 1e-3 / Math.hypot(...[0, 1].map(k => frame(o + 1e-3).P[k] - frame(o).P[k]));
+      const to = bisect(tau => at(tau) - goal, o - 2 * t * perMm, o + 2 * t * perMm), side = raw(o - 1e-3) < 0 ? -1 : 1, W = 6 * t * perMm;
+      L.back = tau => {
+        const x = (tau - to) * side;
+        if (x >= W) return raw(tau);
+        if (x <= 0) return 0;
+        const u = 1 - x / W;
+        return raw(tau + (o - to) * u * u * u * (u * (6 * u - 15) + 10));
+      };
+      return to;
+    }
+    return o;
+  });
   for (const L of long) {
     L.folds = [];
     const bounds = [L.a, ...Array.from({ length: sp.K - 1 }, (_, k) => k + 1).filter(k => k > L.a && k < L.b), L.b];
@@ -199,7 +255,17 @@ export function flankGeometry(d, through = []) {
       }
       if (start !== null) L.folds.push({ tc: start, te: p1 });
     }
+    // Rücksprung auf der Rundung: über der Faltung konstant (back), sonst zöge er die Schleife auseinander (bis 0,03 mm lang, gemessen 2026-12-27) –
+    // sie liefe in sich zurück, ohne sich zu schneiden. Mit kleinerer Außenhöhe beginnt die Faltung später oder entfällt
+    const rawBack = L.back;
+    L.folds = L.folds.map(F => {
+      const back = rawBack((F.tc + F.te) / 2), g = tau => rho(tau) - Hs - back;
+      if (back === 0) return { ...F, back };
+      const n = 400, xs = Array.from({ length: n + 1 }, (_, i) => F.tc + (F.te - F.tc) * Math.min(1 - 1e-12, i / n)), i0 = xs.findIndex(x => g(x) < 0), i1 = xs.findLastIndex(x => g(x) < 0);
+      return i0 < 0 ? null : { tc: i0 ? bisect(g, xs[i0 - 1], xs[i0]) : F.tc, te: i1 < n ? bisect(g, xs[i1], xs[i1 + 1]) : F.te, back };
+    }).filter(Boolean);
     for (const F of L.folds) {
+      const O = tau => { const { P, N } = frame(tau), h = Hs + F.back; return [P[0] + h * N[0], P[1] + h * N[1]]; };
       if (F.tc <= L.a + 1e-12 || F.te >= L.b - 1e-12) throw new Error("Seitenrippen: Längsrippe endet über einer Faltung (nicht abgedeckt)");
       if (L.ramp) {
         const r0 = L.ramp.start > 0 ? tauAtArc(L.ramp.sa + L.ramp.start) : L.a, r1 = L.ramp.end > 0 ? tauAtArc(L.ramp.sb - L.ramp.end) : L.b;
@@ -225,51 +291,72 @@ export function flankGeometry(d, through = []) {
         if (Math.abs(s1) + Math.abs(s2) < 1e-15) break;
       }
       if (!(t1 > L.a && t1 < F.tc && t2 > F.te && t2 < L.b)) throw new Error("Seitenrippen: Selbstschnitt der Faltung außerhalb der Rippe");
-      // Höhe über der Faltung (Grundriss-Prisma, 2026-12-20): auf [a1, b1] konstant Ym = Mittel aus Y(t1) und Y(t2), davor ab a0 und danach
-      // bis b0 linear an Y angeglichen. Dann ist die Rippe dort ein senkrechtes Prisma über ihrem Grundriss, oben und unten je eine ebene
-      // Fläche; ohne liefen im Fächer Ober- und Unterseite in X zusammen, und das Vereinen mit dem Horn verlor die Rippe oder das ganze Horn.
-      // a1, a0 und b1, b0 liegen entlang der Außenkante eine bzw. zwei Rippendicken von X (2026-12-26): endete die ebene Fläche am Fächer,
-      // blieb neben der Grenze der Wand (te) eine Kante von 0,028 mm, und die Außenfläche davor war 0,14 mm lang.
+      // Höhe über der Faltung: von a1 bis zur Linie ℓ konstant Yx = Y(a1), Ober- und Unterseite sind dort je eine ebene Fläche (im Fächer liefen
+      // sie sonst in X zusammen, das Vereinen verlor die Rippe oder das ganze Horn, 2026-12-20). ℓ läuft im Grundriss von X durch die Teilung der
+      // Wand (te) bis zur Einbettung; hinter ihr folgt die Rippe wieder f·Y, der Rest (Yx − Y) klingt bis b0 aus. Vor dem Ende der Traktrix ist Y
+      // konstant, dahinter steigt es: die Rippe knickt einmal, dort wo auch die Wand knickt. Bis 2026-12-27 blieb sie auch hinter X eine Rippendicke
+      // waagerecht und holte den Rest auf der nächsten auf: Versatz bis 0,27 mm, Knick 7,3° und zurück auf 3,5° (gemessen am Horn des Nutzers)
       const w = Math.min(t2 - t1, t1 - L.a, L.b - t2);
       if (F.ramp && (t1 - w < F.ramp[0] || t2 + w > F.ramp[1])) throw new Error("Seitenrippen: Rampe über einer Faltung (nicht abgedeckt)");
       const at0 = L.folds.indexOf(F), prevF = L.folds[at0 - 1], nextF = L.folds[at0 + 1], [r0, r1] = F.ramp ?? [L.a, L.b];
-      // Stellen im Abstand t und 2t von X entlang der Außenkante; reicht der Platz nicht (Ende, Rampe, nächste Faltung): je zur Hälfte
-      const away = (from, lim) => {
-        const n = 4000, out = []; let q = O(from), len = 0;
-        for (let i = 1; i <= n && out.length < 2; i++) { const tau = from + (lim - from) * i / n, p = O(tau); len += Math.hypot(p[0] - q[0], p[1] - q[1]); q = p; if (len >= t * (out.length + 1)) out.push(tau); }
-        return out.length === 2 ? out : [(from + lim) / 2, lim];
+      // Stelle im Abstand dist entlang der Außenkante; reicht der Platz nicht (Ende, Rampe, nächste Faltung): die halbe Strecke
+      const away = (from, lim, dist) => {
+        const n = 4000; let q = O(from), len = 0;
+        for (let i = 1; i <= n; i++) { const tau = from + (lim - from) * i / n, p = O(tau); len += Math.hypot(p[0] - q[0], p[1] - q[1]); q = p; if (len >= dist) return tau; }
+        return (from + lim) / 2;
       };
       // Knapp neben einer Querrippe bzw. ihrem Zylinder (halbe Breite h, bis eine halbe Dicke daneben) bliebe zwischen Seitenfläche und Teilung ein
       // schmaler Streifen: die Teilung weiter von X weg, bis in die Mitte der Querrippe oder eine Dicke neben die Seitenfläche
       // (durchgehende an ihrer wirklichen Lage: through; mit Zylinder zählt dessen Rand, und der steht auf c.P)
-      const clear = (from, lim) => {
-        const dir = Math.sign(lim - from), at = away(from, lim);
-        for (const i of [0, 1]) for (const c of beside) {
-          const tau = at[i];
-          const v = acrossOf(c, O(tau)) * dir, h = bosses.find(b => b.cross === c.id)?.R ?? t / 2;
-          if (Math.abs(v) <= h - t / 4 || Math.abs(v) >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) > 4 * Hs) continue;
-          let x = tau; const goal = v < 0 ? 0 : h + t;
+      const clear = (from, lim, dist) => {
+        const dir = Math.sign(lim - from);
+        let at = away(from, lim, dist);
+        for (const c of beside) {
+          const v = acrossOf(c, O(at)) * dir, h = bosses.find(b => b.cross === c.id)?.R ?? t / 2;
+          if (Math.abs(v) <= h - t / 4 || Math.abs(v) >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(at).P[k] - c.P[k])) > 4 * Hs) continue;
+          let x = at; const goal = v < 0 ? 0 : h + t;
           while ((lim - x) * dir > 0 && acrossOf(c, O(x)) * dir < goal) x += dir * 1e-4;
-          if ((lim - x) * dir <= 0) continue;
-          at[i] = x;
-          if (!i) at[1] = away(x, lim)[0];   // die zweite Teilung wandert mit
+          if ((lim - x) * dir > 0) at = x;
         }
         return at;
       };
-      const [a1, a0] = clear(t1, prevF ? Math.max(r0, (prevF.te + F.tc) / 2) : r0), [b1, b0] = clear(t2, nextF ? Math.min(r1, (F.te + nextF.tc) / 2) : r1);
+      // der Rücksprung auf der Rundung (back) gleicht sich davor zwischen a0 und a1 an, auf der ebenen Seite entfällt das (a0 = a1)
+      const lim0 = prevF ? Math.max(r0, (prevF.te + F.tc) / 2) : r0, a1 = clear(t1, lim0, 2 * t), a0 = Math.abs(rawBack(a1) - F.back) > 1e-12 ? clear(a1, lim0, 2 * t) : a1;
+      const b0 = clear(t2, nextF ? Math.min(r1, (F.te + nextF.tc) / 2) : r1, 6 * t);
+      // low(dy): Ende von ℓ in der Einbettung, für Ober- und Unterseite je ihre Linie: auf der Rundung liegt die Teilung der Wand nicht senkrecht
+      // übereinander (fünf Rippen: oben 0,04 mm daneben)
+      const X = O(t1), Yx = Y(a1), low = dy => {
+        const W = seamAt(mo, frame, F.te, Math.abs(L.f) * Yx + (L.f < 0 ? -dy : dy)), l = Math.hypot(W[0] - X[0], W[1] - X[1]);
+        return [0, 1].map(k => W[k] + LONG_EMBED * e * (W[k] - X[k]) / l);
+      };
       delete F.ramp;
-      Object.assign(F, { t1, t2, a0, a1, b1, b0, X: O(t1), w, Ya: Y(a1), Yb: Y(b1), Ym: (Y(t1) + Y(t2)) / 2 });
+      // rest(τ): Anteil des Rests hinter ℓ, von 1 bei t2 weich auf 0 bei b0
+      const rest = tau => { const x = Math.min(1, Math.max(0, (b0 - tau) / (b0 - t2))); return x * x * (3 - 2 * x); };
+      Object.assign(F, { t1, t2, a0, a1, b0, X, low, w, Yx, rest });
     }
     L.folds.forEach((F, i) => { if (i && F.t1 - F.w < L.folds[i - 1].t2 + L.folds[i - 1].w) throw new Error("Seitenrippen: zwei Faltungen dicht hintereinander (nicht abgedeckt)"); });
     L.yc = tau => {
       for (const F of L.folds) {
-        if (tau >= F.a1 && tau <= F.b1) return L.f * F.Ym;
-        if (tau > F.a0 && tau < F.a1) return L.f * (Y(tau) + (F.Ym - F.Ya) * (tau - F.a0) / (F.a1 - F.a0));
-        if (tau > F.b1 && tau < F.b0) return L.f * (Y(tau) + (F.Ym - F.Yb) * (F.b0 - tau) / (F.b0 - F.b1));
+        if (tau >= F.a1 && tau <= F.t2) return L.f * F.Yx;
+        if (tau > F.t2 && tau < F.b0) return L.f * (Y(tau) + (F.Yx - Y(F.t2)) * F.rest(tau));
       }
       return L.f * Y(tau);
     };
+    if (L.folds.some(F => F.back < 0 || rawBack(F.a0) < 0)) L.back = tau => {
+      for (const F of L.folds) {
+        if (tau >= F.a1 && tau <= F.t2) return F.back;
+        if (tau > F.a0 && tau < F.a1) return rawBack(tau) + (F.back - rawBack(F.a1)) * (tau - F.a0) / (F.a1 - F.a0);
+        if (tau > F.t2 && tau < F.b0) return rawBack(tau) + (F.back - rawBack(F.t2)) * F.rest(tau);
+      }
+      return rawBack(tau);
+    };
+    L.cuts = [...L.cuts, ...L.onset.filter(x => !L.folds.some(F => x > F.a1 && x < F.b0))].sort((x, y) => x - y);
   }
+  // Punkt der Außenseite: Stelle τ, Höhe h über der Wand, Querlage dy; foot: Fuß der Rampe (L.ramp.foot)
+  for (const L of long) L.topAt = (tau, h, dy, foot) => {
+    const { P, N } = frame(tau), lam = h + L.back(tau), D = foot?.(dy) ?? [0, 0], k = 1 - h / Hs;
+    return [P[0] + lam * N[0] + k * D[0], L.yc(tau) + dy, P[1] + lam * N[1] + k * D[1]];
+  };
   for (const b of bosses) for (const F of long[b.long].folds) if (b.tau > F.t1 - F.w && b.tau < F.t2 + F.w) throw new Error("Seitenrippen: Zylinder über einer Faltung (nicht abgedeckt)");
   for (const b of bosses) b.yc = long[b.long].yc(b.tau);   // neben einer Faltung auf der angeglichenen Mitte der Rippe
   // Außenseite einer Querrippe auf der Rundung, die eine Längsrippe ohne Zylinder kreuzt (meets): die Längsrippe folgt der Wand, die Querrippe
@@ -305,27 +392,82 @@ export function flankGeometry(d, through = []) {
     // die Längsrippen laufen ganz durch, ohne Rampe an der Kreuzung; sonst bleibt es bei gleicher Höhe über der Wand
     c.meets = long.length > 0 && !c.ring && !bosses.some(b => b.cross === c.id) && long.every(L => acrossOf(c, O(L.a)) < -t / 2 && acrossOf(c, O(L.b)) > t / 2);
     if (!c.meets) continue;
-    let ends;
-    try {
-      ends = [-t / 2, t / 2].map(v => {
+    // Außenkante einer Längsrippe an den Seitenflächen der Querrippe, Höhe über Hs
+    const endsOf = ({ O, folds }) => [-t / 2, t / 2].map(v => {
         const g = tau => acrossOf(c, O(tau)) - v;
         let from = c.tau, dir = Math.sign(v);
         // liegt die Schleife einer Faltung dazwischen, hinter ihr beginnen
-        for (const F of long[0].folds) { const right = acrossOf(c, F.X) < v; if (c.tau > F.t1 && c.tau < F.t2 || (right ? c.tau <= F.t1 : c.tau >= F.t2)) { from = right ? F.t2 : F.t1; dir = right ? 1 : -1; } }
+        for (const F of folds) { const right = acrossOf(c, F.X) < v; if (c.tau > F.t1 && c.tau < F.t2 || (right ? c.tau <= F.t1 : c.tau >= F.t2)) { from = right ? F.t2 : F.t1; dir = right ? 1 : -1; } }
         const tau = root(g, from, dir), p = O(tau);
         if (long.some(L => L.hOf(tau) < Hs - 1e-9)) c.meets = false;
         return (p[0] - c.P[0]) * c.N[0] + (p[1] - c.P[1]) * c.N[1] - Hs;
       });
-    } catch { c.meets = false; }   // Querrippe am Ende der Wand
+    // Parabel durch die Höhen an den Seitenflächen und Hs + back in der Mitte
+    const topOf = ([e0, e1], back) => q => { const x = 2 * q / t; return Hs + back + x * ((e1 - e0) + (e1 + e0 - 2 * back) * x) / 2; };
+    let ends;
+    try { ends = endsOf({ O, folds: long.reduce((a, L) => Math.abs(L.f) < Math.abs(a.f) ? L : a).folds }); } catch { c.meets = false; }   // Querrippe am Ende der Wand
     if (!c.meets) continue;
-    c.top = q => { const x = 2 * q / t; return Hs + x * ((ends[1] - ends[0]) + (ends[1] + ends[0]) * x) / 2; };
-    c.reach = Math.max(...long.map(L => Math.abs(L.yc(c.tau)))) + t;   // t/2 über das Band: es steigt über die Dicke der Querrippe
+    c.top = topOf(ends, 0);
+    // Höhenbereiche [lo, hi] über der Mitte, in denen die Querrippe die Außenseite top bekommt: t/2 über das Band der Längsrippe hinaus (es steigt über
+    // die Dicke der Querrippe). Längsrippen auf der ebenen Seite haben dieselbe Außenseite: ein Bereich ab der Mitte; auf der Rundung jede ihre eigene
+    c.levels = [];
+    for (const L of long.filter(L => L.f >= 0).sort((x, y) => x.f - y.f)) {
+      const y = L.yc(c.tau), e = mo ? endsOf(L) : ends, on = e.some((x, i) => Math.abs(x - ends[i]) > 1e-9);
+      if (!on) c.levels = [{ lo: 0, hi: y + t, top: c.top }]; else c.levels.push({ lo: y - t, hi: y + t, top: topOf(e, L.back(c.tau)) });
+    }
+    c.reach = c.levels.at(-1).hi;
     // neben der Rundung (gerades Profil): Mittelstück voller Höhe zwischen Rampen und Eckbögen; ohne Platz zum Ausblenden bleibt es gerade
     const top = Math.min(c.yTop, c.Ro > 0 ? c.cy : Infinity);
     c.mid = [Math.max(-top, -c.yTop + (c.ramp?.start ?? 0)), Math.min(top, c.yTop - (c.ramp?.end ?? 0))];
     c.fade = fadeOut(c, Math.min(-c.mid[0], c.mid[1]), t);
   }
+  // Ende in der Throat-Ebene (ohne Flansch): ragt die Außenseite davor, wird die Rippe dort abgeschnitten. Davor läuft sie in voller Höhe weiter; eine Rampe,
+  // die steil beginnt und deren Außenkante deshalb zuerst vor der Ebene liegt, beginnt an ihrer vordersten Stelle (u: Parameter) mit einer Zeile ganz
+  // vor der Ebene – was so dazukommt, liegt auch davor
+  for (const L of long) {
+    L.front = null;
+    if (zShell > 0) continue;
+    const zAt = (tau, h) => { const { P, N } = frame(tau); return P[1] + (h + L.back(tau)) * N[1]; };
+    if (!(L.ramp?.start > 0)) { if (zAt(L.a, Hs) < 0) L.front = { tau: L.a, h: Hs, ahead: L.tau0 < L.a }; continue; }
+    const cs = rampCurve(L.ramp.shape, L.ramp.start, Hs), n = 2000, rows = Array.from({ length: n + 1 }, (_, i) => { const u = cs.u0 + (cs.u1 - cs.u0) * i / n, tau = tauAtArc(L.ramp.sa + cs.x(u)); return { u, tau, z: zAt(tau, cs.h(u)) }; });
+    const low = rows.reduce((p, q) => q.z < p.z ? q : p);
+    // vorn am Fuß der Rampe (Höhe 0, in der Ebene): nichts davor; vorn erst am Ende der Rampe: sie liegt ganz davor, die Rippe endet stumpf (full)
+    if (low.z < 0 && !(low === rows[0] && cs.h(cs.u0) <= 0)) L.front = { ...low, ahead: L.tau0 < L.a && rows[1].z < 0, full: low === rows[n] };
+  }
   return { sp, Hs, t, e, frame, Y, long, cross, bosses, meetAt, arcOf, tauAtArc, knicks, tauOf, rho };
+}
+
+/**
+ * Rücksprung der Außenwand in der Rundung am runden Throat auf der Höhe y ≥ 0 (≤ 0, entlang der Wandnormalen der Stelle τ; 0 auf der ebenen Seite).
+ * Der Punkt auf dieser Höhe: Zeile v der Rundung (morphTurn) mit sin θ = (y − Rand der ebenen Seite) / r, an der Stelle x, deren Punkt auf der Normalen liegt.
+ */
+function retreat(mo, frame, tau, y) {
+  const kMax = mo?.sections.at(-1).k, A = (x, v) => { const k = Math.min(kMax, Math.max(0, Math.floor(x))); return mo.at(k, x - k, v); };
+  if (!mo || tau >= mo.tauL || y <= A(tau, 0)[1]) return 0;
+  const { P, N, T } = frame(tau);
+  const on = x => { const lo = A(x, 0)[1], hi = A(x, 1)[1]; return A(x, y <= lo ? 0 : Math.asin(Math.min(1, (y - lo) / (hi - lo))) * 2 / Math.PI); };
+  const g = x => { const p = on(x); return (p[0] - P[0]) * T[0] + (p[2] - P[1]) * T[1]; };
+  let a = tau, b = tau + 1e-3, ga = g(a), gb = g(b);
+  for (let i = 0; i < 60 && Math.abs(gb) > 1e-12 && gb !== ga; i++) { const n = b - gb * (b - a) / (gb - ga); a = b; ga = gb; b = n; gb = g(b); }
+  if (!(Math.abs(gb) < 1e-9)) throw new Error("Seitenrippen: Wand in der Rundung nicht gefunden (nicht abgedeckt)");
+  const p = on(b);
+  return Math.min(0, (p[0] - P[0]) * N[0] + (p[2] - P[1]) * N[1]);
+}
+
+/** Punkt der Außenwand an der Teilung τ auf der Höhe y ≥ 0 im Grundriss: auf der Rundung ihre Zeile bei gleichem τ, sonst die Seitenwand. */
+function seamAt(mo, frame, tau, y) {
+  if (!mo || tau >= mo.tauL) return frame(tau).P;
+  const k = Math.min(mo.sections.at(-1).k, Math.floor(tau)), A = v => mo.at(k, tau - k, v), lo = A(0)[1], hi = A(1)[1];
+  if (y <= lo) return frame(tau).P;
+  const p = A(Math.asin(Math.min(1, (y - lo) / (hi - lo))) * 2 / Math.PI);
+  return [p[0], p[2]];
+}
+
+/** Rand der Außenwand in der Throat-Ebene auf der Höhe y ≥ 0 (Rundung, darunter die ebene Seite): [x, 0]. */
+function throatEdge(mo, y) {
+  const kMax = mo.sections.at(-1).k, A = (x, v) => { const k = Math.min(kMax, Math.max(0, Math.floor(x))); return mo.at(k, x - k, v); };
+  const on = x => { const lo = A(x, 0)[1], hi = A(x, 1)[1]; return A(x, y <= lo ? 0 : Math.asin(Math.min(1, (y - lo) / (hi - lo))) * 2 / Math.PI); };
+  return [on(bisect(x => on(x)[2], 0, mo.tauL))[0], 0];
 }
 
 /**
@@ -375,40 +517,58 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
   // an den Knicken der Wand (in der Rampe bei u(x) des Knicks).
   const sections = L => {
     const out = [], split = (u0, u1, inner) => { const b = [u0, ...inner.filter(u => u > u0 + 1e-9 && u < u1 - 1e-9).sort((x, y) => x - y).filter((u, i, a) => !i || u > a[i - 1] + 1e-9), u1]; return b.slice(0, -1).map((x, i) => [x, b[i + 1]]); };
-    // über einer Faltung zwischen τ1 und τ2 der Fächer nach X (fan)
-    const fanOf = (x, y) => L.folds.find(F => x >= F.t1 - 1e-12 && y <= F.t2 + 1e-12), flat = (x, y) => L.folds.some(F => x >= F.a1 - 1e-12 && y <= F.b1 + 1e-12);
+    // über einer Faltung zwischen τ1 und der Teilung der Wand te der Fächer nach X (fan), dahinter geht es ab τ2 weiter: beide enden in der Linie ℓ
+    const fanOf = (x, y) => L.folds.find(F => x >= F.t1 - 1e-12 && y <= F.te + 1e-12), flat = (x, y) => L.folds.some(F => x >= F.a1 - 1e-12 && y <= F.te + 1e-12);
     const R = L.ramp, plain = (t0, t1) => {
-      for (const [x, y] of split(t0, t1, [...L.cuts, ...L.folds.flatMap(F => [F.a0, F.a1, F.t1, F.t2, F.b1, F.b0])])) out.push({ u: [x, y], tau: u => u, h: () => Hs, fan: fanOf(x, y) ?? null, flat: flat(x, y) });
+      const runs = [t0, ...L.folds.flatMap(F => [F.te, F.t2]), t1];
+      for (let i = 0; i < runs.length; i += 2) for (const [x, y] of split(runs[i], runs[i + 1], [...L.cuts, ...L.folds.flatMap(F => [F.a0, F.a1, F.t1, F.b0])])) out.push({ u: [x, y], tau: u => u, h: () => Hs, fan: fanOf(x, y) ?? null, flat: flat(x, y) });
     };
-    if (!R) { plain(L.a, L.b); return out; }
+    const ahead = L.front?.ahead ? L.front : null;
+    if (!R) { plain(ahead ? L.tau0 : L.a, L.b); return out; }
     const knickX = (sv0, dir) => G.knicks.map(k => dir * (G.arcOf(k) - sv0));
-    const cs = R.start > 0 ? rampCurve(R.shape, R.start, Hs) : null, ce = R.end > 0 ? rampCurve(R.shape, R.end, Hs) : null;
-    if (cs) for (const [x, y] of split(cs.u0, cs.u1, knickX(R.sa, 1).filter(v => v > 0 && v < R.start).map(cs.uOfX)))
-      out.push({ u: [x, y], tau: u => G.tauAtArc(R.sa + cs.x(u)), h: cs.h });
-    const t0 = cs ? G.tauAtArc(R.sa + R.start) : L.a, t1 = ce ? G.tauAtArc(R.sb - R.end) : L.b;
+    const cs = R.start > 0 && !ahead?.full ? rampCurve(R.shape, R.start, Hs) : null, ce = R.end > 0 ? rampCurve(R.shape, R.end, Hs) : null;
+    if (cs) for (const [x, y] of split(ahead ? ahead.u : cs.u0, cs.u1, knickX(R.sa, 1).filter(v => v > 0 && v < R.start).map(cs.uOfX)))
+      out.push({ u: [x, y], tau: u => G.tauAtArc(R.sa + cs.x(u)), h: cs.h, foot: R.foot[0],
+        // die erste Zeile liegt ganz vor der Throat-Ebene, innen beginnt sie weiter vorn (keine Naht dort, wo sie die Ebene kreuzte)
+        ...(ahead && x === ahead.u ? { inner: u => G.tauAtArc(R.sa + cs.x(u)) - (ahead.tau - L.tau0) * (y - u) / (y - x) } : {}) });
+    const t0 = cs ? G.tauAtArc(R.sa + R.start) : ahead ? L.tau0 : L.a, t1 = ce ? G.tauAtArc(R.sb - R.end) : L.b;
     if (t1 - t0 > 1e-9) plain(t0, t1);
     if (ce) for (const [x, y] of split(-ce.u1, -ce.u0, knickX(R.sb, -1).filter(v => v > 0 && v < R.end).map(v => -ce.uOfX(v))))
-      out.push({ u: [x, y], tau: u => G.tauAtArc(R.sb - ce.x(-u)), h: u => ce.h(-u) });
+      out.push({ u: [x, y], tau: u => G.tauAtArc(R.sb - ce.x(-u)), h: u => ce.h(-u), foot: R.foot[1] });
     return out;
   };
   for (const L of G.long) {
     const yc = L.yc;
-    const at = (tau, lam, dy) => { const { P, N } = frame(tau); return [P[0] + lam * N[0], yc(tau) + dy, P[1] + lam * N[1]]; };
+    const at = (tau, h, dy) => { const { P, N } = frame(tau), lam = h + L.back(tau); return [P[0] + lam * N[0], yc(tau) + dy, P[1] + lam * N[1]]; };
     const secList = sections(L);
-    // im Fächer: von der Einbettung (−e) geradlinig nach X; außen nur die senkrechte Strecke in X (Fläche 0, entfällt – die Außenflächen
-    // vor und nach der Faltung stoßen in X als Kante, die Seiten des Fächers enden dort)
-    const fanAt = (S, u, v, dy) => { const p = at(S.tau(u), -eL, dy), X = S.fan.X; return [p[0] + v * (X[0] - p[0]), p[1], p[2] + v * (X[1] - p[2])]; };
+    // Einbettung: an einer Faltung auf das Ende der Linie ℓ gezogen (F.low), vor ihr ab τ1, hinter ihr bis b0 ausklingend
+    const inner = (tau, dy, side = 0) => {
+      const p = at(tau, -eL, dy), F = L.folds.find(F => side < 0 ? tau >= F.t1 - 1e-12 && tau <= F.te + 1e-12 : tau >= F.t2 - 1e-12 && tau < F.b0);
+      if (!F) return p;
+      const q = at(side < 0 ? F.te : F.t2, -eL, dy), low = F.low(dy), k = side < 0 ? (tau - F.t1) / (F.te - F.t1) : F.rest(tau);
+      return [p[0] + k * (low[0] - q[0]), p[1], p[2] + k * (low[1] - q[2])];
+    };
+    const mix = (p, q, v) => p.map((x, k) => x + (q[k] - x) * v);
+    const fanAt = (S, u, v, dy) => { const p = inner(S.tau(u), dy, -1); return mix(p, [S.fan.X[0], p[1], S.fan.X[1]], v); };
+    // Außenseite: entlang N in der Höhe h; am Fuß einer Rampe auf der Rundung auf der Wand (S.foot)
+    const topAt = (S, u, dy) => L.topAt(S.tau(u), S.h(u), dy, S.foot);
+    // Seite: geradlinig von innen (v = 0) nach außen; vor der Throat-Ebene liegt die Zeile schräg (S.inner)
+    const sideAt = (S, u, v, dy) => {
+      if (S.fan) return fanAt(S, u, v, dy);
+      if (S.inner) { const tau = S.inner(u) + (S.tau(u) - S.inner(u)) * v, h = S.h(u), p = at(tau, -eL + v * (h + eL), dy), a = at(S.tau(u), h, dy), b = topAt(S, u, dy); return p.map((x, k) => x + v * (b[k] - a[k])); }
+      return mix(inner(S.tau(u), dy), topAt(S, u, dy), v);
+    };
     const pieces = [
-      S => S.fan ? (u, v) => fanAt(S, u, v, -t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), -eL + v * (h + eL), -t / 2); },   // unten, innen → außen
-      S => S.fan ? (u, v) => [S.fan.X[0], yc(S.tau(u)) - t / 2 + v * t, S.fan.X[1]] : (u, v) => at(S.tau(u), S.h(u), -t / 2 + v * t),       // außen, unten → oben
-      S => S.fan ? (u, v) => fanAt(S, u, 1 - v, t / 2) : (u, v) => { const h = S.h(u); return at(S.tau(u), h - v * (h + eL), t / 2); },  // oben, außen → innen
-      S => (u, v) => at(S.tau(u), -eL, t / 2 - v * t),                                                                                    // innen, oben → unten
+      S => (u, v) => sideAt(S, u, v, -t / 2),                                                                                                  // unten, innen → außen
+      S => S.fan ? (u, v) => [S.fan.X[0], yc(S.tau(u)) - t / 2 + v * t, S.fan.X[1]] : (u, v) => topAt(S, u, -t / 2 + v * t),                  // außen, unten → oben
+      S => (u, v) => sideAt(S, u, 1 - v, t / 2),                                                                                                // oben, außen → innen
+      S => S.inner ? (u, v) => at(S.inner(u), -eL, t / 2 - v * t) : (u, v) => inner(S.tau(u), t / 2 - v * t, S.fan ? -1 : 0),                 // innen, oben → unten
     ];
     const secs = secList.map(S => Array.from({ length: 9 }, (_, j) => S.u[0] + (S.u[1] - S.u[0]) * j / 8));
     const fit = F.fitPatches(pieces.map(p => secList.map(p)), secs, pieces.map(() => [0, 1]), EPS_FORM);
     log.anpassung = Math.max(log.anpassung, fit.maxDev);
     log.gitter.push(fit.gitter.w);
-    // um die Faltung (flat, a1 bis b1): oben und unten je eine ebene Fläche aus den Rändern der Nachbarn, der Innenseite und den beiden
+    // um die Faltung (flat, a1 bis ℓ): oben und unten je eine ebene Fläche aus den Rändern der Nachbarn, der Innenseite und den beiden
     // Außenflächen, die in X zusammenstoßen; im Fächer (fan) entfällt die Außenfläche (Fläche 0)
     const faces = fit.surfaces.flatMap((row, k) => row.filter((_, m) => k === 3 || !(secList[m].flat && (k !== 1 || secList[m].fan))).map(F.faceOfSurface));
     for (let m = 0; m < secList.length; m++) {
@@ -419,13 +579,20 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
       for (const [k, v] of [[2, 0], [0, 1]]) faces.push(F.capOf([F.isoEdgeU(fit.surfaces[k][m - 1], secList[m - 1].u[1]), ...rim(3, v, idx), F.isoEdgeU(fit.surfaces[k][n + 1], secList[n + 1].u[0]), ...rim(1, 1 - v, idx.filter(j => !secList[j].fan).reverse())]));
     }
     const capAt = (m, u) => F.capOf(fit.surfaces.map(row => F.isoEdgeU(row[m], u)));
-    faces.push(capAt(0, secList[0].u[0]), capAt(secs.length - 1, secList.at(-1).u[1]));
+    // vor der Throat-Ebene (inner) ist die Stirn nicht eben: Regelfläche zwischen unten und oben, sie fällt mit dem Abschneiden weg
+    const first = u => F.ruledFace(oc.TopoDS.Edge(F.isoEdgeU(fit.surfaces[2][0], u).Reversed()), F.isoEdgeU(fit.surfaces[0][0], u));
+    // am Fuß einer Rampe auf der Rundung ist die Außenkante der Stirn gekrümmt (foot): Regelfläche von innen dorthin
+    const footed = (m, u) => F.ruledFace(oc.TopoDS.Edge(F.isoEdgeU(fit.surfaces[3][m], u).Reversed()), F.isoEdgeU(fit.surfaces[1][m], u));
+    const end = (m, u) => (secList[m].foot ? footed : capAt)(m, u);
+    faces.push(secList[0].inner ? first(secList[0].u[0]) : end(0, secList[0].u[0]), end(secs.length - 1, secList.at(-1).u[1]));
     // an angeglichenen Querrippen (matched) geteilt, genau an ihren Seitenflächen: dort sind beide gleich hoch, in der Querrippe liegt keine zweite
     // Außenfläche auf der ersten
     let rest = F.solidOf(faces);
+    // Ende in der Throat-Ebene
+    if (L.front) { const B = 1e4; rest = kit.cut(rest, new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-B, -B, -B), new oc.gp_Pnt(B, B, 0)).Shape()); }
     const own = c => [-t / 2, t / 2].map(a => ({ P: [c.P[0] + a * c.T[0], c.P[1] + a * c.T[1]], N: c.N }));
     for (const { c, faces } of [...G.cross.filter(c => matched(c, round)).map(c => ({ c, faces: own(c) })), ...round.joined.filter(x => x.level)]) {
-      const p = (i, n) => [0, 1].map(k => faces[i].P[k] + n * faces[i].N[k]), lo = -eL - t, hi = Hs + t, tr = new oc.gp_Trsf();
+      const p = (i, n) => [0, 1].map(k => faces[i].P[k] + n * faces[i].N[k]), lo = L.back(c.tau) - eL - t, hi = Hs + t, tr = new oc.gp_Trsf();
       tr.SetTranslation(new oc.gp_Vec(0, yc(c.tau) - 2 * t, 0));
       const plate = new oc.BRepBuilderAPI_Transform(kit.polygon([p(0, lo), p(1, lo), p(1, hi), p(0, hi)]), tr, true, false).Shape();
       rest = kit.cut(rest, new oc.BRepPrimAPI_MakePrism(plate, new oc.gp_Vec(0, 4 * t, 0), false, true).Shape());
@@ -510,6 +677,16 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
     const mix = (a, b, v) => a.map((x, k) => x + (b[k] - x) * v), rows = [
       (m, w, v) => top(m, w, half - 2 * half * v), (m, w, v) => mix(top(m, w, -half), low(m, w, -half), v),
       (m, w, v) => low(m, w, -half + 2 * half * v), (m, w, v) => mix(low(m, w, half), top(m, w, half), v)];
+    if (X.tops) {   // angeglichen auf der Rundung: Oberseite mit eigener Teilung (levelRound), die Seiten eben und ungeteilt
+      const eps = X.rough ? ROUGH_EPS : EPS_FORM / 2, grid = [0, 0.25, 0.5, 0.75, 1], at = (f, v) => (w, q) => f(w, v(q));
+      const up = F.fitPatches([X.tops.map(f => at(f, v => half - 2 * half * v))], X.tops.map(() => grid), [grid], eps), under = F.fitPatches([secs.map((_, m) => (w, v) => low(m, w, half - 2 * half * v))], secs.map(() => grid), [[0, 0.5, 1]], eps);
+      log.anpassung = Math.max(log.anpassung, up.maxDev, under.maxDev);
+      const A = up.surfaces[0], B = under.surfaces[0], viso = (f, v) => new oc.BRepBuilderAPI_MakeEdge(f.VIso(v)).Edge(), line = (p, q) => new oc.BRepBuilderAPI_MakeEdge(p, q).Edge();
+      const side = v => F.capOf([...A.map(f => viso(f, v)), line(A.at(-1).Value(1, v), B.at(-1).Value(1, v)), ...B.map(f => viso(f, v)).reverse(), line(B[0].Value(0, v), A[0].Value(0, v))]);
+      const cap = (a, b, u) => F.ruledFace(F.isoEdgeU(b, u), F.isoEdgeU(a, u));
+      solids.push(F.solidOf([...A.map(F.faceOfSurface), ...B.map(F.faceOfSurface), side(0), side(1), cap(A[0], B[0], 0), cap(A.at(-1), B.at(-1), 1)]));
+      continue;
+    }
     const fit = F.fitPatches(rows.map(f => secs.map((_, m) => (w, v) => f(m, w, v))), secs.map(() => [0, 0.25, 0.5, 0.75, 1]), [[0, 0.25, 0.5, 0.75, 1], [0, 1], [0, 0.5, 1], [0, 1]], X.rough ? ROUGH_EPS : EPS_FORM / 2);
     log.anpassung = Math.max(log.anpassung, fit.maxDev);
     const cap = (m, u) => F.ruledFace(oc.TopoDS.Edge(F.isoEdgeU(fit.surfaces[2][m], u).Reversed()), F.isoEdgeU(fit.surfaces[0][m], u));

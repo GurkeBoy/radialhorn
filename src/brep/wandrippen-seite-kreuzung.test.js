@@ -28,7 +28,7 @@ describe("Seitenrippen: Kreuzungen ohne Zylinder", () => {
           for (let i = 0; i <= 200000; i++) { const tau = L.a + (L.b - L.a) * i / 200000; if (tau > F.t1 && tau < F.t2) continue; const [x, h] = rel(c, outer(tau)); if (h > 0 && h < 3 * Hs && (!best || Math.abs(x - q) < best.d)) best = { d: Math.abs(x - q), h }; }
           expect(Math.abs(c.top(q) - best.h)).toBeLessThan(2e-3);
         }
-        for (const tau of [F.a0, F.a1, F.b1, F.b0]) { const x = Math.abs(rel(c, outer(tau))[0]); if (Math.hypot(...rel(c, frame(tau).P)) < 4 * Hs) expect(x <= t / 4 + 1e-3 || x >= t - 1e-3).toBe(true); }
+        for (const tau of [F.a0, F.a1, F.b0]) { const x = Math.abs(rel(c, outer(tau))[0]); if (Math.hypot(...rel(c, frame(tau).P)) < 4 * Hs) expect(x <= t / 4 + 1e-3 || x >= t - 1e-3).toBe(true); }
       }
     }
   });

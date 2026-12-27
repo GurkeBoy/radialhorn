@@ -25,8 +25,8 @@ describe("Seiten-Querrippen auf der Rundung: jede Seite genau einmal", () => {
 });
 
 describe("Seitenlängsrippen am runden Throat", () => {
-  // die ebene Seite endet am Throat 20,0 mm über der Mitte; Oberkante der äußeren Rippe bei zweien 17,1, bei dreien 24,7 mm
-  it.each([[1, true], [2, true], [3, false]])("%i Rippen: aus den Formeln %s", (count, covered) =>
+  // die ebene Seite endet am Throat 20,0 mm über der Mitte; Oberkante der äußeren Rippe bei zweien 17,1, bei dreien 24,7 mm: ab dreien folgt sie der Rundung
+  it.each([[1, true], [2, true], [3, true], [4, true], [5, true]])("%i Rippen: aus den Formeln %s", (count, covered) =>
     expect(wallRibsCovered(design({ ...CASES["Rund: zwei Seitenlängsrippen, eigene Querrippen"], wallRibFlankLongCount: count, wallRibFlankCrossOn: false }))).toBe(covered));
 });
 

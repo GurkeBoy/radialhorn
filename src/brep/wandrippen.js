@@ -78,12 +78,11 @@ function roundThroatCovered(d) {
   // Zylinder: wo ihr Mantel in der Fläche steckt (Achse gekippter Rippen wandert mit der Höhe), vom Fuß in der Wand bis zur höchsten Stelle der Fläche
   try { if (bossShapes(d, G).some(b => b && [b.low - d.wall / 2, b.high].some(a => touched(b.O[0] + a * b.A[0], b.O[2] + a * b.A[2], b.R)))) return false; } catch { return false; }
   if (!w.flank) return true;
-  // Seitenwände: im Übergang endet die ebene Seite r unter dem Deckel; dort nur Längsrippen, die ganz auf ihr
-  // liegen (am Beginn der Rippe ist sie am niedrigsten; mit der Höhe Y wächst der Abstand)
-  const F = flankGeometry(d), { tauL } = sp.mo, sEnd = tau => F.Y(tau) - d.morph.r;
+  // Seitenwände: im Übergang endet die ebene Seite r unter dem Deckel; Längsrippen folgen dort der Rundung (L.back, seitenrippen.js)
+  let F; try { F = flankGeometry(d); for (const L of F.long) for (let i = 0; i <= 50; i++) L.back(L.a + (L.b - L.a) * i / 50); } catch { return false; }
+  const { tauL } = sp.mo;
   const past = tau => { const a = sp.offAt(tau), b = sp.offAt(tauL); return tau >= tauL && Math.hypot(a[0] - b[0], a[1] - b[1]) > half; };
-  return F.cross.every(c => sides.has(c.id) || past(c.tau)) && F.bosses.every(b => { if (sides.has(b.cross)) return true; const a = sp.offAt(b.tau), e = sp.offAt(tauL); return b.tau >= tauL && Math.hypot(a[0] - e[0], a[1] - e[1]) > b.R; })
-    && F.long.every(L => past(L.a) || Math.abs(L.f) * F.Y(L.a) + half < sEnd(L.a));
+  return F.cross.every(c => sides.has(c.id) || past(c.tau)) && F.bosses.every(b => { if (sides.has(b.cross)) return true; const a = sp.offAt(b.tau), e = sp.offAt(tauL); return b.tau >= tauL && Math.hypot(a[0] - e[0], a[1] - e[1]) > b.R; });
 }
 
 const unit = v => { const l = Math.hypot(v[0], v[1]); return [v[0] / l, v[1] / l]; };

@@ -618,7 +618,7 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
 export function wallRibOutlines(resolved) {
   if (!resolved || resolved.mantle) return { ribs: [], bosses: [] };   // Rippen auf dem Mantel: ohne Draufsicht
   return {
-    ribs: [...resolved.ribs.map(r => plateOutline(r.path, resolved.thickness)), ...flankOutlines(resolved.flank, resolved.thickness)],
+    ribs: [...resolved.ribs.map(r => plateOutline(r.path, resolved.thickness)), ...flankOutlines(resolved.flank, resolved.thickness, !(resolved.zShell > 0))],
     bosses: resolved.bosses.map(b => ({ center: b.center, r: b.d / 2, bore: b.bore / 2 })),
   };
 }
@@ -879,7 +879,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
   };
 
   // Seitenwände zuerst: ihre Zylinder an den Kreuzungen mit dem Ring sparen diesen aus
-  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, cornerRound, normal: resolved.normal, edges: resolved.edges?.flank, mate });
+  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, cornerRound, normal: resolved.normal, edges: resolved.edges?.flank, throatPlane: !(resolved.zShell > 0), mate });
   let ringAdded = 0;   // Werkstoff der Ringe über der Wand (außerhalb des Rasters)
   // Ring über die Kante: Ketten je Hälfte (Deckelstück mit Ecken und Seiten), startKey/endKey: Ende an der Achshöhe, an dem die
   // Kette der anderen Hälfte anschließt
