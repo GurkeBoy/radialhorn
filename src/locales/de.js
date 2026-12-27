@@ -298,7 +298,7 @@ export default {
   "wallRibs.nodesMissing": "{n} Knoten ohne Rippe – sie entfallen",
   "wallRibs.bossShort": "Rippen ragen bis {mm} mm über den Zylinder hinaus: seine Oberseite ist keine ebene Auflage, im STEP entstehen dort schmale Flächen.",
   "wallRibs.bossRaise": "Auf {mm} mm anheben",
-  "wallRibs.bossesDropped": "{n} Zylinder entfallen (nicht auf dem Deckel oder über der Höhenbegrenzung)",
+  "wallRibs.bossesDropped": "{n} Zylinder entfallen (nicht ganz auf der Fläche, Wand darunter zu dünn oder zu stark gekrümmt, oder über der Höhenbegrenzung)",
   "wallRibs.boresLimited": "{n} Bohrungen kürzer als eingestellt (höchstens bis zur Wand)",
   "wallRibs.summary": "{n} Rippen, {b} Zylinder, zusammen ≈ {cm3} cm³ Werkstoff",
   "mantleRibs.info": "Rippen außen auf dem Mantel: Längsrippen unter frei wählbaren Winkeln um die Achse versteifen das Horn über die Länge, Ringe quer dazu unterteilen die Wandfelder (gegen Wandschwingungen). Jede Rippe ist ein eigener Körper, ein Stück in die Wand eingebettet und steht senkrecht auf ihr; im STEP werden sie mit dem Horn vereint. Ohne Draufsicht und DXF.",

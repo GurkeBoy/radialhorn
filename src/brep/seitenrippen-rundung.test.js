@@ -7,6 +7,9 @@ import { CASES, design } from "./wandrippen-helfer.js";
 import { deckGeometry } from "./wandrippen.js";
 import { roundSides } from "./wandrippen-rundung.js";
 import { flankGeometry } from "./seitenrippen.js";
+import { morphInner, morphPlan } from "./morph.js";
+import { buildShell } from "../bodies.js";
+import { makeProfile } from "../horn-math.js";
 
 const at = (count, more = {}) => design({ ...CASES["Rund: zwei Seitenlängsrippen, eigene Querrippen"], wallRibFlankLongCount: count, ...more });
 
@@ -105,6 +108,92 @@ describe("Seitenlängsrippen auf der Rundung", () => {
       expect(best, `${X.c.id}, f ${L.f}, Höhe ${T[1].toFixed(2)}`).toBeLessThan(2e-3);
     }
     expect(hit.size).toBe(own.length * count);
+  });
+});
+
+describe("Zylinder an Kreuzungen auf der Rundung", () => {
+  it.each([3, 4, 5])("%i Rippen: Höhe ab der Wand in der Mitte, der Fuß steckt am ganzen Rand in der Wand", count => {
+    const d = at(count, { wallRibFlankBossOn: true }), G = flankGeometry(d), { mo } = G.sp, h = d.wallRibs.flank.bosses[0].h;
+    let on = 0;
+    expect(G.bosses).toHaveLength(3 * count);
+    for (const b of G.bosses) {
+      // Wand auf der Rundung entlang der Achse, unabhängig gesucht: nächster Punkt der Außenfläche auf der Geraden durch (a, y)
+      const wall = (a, y) => {
+        const P = lam => [b.P[0] + a * b.T[0] + lam * b.N[0], Math.abs(y), b.P[1] + a * b.T[1] + lam * b.N[1]];
+        let best = { d: Infinity, lam: 0 }, step = 1;
+        for (let n = 0; n < 5; n++) { const mid = n ? best.lam : -5; for (let i = -6; i <= 6; i++) { const lam = mid + i * step, q = distToRounding(mo, P(lam)); if (q < best.d) best = { d: q, lam }; } step /= 5; }
+        return best;
+      };
+      // nur Zylinder, die ganz auf der Rundung stehen; die übrigen wie auf der ebenen Seite
+      if (Math.abs(b.yc) + b.R <= mo.at(Math.floor(b.tau), b.tau % 1, 0)[1] || b.tau > mo.tauL) { expect(b.top).toBeCloseTo(h, 6); continue; }
+      const top = wall(0, Math.abs(b.yc) + b.R);
+      expect(top.d).toBeLessThan(0.02);
+      expect(b.bottom + b.R * b.lean[1] * Math.sign(b.yc)).toBeLessThan(top.lam - 0.45 * G.e);   // halb so tief wie die Rippen
+      if (Math.abs(b.yc) > mo.at(Math.floor(b.tau), b.tau % 1, 0)[1]) { const m = wall(0, b.yc); expect(m.d).toBeLessThan(0.02); expect(Math.abs(b.top - h - m.lam)).toBeLessThan(0.02); }
+      on++;
+    }
+    expect(on).toBeGreaterThan(0);
+  });
+});
+
+/** Innenfläche des Kanals bis z 120 als Punkte mit Richtung nach außen: ebene Seite und Rundung, aus der Formel des Luftvolumens. */
+function channel(d) {
+  const p = morphPlan({ ...d, wall: 0 }), pts = [], h = 1e-4, sub = (a, b) => a.map((x, i) => x - b[i]);
+  p.pieces.forEach((_, k) => {
+    for (let i = 0; i <= 40; i++) {
+      const u = i / 40, us = Math.min(u, 1 - h), rw = p.gk({ k, u0: 0, u1: 1 }, u), at = (x, v) => morphInner(p, k, x, v), foot = at(u, 0);
+      if (foot[2] > 120) return;
+      const A = sub(at(us + h, 0), at(us, 0)), l = Math.hypot(A[0], A[2]), side = [A[2] / l, 0, -A[0] / l];
+      for (let y = 0; y < rw.H - rw.r; y += 1) pts.push([[foot[0], y, foot[2]], side]);
+      if (rw.r > 0.01) for (let j = 0; j <= 30; j++) {
+        const v = j / 30, B = sub(at(us + h, v), at(us, v)), C = v < 0.5 ? sub(at(us, v + h), at(us, v)) : sub(at(us, v), at(us, v - h));
+        const N = [B[1] * C[2] - B[2] * C[1], B[2] * C[0] - B[0] * C[2], B[0] * C[1] - B[1] * C[0]], q = Math.hypot(...N) * (N[0] < 0 ? -1 : 1);
+        pts.push([at(u, v), N.map(x => x / q)]);
+      }
+    }
+  });
+  return pts;
+}
+
+describe("Boden der Zylinder", () => {
+  // mit ebenem Boden ragten sie bei 8 mm Wand und Ø 20 bis 7 mm in den Kanal (gemessen 2026-12-27)
+  it.each([[5, 18, 3], [5, 12, 5], [8, 20, 5], [12, 20, 5]])("Wand %i, Ø %i, %i Rippen: ragt nicht in den Kanal, im Netz dieselben Zylinder", (wandstaerke, D, count) => {
+    const d = at(count, { wallRibFlankBossOn: true, wallRibFlankBossD: D, wandstaerke, wallRibFlankCrossFrom: 25, wallRibFlankCrossTo: 145 }), G = flankGeometry(d), inner = channel(d);
+    const foot = (b, f) => { const a = b.R * Math.cos(f), c = b.R * Math.sin(f), l = b.bottom + a * b.lean[0] + c * b.lean[1]; return [b.P[0] + a * b.T[0] + l * b.N[0], b.yc + c, b.P[1] + a * b.T[1] + l * b.N[1]]; };
+    // Abstand zum Kanal, negativ: darin
+    const depth = Q => {
+      let best = Infinity, s = 0;
+      for (const [P, N] of inner) { const v = [Q[0] - P[0], Math.abs(Q[1]) - P[1], Q[2] - P[2]], dd = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; if (dd < best) { best = dd; s = v[0] * N[0] + v[1] * N[1] + v[2] * N[2]; } }
+      return Math.sign(s) * Math.sqrt(best);
+    };
+    // Netz (3D-Ansicht, STL): dieselben Zylinder, derselbe Boden
+    const g = buildShell(d.s, d.rt, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet), d.fillet, d.wall, d.flange, d.edgeR, d.morph, undefined, d.vanes, d.wallRibs);
+    const shells = g.surfaces.filter(f => /^flankBoss.*_R\.mantel$/.test(f.name));
+    expect(shells.map(f => f.body).sort()).toEqual(G.bosses.map(b => `flankBoss${b.id}_R`).sort());
+    let near = 0, least = Infinity;
+    for (const b of G.bosses) {
+      const row = shells.find(f => f.body === `flankBoss${b.id}_R`).grid[0], n = row.length - 1;
+      for (let i = 0; i < n; i += 3) {
+        const Q = foot(b, 2 * Math.PI * i / n);
+        expect(Math.abs(row[i][1] - Q[1])).toBeLessThan(0.1);   // gleiche Höhe im Horn
+        // Regressionsgrenze: die Außenwand der Rundung selbst liegt im Netz bis 0,6 mm anders als im STEP, entlang der schrägen Achse etwas mehr
+        expect(Math.hypot(...row[i].map((x, k) => x - Q[k]))).toBeLessThan(1);
+        if (b.yc >= 0 && b.P[1] < 80) { near++; least = Math.min(least, depth(Q), depth(row[i])); }
+      }
+    }
+    expect(near).toBeGreaterThan(0);
+    expect(least).toBeGreaterThan(0.19 * wandstaerke);   // der Boden nimmt höchstens 80 % der Wand
+  });
+});
+
+describe("Bohrung der Zylinder", () => {
+  it("dichter als ihr Durchmesser: nach außen offen, auch durch den höheren Nachbarn", () => {
+    const { bosses } = flankGeometry(at(5, { wallRibFlankBossOn: true, wallRibFlankBossD: 20, wandstaerke: 8, wallRibFlankCrossFrom: 25, wallRibFlankCrossTo: 145 }));
+    // Nachbarn an derselben Querrippe haben dieselbe Achsrichtung: die Höhen sind vergleichbar
+    const pairs = bosses.flatMap(b => bosses.filter(o => o !== b && o.cross === b.cross && Math.abs(o.yc - b.yc) < o.R + b.r).map(o => [b, o]));
+    expect(pairs.some(([b, o]) => o.top > b.top + 1)).toBe(true);   // der Fall kommt vor
+    for (const [b, o] of pairs) expect(b.open).toBeGreaterThan(o.top + 0.99);
+    for (const b of bosses) expect(b.open).toBeGreaterThan(b.top + 0.99);
   });
 });
 

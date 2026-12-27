@@ -1443,7 +1443,8 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
   // Radius der äußeren Längskante je Wellenfront: Eckradius innen (runder Throat, Mundverrundung) + Kantenradius (outerRows, roundEdges)
   const cornerRound = z => morph ? cornerRadius(wavefrontAtAxis(s, z).sWall, morph) : 0;
   const edgeRound = z => cornerRound(z) + Math.min(edgeR || 0, t);
-  const ribSet = wallRibs ? wallRibBodies(wallRibs, surfaceTriangles(surfacesOf(outer)), t, edgeRound, cornerRound) : null;
+  const wallRound = z => morph ? cornerRadius(wallArcLength(s, Math.min(s.zMouth, Math.max(0, z))), morph) : 0;   // am Wandpunkt statt auf der Achse
+  const ribSet = wallRibs ? wallRibBodies(wallRibs, surfaceTriangles(surfacesOf(outer)), t, edgeRound, cornerRound, wallRound) : null;
 
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];
   const am = air.mouth, om = outer.mouth;

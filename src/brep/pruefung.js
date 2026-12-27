@@ -960,7 +960,7 @@ function underEdge(X, sc, x, tilt) {
  * vom Fuß (1 mm darunter) entlang der Höhenrichtung – letzter Austritt bei 1 + h –, und auf halber Höhe quer von außen auf beide Seiten, Beginn
  * näher als jede andere Rippe (JOINT_GAP). Strahlen durch den Flansch und seine Stützrippen (Körper ohne Wandrippen, b.plain) entfallen.
  * Über einer Grenze der Wand (rough) eigene Werte, Grenze ROUGH_EPS. Abweichung entlang der Höhe senkrecht zur Fläche umgerechnet (Steigung der
- * Rampe). An Zylindern der Seitenrippen nicht.
+ * Rampe). Strahlen durch Zylinder der Seitenrippen entfallen.
  */
 export function roundCheck(kit, d0, b, dense = true) {
   const r = { rundungStrahlen: 0, rundungHoehe: 0, rundungSeiten: 0, rundungGlatt: 0 };
@@ -978,19 +978,26 @@ export function roundCheck(kit, d0, b, dense = true) {
   // Bauhöhe: Deckelrippen (und mit ihnen durchgehende) reichen entlang der Höhenrichtung nur bis zur Ebene; unter ihr steht nichts (h ≤ 0)
   const capped = (X, f) => { const top = X.rib && w.cap !== null && f.N[1] > 1e-9 ? (w.cap - f.P[1]) / f.N[1] : Infinity; return top < f.h ? { ...f, h: top, flat: true } : f; };
   const START = 0.8 * JOINT_GAP, plus = (p, n, k) => p.map((v, i) => v + k * n[i]), dist = (p, q) => Math.hypot(...p.map((v, i) => v - q[i]));
+  // Läuft der Strahl durch einen Zylinder der Seitenrippen (Abstand zu dessen Achse, quer zu ihr gemessen), mäße er diesen
+  const inBoss = ray => { const [p, q] = ray.map(v => [Math.abs(v[0]), v[1], v[2]]); return bosses.some(o => {
+    const [a, c] = [p, q].map(v => [(v[0] - o.P[0]) * o.T[0] + (v[2] - o.P[1]) * o.T[1], v[1] - o.yc]), D = [c[0] - a[0], c[1] - a[1]];
+    const k = Math.max(0, Math.min(1, -(a[0] * D[0] + a[1] * D[1]) / (D[0] ** 2 + D[1] ** 2 || 1)));
+    return Math.hypot(a[0] + k * D[0], a[1] + k * D[1]) < o.R + 0.1;
+  }); };
+  const measure = x => { if (!inBoss(x.ray)) list.push(x); };
   for (const X of all) for (const sc of X.secs) for (const x of pick(dense, [0.15, 0.5, 0.85], [0.5])) {
     const f = capped(X, X.foot(sc, x, 0)), low = X.under(sc, x);
-    if ((f.flat ? Math.abs(f.h - low) : f.h) < 0.3 || bosses.some(o => Math.hypot(Math.abs(f.P[0]) - o.P[0], Math.abs(f.P[1]) - Math.abs(o.yc), f.P[2] - o.P[1]) < o.R + Math.max(0, f.h) + 2)) continue;
+    if ((f.flat ? Math.abs(f.h - low) : f.h) < 0.3) continue;
     const dx = 1e-4, a = X.foot(sc, x - dx, 0), c = X.foot(sc, x + dx, 0), k = f.flat ? 0 : (c.h - a.h) / Math.max(1e-12, dist(plus(a.P, a.N, f.h), plus(c.P, c.N, f.h)));
     const note = (key, dev) => { const q = X.rough(sc) ? "rundungGlatt" : key; if (dev > r[q]) { r[q] = dev; r[`${q}Ort`] = `${X.what}, w ${x}, Winkel ${sc.deck ? "Deckel" : sc.at ? sc.at(x).v.toFixed(3) : "Wand"}`; } };
     for (const m of X.maps) {
       // Bauhöhe unter der Außenfläche: über der Wand steht nichts
-      if (f.h < low) { list.push({ from: 0, none: true, ray: [m(plus(f.P, f.N, low + 0.3)), m(plus(f.P, f.N, low + 20))], what: `Rundung über der Bauhöhe ${X.what}`, take: hs => note("rundungHoehe", hs[0][1] - hs[0][0]) }); continue; }
+      if (f.h < low) { measure({ from: 0, none: true, ray: [m(plus(f.P, f.N, low + 0.3)), m(plus(f.P, f.N, low + 20))], what: `Rundung über der Bauhöhe ${X.what}`, take: hs => note("rundungHoehe", hs[0][1] - hs[0][0]) }); continue; }
       // Oberkante in einer Seitenlängsrippe (nur oben verbundene Rippen enden in ihr): der Strahl misst deren Höhe
-      if (!inLong(m(plus(f.P, f.N, f.h)))) list.push({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + f.h)) / Math.hypot(1, k)) });
+      if (!inLong(m(plus(f.P, f.N, f.h)))) measure({ from: 1 + EPS_FORM, ray: [m(plus(f.P, f.N, -1)), m(plus(f.P, f.N, f.h + 20))], what: `Rundung Höhe ${X.what}`, take: hs => note("rundungHoehe", Math.abs(hs.at(-1)[1] - (1 + f.h)) / Math.hypot(1, k)) });
       if (f.h - low >= 1) for (const e of [1, -1]) {
         const q = X.foot(sc, x, e * half), o = X.foot(sc, x, -e * half), B = q.P.map((v, i) => v - o.P[i]), l = Math.hypot(...B), n = B.map(v => v / l), Q = sc.side ? sc.side(x, e * half) : plus(q.P, q.N, (low + Math.min(q.h, f.h)) / 2);
-        list.push({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => {
+        measure({ from: 0, ray: [m(plus(Q, n, START)), m(plus(Q, n, -half / 2))], what: `Rundung Seite ${X.what}`, take: hs => {
           // … oder kreuzt er auf dem Weg zur Seite eine Seitenlängsrippe (er läuft auf der Rundung schräg, an ihrer Kante 0,0006 bis 0,13 mm), misst er deren Rand
           if (!inOther(X, plus(Q, n, START)) && !Array.from({ length: 21 }, (_, i) => START * i / 20).some(k => inLong(m(plus(Q, n, k))))) note("rundungSeiten", Math.abs(hs[0][0] - START)); } });
       }
@@ -1051,9 +1058,9 @@ export function flankRibCheck(kit, d, b, dense = true) {
     // nicht an Querrippe oder Zylinder: der Strahl begänne darin
     if (!near(F.t1) && !near(F.t2)) shoot(4, [Xp(3), Xp(-1)], `Längsrippe Kante der Faltung τ ${F.t1.toFixed(4)}/${F.t2.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     // Fächer: senkrecht durch die Mitte der Zeile bei (τ1 + τ2)/2 (von der Einbettung nach X), Band f·Y ± t/2 dieser Stelle
-    // (nicht in einer Querrippe: dort mäße der Strahl deren Höhe; über die Kante durchgehende liegen bis 2,8 mm neben c.P)
+    // (nicht in einer Querrippe oder einem Zylinder: dort mäße der Strahl deren Höhe; über die Kante durchgehende liegen bis 2,8 mm neben c.P)
     const tm = (F.t1 + F.t2) / 2, Q = [0, 1].map(k => (frame(tm).P[k] - G.e * frame(tm).N[k] + F.X[k]) / 2);
-    if (L === G.long[0] && !G.cross.some(c => c.ring ? Math.hypot(Q[0] - c.P[0], Q[1] - c.P[1]) < reach : Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= t / 2)) {
+    if (L === G.long[0] && !G.cross.some(c => c.ring ? Math.hypot(Q[0] - c.P[0], Q[1] - c.P[1]) < reach : Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= Math.max(t / 2, ...G.bosses.filter(b => b.cross === c.id).map(b => b.R)))) {
       const want = G.long.map(l => l.yc(tm)).sort((x, y) => x - y);
       shoot(3, [[Q[0], -BIG, Q[1]], [Q[0], BIG, Q[1]]], `Längsrippen senkrecht im Fächer τ ${tm.toFixed(4)}`, hs => {
         if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Fächer ${hs.length} Stücke statt ${want.length}`);
@@ -1143,9 +1150,12 @@ export function flankRibCheck(kit, d, b, dense = true) {
   for (const b of G.bosses) {
     const P3 = (a, y, dd) => [b.P[0] + a * b.T[0] + dd * b.N[0], b.yc + y, b.P[1] + a * b.T[1] + dd * b.N[1]], q = Math.SQRT1_2;
     const floor = b.r > 0 ? b.bore : b.top, ring = (b.R + b.r) / 2;
+    // Zylinder dichter als ihr Durchmesser stecken ineinander: Strahlen, die im Nachbarn begännen oder durch ihn liefen, mäßen diesen
+    const taken = p => G.bosses.some(o => { if (o === b) return false; const v = [p[0] - o.P[0], p[1] - o.yc, p[2] - o.P[1]], l = v[0] * o.N[0] + v[2] * o.N[1]; return Math.hypot(...v) ** 2 - l * l < (o.R + 0.1) ** 2; });
     shoot(2, [P3(0, 0, b.top + 3), P3(0, 0, 1)], `Zylinder ${b.id} Achse`, hs => { r.seiteZylinderOben = Math.max(r.seiteZylinderOben, Math.abs(hs[0][0] - (b.top + 3 - floor))); });
-    shoot(2, [P3(ring * q, ring * q, b.top + 3), P3(ring * q, ring * q, 1)], `Zylinder ${b.id} Ring`, hs => { r.seiteZylinderOben = Math.max(r.seiteZylinderOben, Math.abs(hs[0][0] - 3)); });
+    if (!taken(P3(ring * q, ring * q, b.top))) shoot(2, [P3(ring * q, ring * q, b.top + 3), P3(ring * q, ring * q, 1)], `Zylinder ${b.id} Ring`, hs => { r.seiteZylinderOben = Math.max(r.seiteZylinderOben, Math.abs(hs[0][0] - 3)); });
     const dm = b.r > 0 ? (b.bore + b.top) / 2 : 0.6 * b.top, E = b.R + 3;
+    if (Array.from({ length: 41 }, (_, i) => (i / 20 - 1) * E * q).some(x => taken(P3(x, x, dm)))) continue;
     shoot(3, [P3(-E * q, -E * q, dm), P3(E * q, E * q, dm)], `Zylinder ${b.id} diagonal`, hs => {
       const want = b.r > 0 ? [[3, 3 + b.R - b.r], [3 + b.R + b.r, 3 + 2 * b.R]] : [[3, 3 + 2 * b.R]];
       if (hs.length !== want.length) throw new Error(`Seitenrippenprüfung: Zylinder ${b.id} diagonal ${hs.length} Stücke statt ${want.length}`);

@@ -18,7 +18,7 @@
  *   als Prisma entlang T. yTop = min(Y, Deckel über dem ganzen Fuß der Rippe) − END_GAP: der Deckel steigt quer zur Rippe, an der tieferen
  *   Seite liegt er unter Y. Das Netz sucht diese Grenze per Halbieren am Außenkörper (auf 2·Wand innerhalb der Wand); hier aus der Formel,
  *   über dem Fuß (Eckpunkte ±t/2, Tiefe 0 und e – die Höhe wächst mit dem Abstand vom Fokus, das Minimum liegt an einer Ecke).
- * - Zylinder an Kreuzungen: Achse entlang N auf Höhe f·Y, von der Wand − e bis h; die Rippen laufen durch, die Bohrung wird nach dem
+ * - Zylinder an Kreuzungen: Achse entlang N auf Höhe f·Y, von der Wand − e bis h (auf der Rundung am runden Throat zählt h von der Wand in der Mitte); die Rippen laufen durch, die Bohrung wird nach dem
  *   Vereinen abgezogen – derselbe Körper wie das Netz, das die Rippen in der Zylinderwand enden lässt (abgedeckt, solange h ≥ Hs).
  * - Rampen an den freien Enden (wie das Netz: Länge entlang der Rippe, zu lang für das Stück → gekürzt, Höhe Hs · rampShape): Längsrippen
  *   in eigenen Abschnitten mit dem Parameter der Rampenkurve (rampCurve: Ellipse und Bogen über den Winkel, das Ende steht senkrecht),
@@ -32,7 +32,8 @@
  * Faltung bzw. ihrem Angleichbereich.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z).
  */
-import { cumulative, rampShape } from "../plate-body.js";
+import { cumulative, cylinderFoot, rampShape } from "../plate-body.js";
+import { MIN_HEIGHT } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { shellPlan } from "./morph.js";
 import { createSurfaces } from "./flaeche.js";
@@ -128,7 +129,7 @@ export function flankGeometry(d, through = []) {
     return { id: c.id, z: c.z, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, ring: !!c.ring };
   });
   // Zylinder an Kreuzungen (wie flank-ribs.js): Achse entlang N durch die Kreuzung auf Höhe yc = f·Y; entfällt, wenn er über den Deckel
-  // reichte; von der Wand (tiefste Stelle unter dem Kreis, die Wand ist gekrümmt) − e bis h außen; Bohrung von außen bis h − Tiefe, höchstens
+  // reichte; vom geneigten Boden in der Wand bis h außen; Bohrung von außen bis h − Tiefe, höchstens
   // bis zur Wand, flacher als 0,3 mm: keine
   const bosses = [];
   for (const b of fl.bosses ?? []) {
@@ -136,17 +137,30 @@ export function flankGeometry(d, through = []) {
     if (!c || !L) throw new Error(`Seitenrippen: Zylinder ${b.id} ohne Rippe`);
     const yc = L.f * Y(c.tau);
     if (Math.abs(yc) + R > c.Y - END_GAP) continue;
-    let low = 0;
-    for (let i = 0; i <= 16; i++) {
-      const a = -R + 2 * R * i / 16, X = [c.P[0] + a * c.T[0], c.P[1] + a * c.T[1]], Q = sp.offAt(tauOf(X));
-      low = Math.min(low, (Q[0] - c.P[0]) * c.N[0] + (Q[1] - c.P[1]) * c.N[1]);
-    }
-    const top = b.h, r = b.bore / 2;
-    let bore = r > 0 ? Math.max(top - b.depth, 0) : top;
+    // Wand unter dem Punkt (a entlang T, y Höhe): Abstand von P entlang der Achse
+    const wall = (a, y) => { const tau = tauOf([c.P[0] + a * c.T[0], c.P[1] + a * c.T[1]]), Q = frame(tau), b = retreat(mo, frame, tau, Math.abs(y)); return (Q.P[0] + b * Q.N[0] - c.P[0]) * c.N[0] + (Q.P[1] + b * Q.N[1] - c.P[1]) * c.N[1]; };
+    // Auf der Rundung am runden Throat weicht die Wand zurück: Höhe und Bohrung zählen wie im Netz von der Wand in der Mitte, die Bohrung endet
+    // über der höchsten Stelle unter ihr. Der Boden ist geneigt wie die Wand (cylinderFoot). Reicht die Wand dafür nicht oder steht sie am Rand
+    // höher als der Zylinder, entfällt er
+    const ring = rad => Array.from({ length: 32 }, (_, i) => wall(rad * Math.cos(Math.PI * i / 16), yc + rad * Math.sin(Math.PI * i / 16)));
+    const r = b.bore / 2, base = wall(0, yc), rim = ring(R), foot = cylinderFoot(base, rim, R, e, d.wall);
+    if (!foot || base + b.h < Math.max(base, ...rim) + MIN_HEIGHT) continue;
+    const floor = r > 0 ? Math.max(base, ...ring(r)) : base;
+    const top = base + b.h;
+    let bore = r > 0 ? Math.max(top - b.depth, floor) : top;
     if (top - bore < 0.3) bore = top;
     // Rippenstirn im Zylinder wie flank-ribs.js: cutRadius (ohne Kehle) – nur für die Stücke der Rampen
     const rc = Math.min(b.bore > 0 ? b.bore / 2 + 0.35 * (R - b.bore / 2) : 0.5 * R, Math.sqrt(Math.max(0, R * R - t * t / 4)) - 0.05);
-    bosses.push({ id: b.id, P: c.P, N: c.N, T: c.T, yc, R, r: bore < top ? r : 0, bottom: low - e, top, bore, long: b.long, cross: b.cross, tau: c.tau, rc });
+    bosses.push({ id: b.id, P: c.P, N: c.N, T: c.T, yc, R, r: bore < top ? r : 0, bottom: foot.low, lean: [foot.u, foot.v], top, bore, long: b.long, cross: b.cross, tau: c.tau, rc, over: r > 0 ? floor + Hs : 0 });
+  }
+  // Bohrung nach außen offen: 1 mm über alles hinaus, was über ihr steht – der eigene Deckel, die Rippe auf der ansteigenden Wand und Nachbarn,
+  // die dichter als R + r stehen (auf der Rundung sind sie höher: ihr Material blieb als Dach über der Bohrung, 2026-12-27)
+  for (const b of bosses) {
+    const tops = bosses.map(o => {
+      const V = [o.P[0] + o.top * o.N[0] - b.P[0], o.yc - b.yc, o.P[1] + o.top * o.N[1] - b.P[1]], s = V[0] * b.N[0] + V[2] * b.N[1], cos = o.N[0] * b.N[0] + o.N[1] * b.N[1];
+      return Math.hypot(V[0] * b.T[0] + V[2] * b.T[1], V[1]) < o.R + b.r ? s + o.R * Math.sqrt(Math.max(0, 1 - cos * cos)) : -Infinity;
+    });
+    b.open = Math.max(b.over, ...tops) + 1;
   }
 
   // ── Rampen an den freien Enden (wie flank-ribs.js: rampFactor/pieceRamp): Länge entlang der Rippe – Längsrippen entlang der Parallele
@@ -698,12 +712,16 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
   const bores = [];
   const along = (b, d) => new oc.gp_Ax2(new oc.gp_Pnt(b.P[0] + d * b.N[0], b.yc, b.P[1] + d * b.N[1]), new oc.gp_Dir(b.N[0], 0, b.N[1]));
   for (const b of G.bosses) {
-    solids.push(new oc.BRepPrimAPI_MakeCylinder(along(b, b.bottom), b.R, b.top - b.bottom).Shape());
-    if (b.r > 0) bores.push(new oc.BRepPrimAPI_MakeCylinder(along(b, b.bore), b.r, b.top + 1 - b.bore).Shape());
+    // Boden geneigt: unter seiner Ebene abgeschnitten; der Rohling reicht 1 mm weiter, damit der Schnitt nie auf seinem Boden liegt
+    const [u, v] = b.lean, deep = b.R * Math.hypot(u, v) + 1, full = new oc.BRepPrimAPI_MakeCylinder(along(b, b.bottom - deep), b.R, b.top - b.bottom + deep).Shape();
+    const B = 10 * b.R + 10 * deep, tr = new oc.gp_Trsf(), n = new oc.gp_Dir(b.N[0] - u * b.T[0], -v, b.N[1] - u * b.T[1]);
+    tr.SetDisplacement(new oc.gp_Ax3(pnt(0, 0), new oc.gp_Dir(0, 0, 1), new oc.gp_Dir(1, 0, 0)), new oc.gp_Ax3(new oc.gp_Pnt(b.P[0] + b.bottom * b.N[0], b.yc, b.P[1] + b.bottom * b.N[1]), n, new oc.gp_Dir(b.N[0] * v, 1, b.N[1] * v)));
+    solids.push(kit.cut(full, new oc.BRepBuilderAPI_Transform(new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-B, -B, -B), new oc.gp_Pnt(B, B, 0)).Shape(), tr, true, false).Shape()));
+    if (b.r > 0) bores.push(new oc.BRepPrimAPI_MakeCylinder(along(b, b.bore), b.r, b.open - b.bore).Shape());
   }
   log.zylinder = G.bosses.length;
   // Bohrungen als Maße (beide Seiten): Punkt O auf der Achse, Richtung A, Radius, von–bis entlang A
-  const holes = G.bosses.filter(b => b.r > 0).flatMap(b => [1, -1].map(m => ({ O: [m * b.P[0], b.yc, b.P[1]], A: [m * b.N[0], 0, b.N[1]], r: b.r, from: b.bore, to: b.top + 1 })));
+  const holes = G.bosses.filter(b => b.r > 0).flatMap(b => [1, -1].map(m => ({ O: [m * b.P[0], b.yc, b.P[1]], A: [m * b.N[0], 0, b.N[1]], r: b.r, from: b.bore, to: b.open })));
   // Längsrippen zuletzt (der Aufrufer vereint der Reihe nach): Längs- und Querrippe sind gleich hoch, ihre Außenflächen liegen an der Kreuzung
   // aufeinander, je für sich auf EPS_FORM angenähert – OpenCascade fand dort keinen Schnitt und verlor Stücke. Steht an der Kreuzung ein
   // Zylinder, ist die Fläche der Querrippe in ihm verschwunden, bevor die Längsrippe dazukommt (2026-12-26)

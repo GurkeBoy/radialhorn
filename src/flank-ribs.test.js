@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, throatMorph } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
-import { crossAxes } from "./flank-ribs.js";
+import { crossAxes, crowdedOverlap, pieceOverlap } from "./flank-ribs.js";
 import { edgeCheck } from "./test-helpers.js";
 import { heightIndex, heightsAt, arcPosition, pathNormals } from "./plate-body.js";
 
@@ -340,5 +340,26 @@ describe("seitliche Wandrippen", () => {
     const st = r.flank.cross.map(c => c.s);
     expect(st[1]).toBeGreaterThan(st[0]);
     expect(st[2]).toBeGreaterThan(st[1]);
+  });
+});
+
+describe("Zylinder dichter als ihr Durchmesser: Überlapp", () => {
+  const cyl = (yc, o) => ({ yc, R: 10, r: 0, W: 0, mean: 0, rim: [0, 0], top: 15, bore: 15, rc: 5, end: 200, ...o });
+  const lens = s => 200 * Math.acos(s / 20) - s / 2 * Math.sqrt(400 - s * s);
+  it("ebene Wand: Linse mal Höhe, auch enger als ein Radius; getrennt 0", () => {
+    for (const s of [7, 11, 16]) expect(crowdedOverlap(cyl(0), cyl(s)) / (lens(s) * 15)).toBeCloseTo(1, 2);
+    expect(crowdedOverlap(cyl(0), cyl(20))).toBe(0);
+  });
+  it("Bohrung geht durch den Nachbarn: dort bleibt nur ihr Grund", () => {
+    // gezählt (7 + 15), wirklich 7: doppelt 15 wie ohne Bohrung
+    expect(crowdedOverlap(cyl(0, { r: 2.8, bore: 7 }), cyl(11)) / (lens(11) * 15)).toBeCloseTo(1, 2);
+    // höherer Nachbar: doppelt nur die gemeinsame Höhe, über der Bohrung die ganze des Nachbarn
+    expect(crowdedOverlap(cyl(0, { r: 2.8, bore: 7 }), cyl(11, { top: 18 }))).toBeGreaterThan(crowdedOverlap(cyl(0), cyl(11, { top: 18 })));
+  });
+  it("Rippenstück: fehlend, frei, zwischen getrennten und in dichten Zylindern", () => {
+    expect(pieceOverlap(cyl(0), cyl(11), 1, 4, 10)).toBe(-400);        // zu kurz, nicht gebaut
+    expect(pieceOverlap(null, cyl(0), 30, 4, 10)).toBe(0);
+    expect(pieceOverlap(cyl(0), cyl(40), 30, 4, 10)).toBe(0);
+    expect(pieceOverlap(cyl(0), cyl(15), 5, 4, 10)).toBeCloseTo(200 - 400, 6);   // ganz in beiden: das Stück zählt einmal zu viel, die Enden waren abgezogen
   });
 });

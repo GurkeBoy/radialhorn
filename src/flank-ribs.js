@@ -20,7 +20,7 @@
 // Seitenwandende am Mund (shellPlanOutline). Die linke Seite ist das Spiegelbild.
 import { wavefrontAtAxis } from "./horn-math.js";
 import { cornerAngles, cornerStations, flushBreak, flushHeight, rampAt, rampGap, SIDE_END } from "./rib-corner.js";
-import { plateBody, chainBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFit, rowValues, shapeRow } from "./plate-body.js";
+import { plateBody, chainBody, pathNormals, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, cylinderFoot, cylinderArea, RAMP_SHAPES, rampShape, ROOT_DIP, rootFit, rowValues, shapeRow } from "./plate-body.js";
 
 export const FLANK_CROSS_MODES = ["own", "deck"];
 
@@ -223,13 +223,53 @@ export function embedded(path, rows, t) {
   return v;
 }
 
+const CROWD_CELL = 0.2;   // Raster für ineinander steckende Zylinder [mm]
+/**
+ * Werkstoff, den die Summe der Körper doppelt zählt, wenn zwei benachbarte Zylinder einer Querrippe dichter stehen als ihr Durchmesser (eine
+ * Seite): je Rasterzelle quer zur Achse die gezählten Höhen gegen die wirkliche; eine Bohrung geht auch durch den Nachbarn.
+ * @param A,B  Zylinder { yc, R, r, W, mean, rim, top, bore }, A unten: Höhe der Achse, Radien, Wand (in der Mitte, im Mittel, am Rand unten und
+ *             oben), Oberseite und Bohrungsgrund entlang der Achse
+ */
+export function crowdedOverlap(A, B) {
+  const gap = B.yc - A.yc, from = gap - B.R, span = A.R - from;
+  if (!(span > 0)) return 0;
+  const n = Math.ceil(span / CROWD_CELL), m = Math.ceil(Math.min(A.R, B.R) / CROWD_CELL), cy = span / n, ca = Math.min(A.R, B.R) / m;
+  // Wand: Parabel durch Mitte und Rand des näheren Zylinders
+  const wall = (o, v) => { const [lo, hi] = o.rim; return o.W + (hi - lo) / 2 * (v / o.R) + ((hi + lo) / 2 - o.W) * (v / o.R) ** 2; };
+  let sum = 0;
+  for (let j = 0; j < n; j++) for (let k = 0; k < m; k++) {
+    const y = from + (j + 0.5) * cy, a = (k + 0.5) * ca, da = Math.hypot(a, y), db = Math.hypot(a, gap - y);
+    if (da >= A.R || db >= B.R) continue;
+    const hA = da < A.r ? A.bore : A.top, hB = db < B.r ? B.bore : B.top;
+    const real = da < A.r || db < B.r ? Math.min(da < A.r ? A.bore : Infinity, db < B.r ? B.bore : Infinity) : Math.max(hA, hB);
+    sum += 2 * cy * ca * (hA - A.mean + hB - B.mean - real + (y < gap / 2 ? wall(A, y) : wall(B, y - gap)));
+  }
+  return sum;
+}
+
+/**
+ * Berichtigung des Überlapps für ein Stück der Querrippe an einem oder zwischen zwei Zylindern (null: freies Ende). Je Zylinder und Seite ist
+ * `end` schon abgezogen – zu viel, wenn es das Stück nicht gibt (zu kurz) oder es ganz oder teilweise in beiden Zylindern steckt.
+ */
+export function pieceOverlap(A, B, run, t, Hs) {
+  const ends = (A?.end ?? 0) + (B?.end ?? 0);
+  if (run < MIN_RUN) return -ends;
+  if (!A || !B) return Math.min(0, run * t * Hs - ends);
+  const gap = B.yc - A.yc;
+  if (gap >= A.R + B.R) return 0;
+  const n = 100, half = (R, v) => Math.sqrt(Math.max(0, R * R - v * v));
+  let bare = 0;   // Rippe außerhalb beider Zylinder: Streifen quer zu ihr
+  for (let k = 0; k < n; k++) { const a = (k + 0.5) / n * t / 2; bare += t / n * Math.max(0, gap - half(A.R, a) - half(B.R, a)); }
+  return (run * t - bare) * Hs - ends;
+}
+
 /**
  * Körper der seitlichen Rippen (beide Seiten).
  * @param flank   resolveFlankRibs-Ergebnis
  * @param probe   Höhenabfrage des Außenkörpers (heightIndex)
  * @param wall    Wandstärke [mm]
  * @param o       { thickness, embed, cap (Bauhöhe oder null), edgeRound (z ↦ Radius der äußeren Längskante, sonst gemessen),
- *                 cornerRound (z ↦ davon runder Throat bzw. Mundecke), normal (senkrecht zur Wand gekippt), mate (z, ±1 ↦ Deckel- bzw. Bodenrippe dort: { line, lo } oder null),
+ *                 cornerRound (z ↦ davon runder Throat bzw. Mundecke), wallRound (dasselbe am Punkt der Innenwand mit der Achsenstelle z), normal (senkrecht zur Wand gekippt), mate (z, ±1 ↦ Deckel- bzw. Bodenrippe dort: { line, lo } oder null),
  *                 throatPlane (ohne Throat-Flansch: Längsrippen enden in der Ebene z = 0),
  *                 edges ({ head, root }: Kopfradius und Kehle [mm], wie auf dem Deckel) };
  *                 Rampen und Zylinder aus flank (ramps, bosses).
@@ -252,19 +292,23 @@ export function flankRibBodies(flank, probe, wall, o) {
     ...(rW > 0 ? { root: feet.map((w, s) => ({ a: rW * f, v: rW * f, base: w - dip, slope: (w - flanks[s]) / rW })) } : {}),
   });
   const has = (p, y) => { const hs = probe(p[0], p[1]); return !!hs && (y >= 0 ? hs.top >= y : hs.bottom <= y); };
+  // Radius der Rundung (runder Throat, Mundecke) an der Innenwand gegenüber von P
+  const roundAt = (P, N) => o.wallRound?.(P[1] - wall * N[1]) ?? 0;
   // Lage der Wand auf der Höhe y entlang der Normalen (0 = Kontur bei h = 0): äußerste Stelle mit Schale auf dieser Höhe
   const wallAt = (P, N, y) => {
     const pt = d => [P[0] + d * N[0], P[1] + d * N[1]];
-    let lo = -2 * wall, hi = 1;   // in der Kantenrundung weicht die Wand bis um die Wandstärke zurück
+    let lo = -2 * wall - roundAt(P, N), hi = 1;   // in der Kantenrundung weicht die Wand bis um die Wandstärke zurück, am runden Throat um dessen Radius mehr
     if (!has(pt(lo), y)) return null;
     if (has(pt(hi), y)) return hi;
     for (let i = 0; i < BISECTIONS; i++) { const mid = (lo + hi) / 2; has(pt(mid), y) ? (lo = mid) : (hi = mid); }
     return lo;
   };
-  // Höhe des Deckels bzw. Bodens über der Innenwand (dort ist die Schale voll dick, auch mit gerundeten Kanten)
+  // Höhe des Deckels bzw. Bodens an der Innenwand (dort ist die Schale voll dick, auch mit gerundeten Kanten); am runden Throat und an
+  // Mundecken erst hinter der Rundung – in ihr gemessen lagen die Rippen bei 8 mm Wand bis 3 mm zu nah an der Mitte (2026-12-27)
   const deckAt = (P, N, T) => {
+    const depth = wall + roundAt(P, N);
     for (const shift of [0, 1, -1, 2, -2]) {
-      const hs = probe(P[0] - wall * N[0] + shift * T[0], P[1] - wall * N[1] + shift * T[1]);
+      const hs = probe(P[0] - depth * N[0] + shift * T[0], P[1] - depth * N[1] + shift * T[1]);
       if (hs) return { top: hs.top, bottom: -hs.bottom };
     }
     return null;
@@ -322,9 +366,11 @@ export function flankRibBodies(flank, probe, wall, o) {
     });
     const outer = ring(R);
     if (W === null || outer.some(w => w === null)) { out.droppedBosses++; continue; }
-    const top = W + b.h, low = Math.min(W, ...outer), high = Math.max(W, ...outer);
-    if (top < high + MIN_HEIGHT) { out.droppedBosses++; continue; }
-    const bottom = low - e;
+    const top = W + b.h, high = Math.max(W, ...outer), foot = cylinderFoot(W, outer, R, e, wall);
+    if (top < high + MIN_HEIGHT || !foot) { out.droppedBosses++; continue; }
+    const bottom = foot.low;
+    // Wand im Mittel unter dem Zylinder: auf einer gerundeten Wand liegt sie tiefer als in der Mitte (für eine Wölbung 2. Ordnung genau)
+    const mean = (W + outer.reduce((a, w) => a + w, 0) / outer.length) / 2;
     let bore = r > 0 ? top - b.depth : top;
     if (r > 0) {
       const highBore = Math.max(W, ...ring(r).map(w => w ?? W));
@@ -332,8 +378,9 @@ export function flankRibBodies(flank, probe, wall, o) {
       if (top - bore < 0.3) bore = top;   // Bohrung zu flach: keine
     }
     const rr = bore < top ? r : 0;
+    let ends = 0;
     for (const [suffix, m] of [["R", 1], ["L", -1]]) {
-      const body = cylinderBody(`flankBoss${b.id}_${suffix}`, [m * P[0], yc, P[1]], [m * N[0], 0, N[1]], [m * T[0], 0, T[1]], [0, 1, 0], R, rr, bottom, top, bore);
+      const body = cylinderBody(`flankBoss${b.id}_${suffix}`, [m * P[0], yc, P[1]], [m * N[0], 0, N[1]], [m * T[0], 0, T[1]], [0, 1, 0], R, rr, bottom, top, bore, "wandrippen", [foot.u, foot.v]);
       for (const f of body.surfaces) f.flank = true;
       out.surfaces.push(...body.surfaces);
       out.volume += body.volume;
@@ -341,10 +388,16 @@ export function flankRibBodies(flank, probe, wall, o) {
       // die Dicke, ∫ √(R² − a²) da − t·rc für |a| ≤ t/2, × Höhe). Bis 2026-12-16 mit dem Rechteck t·(√(R² − t²/4) − rc): ohne den Bogen
       // zwischen den Ecken, je Ende ≈ 9 mm³ zu wenig (R 6, t 4, Hs 10; gemessen am STEP aus den Formeln, seitenrippen.js)
       const { rc } = cutRadius(b, bore, W), h2 = Math.min(t / 2, R), chord = h2 * Math.sqrt(R * R - h2 * h2) + R * R * Math.asin(h2 / R);
-      out.overlap += cylinderArea(R) * (W - bottom) + 4 * Math.max(0, chord - 2 * h2 * rc) * Math.min(Hs, b.h);
+      const end = Math.max(0, chord - 2 * h2 * rc) * Math.min(Hs, b.h);
+      out.overlap += cylinderArea(R) * (mean - bottom) + 4 * end;
+      ends = end;
       out.bosses++;
     }
-    built.push({ ...b, yc, ...cutRadius(b, bore, W) });
+    built.push({ ...b, yc, ...cutRadius(b, bore, W), R, r: rr, W, mean, rim: [outer[3 * BOSS_RING / 4], outer[BOSS_RING / 4]], top, bore: rr > 0 ? bore : top, end: ends });
+  }
+  for (const c of new Set(built.map(b => b.cross))) {
+    const row = built.filter(b => b.cross === c).sort((a, b) => a.yc - b.yc);
+    row.slice(1).forEach((b, i) => { out.overlap += 2 * crowdedOverlap(row[i], b); });
   }
   out.cylinders = built;
   // Kreuzungen ohne Zylinder: dort stecken Längs- und Querrippe ineinander (auch der Ring einer verbundenen Querrippe)
@@ -494,11 +547,12 @@ export function flankRibBodies(flank, probe, wall, o) {
     const lenOf = sides.map((q, i) => q.cu + endAt[i] * q.rv), lo = -lenOf[0], hi = lenOf[1];
     // Zylinder: Grenzen als Höhe → Lauflänge (auf der Rundung an der Stelle, an der die Rippe auf halber Höhe die Grenze trifft)
     const lengthAt = y => { const { cu, rv } = sides[y > 0 ? 1 : 0], a = Math.abs(y); return Math.sign(y) * (a <= cu ? a : cu + rv * Math.asin(Math.min(1, (a - cu) / (rv + (Hs - e) / 2)))); };
-    const cuts = built.filter(b => b.cross === c.id).map(b => ({ a: lengthAt(b.yc - b.rc), b: lengthAt(b.yc + b.rc), fit: b.fit })).sort((p, q) => p.a - q.a);
+    const cuts = built.filter(b => b.cross === c.id).map(b => ({ a: lengthAt(b.yc - b.rc), b: lengthAt(b.yc + b.rc), fit: b.fit, boss: b })).sort((p, q) => p.a - q.a);
     let from = lo;
     const pieces = [];
     for (const q of cuts) { pieces.push([from, q.a]); from = q.b; }
     pieces.push([from, hi]);
+    pieces.forEach(([a, b], i) => { if (cuts.length) out.overlap += 2 * pieceOverlap(cuts[i - 1]?.boss, cuts[i]?.boss, b - a, t, Hs); });
     const across = [-t / 2, 0, t / 2].map(a => [P[0] + a * T[0], P[1] + a * T[1]]), feetAt = rW > 0 ? [-t / 2 - rW, t / 2 + rW].map(a => [P[0] + a * T[0], P[1] + a * T[1]]) : [];
     for (const m of [1, -1]) for (const piece of pieces) {   // rechts, links
       const world = (a, d, y) => [m * (P[0] + a * T[0] + d * N[0]), y, P[1] + a * T[1] + d * N[1]];
@@ -629,7 +683,8 @@ export function flankRibBodies(flank, probe, wall, o) {
     if (rows.length < 2 || rows.at(-1).y - rows[0].y < MIN_RUN) continue;
     const yFrom = rows[0].y, yTo = rows.at(-1).y;
     // Zylinder auf dieser Rippe: Zeilen im Schnitt entfallen, an seinen Grenzen eigene Zeilen
-    const cuts = built.filter(b => b.cross === c.id).map(b => [b.yc - b.rc, b.yc + b.rc]).sort((a, b) => a[0] - b[0]);
+    const own = built.filter(b => b.cross === c.id).sort((a, b) => a.yc - b.yc), cuts = own.map(b => [b.yc - b.rc, b.yc + b.rc]);
+    if (own.length) for (let i = 0; i <= own.length; i++) out.overlap += 2 * pieceOverlap(own[i - 1], own[i], (cuts[i]?.[0] ?? yTo) - (cuts[i - 1]?.[1] ?? yFrom), t, Hs);
     for (const [a, b] of cuts) {
       const edge = [a, b].flatMap(y => { const r = inner(y); return r ? [{ ...r, y, top: W + Hs, cut: true }] : []; });
       rows = [...rows.filter(r => r.y <= a - 1e-6 || r.y >= b + 1e-6), ...edge].sort((p, q) => p.y - q.y);

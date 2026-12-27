@@ -385,7 +385,8 @@ function levelRound({ low, wall, back }, c, map, F, what, up) {
  */
 function meetSections(secs, c, map, F, flat, tilt) {
   // gekippt auf der Rundung stehen die Seiten der Querrippe weder eben noch senkrecht: Angleichen dort nicht gebaut, ohne blieb ein Zwickel von 0,0001 mm
-  if (tilt && F.long.some(L => Math.abs(L.yc(c.tau)) + F.t / 2 > map.cu(0))) throw new Error("Gekippte Rippe über die Kante an einer Längsrippe auf der Rundung (nicht abgedeckt)");
+  // (ein Zylinder an der Kreuzung verdeckt ihn)
+  if (tilt && F.long.some((L, i) => Math.abs(L.yc(c.tau)) + F.t / 2 > map.cu(0) && !F.bosses.some(b => b.cross === c.id && b.long === i))) throw new Error("Gekippte Rippe über die Kante an einer Längsrippe auf der Rundung (nicht abgedeckt)");
   const { t, Hs } = F, face = vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }, faces = [face(-t / 2), face(t / 2)], m = tilt ? F.meetAt(c, face) : null;
   const fade = m && fadeOut(m, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)) - flat, t);
   return fade ? { secs: fadeSections(secs, fade, (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
@@ -406,8 +407,7 @@ function sideHeights(fl, map, bosses, what) {
   const r = fl.ramps?.cross ?? { start: 0, end: 0 }, H = fl.height, out = [r.start, r.end].map(length => deckHeight({ rv: map.r, H, ramp: { length: length > 0 ? length : 0, shape: r.shape }, flush: r.flush }));
   const c = map.cu(0), half = c + (r.flush ? RIGHT : RIGHT - DECK_END) * map.r;
   for (const b of bosses) {
-    if (Math.abs(b.yc) + b.R > c - 0.05) throw new Error(`${what}: Zylinder ${b.id} auf der Rundung (nicht abgedeckt)`);
-    if (!r.through && (r.start > half + b.yc - b.rc || r.end > half - b.yc - b.rc)) throw new Error(`${what}: Rampe bis in den Zylinder (nicht abgedeckt)`);
+    if (!r.through && ((r.start > 0 && r.start > half + b.yc - b.rc) || (r.end > 0 && r.end > half - b.yc - b.rc))) throw new Error(`${what}: Rampe bis in den Zylinder (nicht abgedeckt)`);
   }
   if (out.some(x => x.lo > RIGHT - 0.05)) throw new Error(`${what}: Rampe beginnt erst auf der Seitenwand (nicht abgedeckt)`);
   return out;
@@ -803,7 +803,6 @@ export function roundEnds(d, G) {
       if (rib.ring) {   // über die Seiten verbunden: bis zur halben Höhe (unten gespiegelt) bzw., nur oben oder unten, bis kurz vor die andere Kante
         const c = near.find(x => sameSpot(rib, x)), Hs = rib.ring.side, cu = Math.min(map.cu(-half), map.cu(0), map.cu(half));
         if (!c) throw new Error(`${what}: Ring ohne Seitenrippe (nicht abgedeckt)`);
-        for (const b of F.bosses) if (b.cross === c.id && Math.abs(b.yc) + b.R > cu - 0.05) throw new Error(`${what}: Zylinder ${b.id} auf der Rundung (nicht abgedeckt)`);
         const R1 = ringSections({ rv: map.r, H: w.height, Hs, r: rib.ring.r, ...along, ...(rib.sharp ? { re: 0 } : {}) }), { joint, roughDeck } = jointOf(d, G, { rib, sp, m, side, s1, from: rimS, what });
         const M = meetSections(R1.wall(map, w.side === "both" ? 0 : END_GAP - cu), c, map, F, R1.high, G.tilt);
         mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, meet: M.meet, secs: [...M.secs, ...R1.secs], joined: c.id, lam: () => w.height, rest: 0, joint });

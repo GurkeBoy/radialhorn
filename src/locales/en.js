@@ -298,7 +298,7 @@ export default {
   "wallRibs.nodesMissing": "{n} nodes without a rib – they are left out",
   "wallRibs.bossShort": "Ribs stand up to {mm} mm above the cylinder: its top is not a flat seat, and the STEP file gets narrow faces there.",
   "wallRibs.bossRaise": "Raise to {mm} mm",
-  "wallRibs.bossesDropped": "{n} cylinders left out (not on the top/bottom or above the height limit)",
+  "wallRibs.bossesDropped": "{n} cylinders left out (not fully on the surface, wall beneath too thin or too strongly curved, or above the height limit)",
   "wallRibs.boresLimited": "{n} bores shorter than set (at most down to the wall)",
   "wallRibs.summary": "{n} ribs, {b} cylinders, together ≈ {cm3} cm³ of material",
   "mantleRibs.info": "Ribs on the outside of the shell: longitudinal ribs at freely chosen angles around the axis stiffen the horn along its length, rings across them divide the wall panels (against wall vibration). Each rib is a body of its own, partly embedded in the wall and standing normal to it; the STEP export fuses them with the horn. No plan view or DXF.",

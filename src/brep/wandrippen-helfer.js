@@ -148,6 +148,9 @@ export const CASES = {
   "Rund: zwei Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 2, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
   "Rund: zwei Seitenlängsrippen, Zylinder und Rampen": { ...ROUND, ...SIDES, ...SIDE_RAMPS, ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossTo: 80, wallRibLongOn: true, wallRibCrossBossOn: true, wallRibFlankLongOn: true, wallRibFlankLongCount: 2, wallRibFlankBossOn: true, wallRibFlankLongRampStartOn: true, wallRibFlankLongRampEndOn: true },
   "Rund: drei Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 3, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
+  "Rund: drei Seitenlängsrippen mit Zylindern": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 3, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150, wallRibFlankBossOn: true },
+  // Zylinder Ø 20 stehen dichter als ihr Durchmesser und auf stark gerundeter, dünner Wand
+  "Rund: fünf Seitenlängsrippen mit Zylindern, Wand 8": { ...CROSSING, morphOn: true, morphLength: 200, wandstaerke: 8, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 25, wallRibFlankCrossTo: 145, wallRibFlankBossOn: true, wallRibFlankBossD: 20 },
   "Rund: fünf Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 34, wallRibFlankCrossTo: 154 },
   "Seite: Kreuzung über der Faltung": CROSSING,
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
@@ -213,6 +216,8 @@ const PROBES = {
   "Rampe (Stoß): gekippt gerade an beiden Enden längs": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
 };
 
+const CROWDED = "Rund: fünf Seitenlängsrippen mit Zylindern, Wand 8";
+
 /** Ein it je genanntem Fall, dazu seine Gegenproben: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
 export function itCases(names) {
   for (const name of names) {
@@ -233,7 +238,8 @@ export function itCases(names) {
       // An der Faltung der Seitenlängsrippe bis 2026-12-26 0,028 mm
       // Zylinder auf dem Deckel mit Ring: so hoch wie die Rippen, sie ragen über ihn hinaus (0,098 mm; die App warnt, bossShort)
       // Rampenende dicht am Deckelrand der Rundung bis 2026-12-27 0,069 mm (rampSeam)
-      if (/^(Rund|Ring):/.test(name) && !(name.startsWith("Ring:") && d.wallRibs.bosses.length)) {
+      // Zylinder dichter als ihr Durchmesser: sie und ihre Bohrungen schneiden einander, wo auch immer die Eingabe sie hinstellt (0,011 und 0,094 mm)
+      if (/^(Rund|Ring):/.test(name) && !(name.startsWith("Ring:") && d.wallRibs.bosses.length) && name !== CROWDED) {
         const { breite, breiteOrt, kante, kanteOrt } = f.r.splitter;
         expect(breite, `schmalste Fläche bei ${breiteOrt}`).toBeGreaterThan(0.13);
         expect(kante, `kürzeste Kante bei ${kanteOrt}`).toBeGreaterThan(0.25);
@@ -246,7 +252,7 @@ export function itCases(names) {
       if (alone) {   // Regressionsgrenze: gemessen 0,001 %
         const plain = createKit(await initOC()), want = ringVolume(d);
         expect(Math.abs((built.r.volume - plain.volumeOf(plain.readStep(built.parts.plain))) / want - 1)).toBeLessThan(5e-4);
-      } else if (/^(Nahe|Rund:)/.test(name) && !d.flange && !d.wallRibs.normal) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(flush ? 0.015 : 0.01);
+      } else if (/^(Nahe|Rund:)/.test(name) && !d.flange && !d.wallRibs.normal) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(flush || name === CROWDED ? 0.015 : 0.01);   // dicht stehende Zylinder: gemessen 1,1 % (flank-ribs.js, crowdedOverlap)
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
     }, 3600000);
     for (const [what, wrong, keys] of PROBES[name] ?? []) it(`${name} – Gegenprobe: ${what}`, async () => {

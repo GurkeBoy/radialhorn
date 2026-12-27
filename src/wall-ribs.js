@@ -699,13 +699,14 @@ export function bossEndReach({ boss: b, t, hm, np, ny, dir, ring, root: rW }) {
  * @param edgeRound  z ↦ Radius der äußeren Längskante an der Wellenfront mit Achsenstelle z [mm] (Kantenradius, runder
  *                   Throat, Mundverrundung); ohne: aus dem Netz gemessen (Deckel voll hoch)
  * @param cornerRound z ↦ davon der Eckradius aus rundem Throat bzw. Mundverrundung [mm]; dort folgen freie Enden der Querrippen der Rundung
+ * @param wallRound  dasselbe am Punkt der Innenwand mit der Achsenstelle z (Seitenrippen)
  * @returns {{ surfaces: object[], overlap: number, count: number, bosses: number, volume: number, limitedBores: number, droppedBosses: number,
  *   bossShort: { src, need, over }[] }}  bossShort: Zylinder, über die Rippen hinausragen, je Höhenregler (src): nötige Höhe, größter Überstand
  *   surfaces: Rippen (section "wandrippen", rib: true, faces eben) und Zylinder (body: Kennung, Flächen wie die Schale);
  *   overlap: Volumen [mm³], das doppelt im Netz steckt (Einbettung in die Wand, Kreuzungen, Abzweige, Zylinder);
  *   volume: Werkstoff, den die Rippen der Schale hinzufügen [mm³]
  */
-export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, cornerRound = null) {
+export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, cornerRound = null, wallRound = null) {
   const none = { surfaces: [], overlap: 0, count: 0, bosses: 0, volume: 0, limitedBores: 0, droppedBosses: 0, bossShort: [] };
   if (!resolved || !(wall > 0)) return none;
   const probe = heightIndex(outerTris);
@@ -879,7 +880,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
   };
 
   // Seitenwände zuerst: ihre Zylinder an den Kreuzungen mit dem Ring sparen diesen aus
-  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, cornerRound, normal: resolved.normal, edges: resolved.edges?.flank, throatPlane: !(resolved.zShell > 0), mate });
+  const flank = flankRibBodies(resolved.flank, probe, wall, { thickness: t, embed: e, cap, edgeRound, cornerRound, wallRound, normal: resolved.normal, edges: resolved.edges?.flank, throatPlane: !(resolved.zShell > 0), mate });
   let ringAdded = 0;   // Werkstoff der Ringe über der Wand (außerhalb des Rasters)
   // Ring über die Kante: Ketten je Hälfte (Deckelstück mit Ecken und Seiten), startKey/endKey: Ende an der Achshöhe, an dem die
   // Kette der anderen Hälfte anschließt
