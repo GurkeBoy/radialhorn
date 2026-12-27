@@ -108,8 +108,29 @@ export function flankGeometry(d, through = []) {
   // Runder Throat: über der ebenen Seite weicht die Wand in der Rundung zurück. Die Rippe folgt ihr (Entscheidung des Nutzers 2026-12-27, wie die
   // Ansicht): jede Zeile bleibt waagerecht, ihre Höhe zählt von der Wand in ihrer Mitte
   const mo = d.morph?.r > 0 ? sp.mo : null;
+  // Krümmungsradius der Außenwand (hohl)
+  const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
+  const perMm = tau => 1e-3 / Math.hypot(...[0, 1].map(k => frame(tau + 1e-3).P[k] - frame(tau).P[k]));
   for (const L of long) {
-    L.back = tau => retreat(mo, frame, tau, Math.abs(L.f) * Y(tau));
+    // Ende der Traktrix ohne Faltung (dünne Wand): die Höhe knickt kurz vor der Seitenwand (Deckel und Seite sind je für sich parallel versetzt), die
+    // Rippe hatte dazwischen einen Streifen von 0,1 bis 0,3 mm (2026-12-27). Davor ist die Höhe konstant; die Rippe behält sie bis zur Teilung der
+    // Wand und holt den Rest über sechs Rippendicken ohne Krümmungssprung auf, also ohne weitere Teilung (über einer Faltung: rest)
+    L.level = Y;
+    for (let k = 1; k < sp.K; k++) {
+      const y = L.cuts.find(x => x > k - 1 && x < k && Math.abs(Y(x) - Y((k - 1 + x) / 2)) < 1e-9);
+      if (y === undefined || k > L.b - 1e-9 || Math.min(rho(k - 1e-9), rho(k + 1e-9)) < Hs + retreat(mo, frame, k, Math.abs(L.f) * Y(k))) continue;
+      const Y0 = Y(y), rise = Y(k) - Y0, W = Math.min(6 * t * perMm(k), L.b - k);
+      L.level = tau => {
+        if (tau <= y || tau >= k + W) return Y(tau);
+        if (tau <= k) return Y0;
+        const u = 1 - (tau - k) / W;
+        return Y(tau) - rise * u * u * u * (u * (6 * u - 15) + 10);
+      };
+      L.cuts = L.cuts.filter(x => x !== y);
+      L.seam = k;
+      break;   // höchstens ein Ende der Traktrix
+    }
+    L.back = tau => retreat(mo, frame, tau, Math.abs(L.f) * L.level(tau));
     // wo die Mitte die Rundung verlässt, springt die Krümmung der Außenseite: Flächengrenze
     L.onset = [];
     if (!mo || !(L.tau0 < mo.tauL)) continue;
@@ -224,7 +245,6 @@ export function flankGeometry(d, through = []) {
   // bei τ1 und τ2 enden beide in X; dazwischen laufen sie als Fächer von der Wand nach X (Umriss = Vereinigung der Normalenzeilen, exakt),
   // in der Höhe mit dem Band ihrer Stelle. Verworfen: die Zeilen dazwischen bis ρ kürzen und die faltfreien Stücke vereinen – die gekürzten
   // Zeilen enden auf der Evolute, die jede Zeile berührt; das Nachbarstück trifft streifend, der vereinte Körper war ungültig ──
-  const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
   // Außenkante: ohne Rücksprung (flache Seite) und je Längsrippe
   const O = tau => { const { P, N } = frame(tau); return [P[0] + Hs * N[0], P[1] + Hs * N[1]]; };
   for (const L of long) L.O = tau => { const { P, N } = frame(tau), h = Hs + L.back(tau); return [P[0] + h * N[0], P[1] + h * N[1]]; };
@@ -241,8 +261,8 @@ export function flankGeometry(d, through = []) {
     for (const c of beside) {
       const h = bosses.find(b => b.cross === c.id)?.R ?? t / 2, at = tau => acrossOf(c, L.O(tau)), v = Math.abs(at(o)), sg = at(o) < 0 ? -1 : 1;
       if (v <= h - t / 2 || v >= h + t / 2 || Math.hypot(...[0, 1].map(k => frame(o).P[k] - c.P[k])) > 4 * Hs) continue;
-      const raw = L.back, goal = sg * (v < h ? h - t / 2 : h + t / 2), perMm = 1e-3 / Math.hypot(...[0, 1].map(k => frame(o + 1e-3).P[k] - frame(o).P[k]));
-      const to = bisect(tau => at(tau) - goal, o - 2 * t * perMm, o + 2 * t * perMm), side = raw(o - 1e-3) < 0 ? -1 : 1, W = 6 * t * perMm;
+      const raw = L.back, goal = sg * (v < h ? h - t / 2 : h + t / 2), mm = perMm(o);
+      const to = bisect(tau => at(tau) - goal, o - 2 * t * mm, o + 2 * t * mm), side = raw(o - 1e-3) < 0 ? -1 : 1, W = 6 * t * mm;
       L.back = tau => {
         const x = (tau - to) * side;
         if (x >= W) return raw(tau);
@@ -354,7 +374,7 @@ export function flankGeometry(d, through = []) {
         if (tau >= F.a1 && tau <= F.t2) return L.f * F.Yx;
         if (tau > F.t2 && tau < F.b0) return L.f * (Y(tau) + (F.Yx - Y(F.t2)) * F.rest(tau));
       }
-      return L.f * Y(tau);
+      return L.f * L.level(tau);
     };
     if (L.folds.some(F => F.back < 0 || rawBack(F.a0) < 0)) L.back = tau => {
       for (const F of L.folds) {
@@ -364,6 +384,19 @@ export function flankGeometry(d, through = []) {
       }
       return rawBack(tau);
     };
+    // Teilung ohne Faltung: auf der Rundung liegt die der Wand schräg, die Zeile der Rippe liefe bis 0,13 mm daneben (Kanten ab 0,002 mm, 2026-12-27).
+    // drift(τ, dy): Verschiebung ihres Fußes entlang T, damit sie die Teilung an der Wand trifft; klingt nach beiden Seiten aus
+    if (L.seam) {
+      const k = L.seam, { P, N, T } = frame(k), b = L.back(k), deep = LONG_EMBED * e;
+      const at = [-1, 1].map(m => {
+        const W = seamAt(mo, frame, k, Math.abs(L.yc(k) + m * t / 2)), v = [W[0] - P[0], W[1] - P[1]], n = v[0] * N[0] + v[1] * N[1];
+        return (v[0] * T[0] + v[1] * T[1]) * (Hs + deep) / (Hs + b - n);
+      });
+      L.drift = (tau, dy) => {
+        const Q = frame(tau).P, u = 1 - Math.hypot(Q[0] - P[0], Q[1] - P[1]) / (6 * t);
+        return u <= 0 ? 0 : (at[0] + (at[1] - at[0]) * (dy / t + 0.5)) * u * u * u * (u * (6 * u - 15) + 10);
+      };
+    }
     L.cuts = [...L.cuts, ...L.onset.filter(x => !L.folds.some(F => x > F.a1 && x < F.b0))].sort((x, y) => x - y);
   }
   // Punkt der Außenseite: Stelle τ, Höhe h über der Wand, Querlage dy; foot: Fuß der Rampe (L.ramp.foot)
@@ -558,7 +591,7 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
     // Einbettung: an einer Faltung auf das Ende der Linie ℓ gezogen (F.low), vor ihr ab τ1, hinter ihr bis b0 ausklingend
     const inner = (tau, dy, side = 0) => {
       const p = at(tau, -eL, dy), F = L.folds.find(F => side < 0 ? tau >= F.t1 - 1e-12 && tau <= F.te + 1e-12 : tau >= F.t2 - 1e-12 && tau < F.b0);
-      if (!F) return p;
+      if (!F) { const g = L.drift?.(tau, dy) ?? 0, { T } = frame(tau); return g ? [p[0] + g * T[0], p[1], p[2] + g * T[1]] : p; }
       const q = at(side < 0 ? F.te : F.t2, -eL, dy), low = F.low(dy), k = side < 0 ? (tau - F.t1) / (F.te - F.t1) : F.rest(tau);
       return [p[0] + k * (low[0] - q[0]), p[1], p[2] + k * (low[1] - q[2])];
     };

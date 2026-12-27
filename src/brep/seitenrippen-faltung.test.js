@@ -22,6 +22,19 @@ describe("Seitenrippen: Faltung über hohler Wand", () => {
     expect(F.t1 < F.tc && F.te < F.t2).toBe(true);
     for (const tau of [F.t1, F.t2]) expect(Math.hypot(O(tau)[0] - F.X[0], O(tau)[1] - F.X[1])).toBeLessThan(1e-9);
   });
+  it.each([[8, true], [12, true], [8, false], [12, false]])("dünne Wand %i mm ohne Faltung (runder Throat: %s): eine Teilung am Ende der Traktrix, kein Streifen", (wandstaerke, morphOn) => {
+    // bis 2026-12-27 knickte die Rippe 0,1 bis 0,3 mm davor ein zweites Mal
+    const g = flankGeometry(design({ ...CASES["Seite: Kreuzung über der Faltung"], morphOn, morphLength: 200, wandstaerke, wallRibFlankCrossOn: false, wallRibFlankLongCount: 5 }));
+    for (const R of g.long) {
+      expect(R.folds).toHaveLength(0);
+      const pos = R.cuts.filter(x => x < 1.5).map(x => R.O(x));
+      expect(R.cuts).toContain(1);
+      for (let i = 1; i < pos.length; i++) expect(Math.hypot(pos[i][0] - pos[i - 1][0], pos[i][1] - pos[i - 1][1])).toBeGreaterThan(2);
+      // bleibt auf ihrer Bahn f·Y (Regressionsgrenze), davor waagerecht
+      for (let i = 0; i <= 400; i++) { const tau = 0.8 + 0.4 * i / 400; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.06); }
+      expect(Math.abs(R.yc(1) - R.yc(0.9))).toBeLessThan(1e-9);
+    }
+  });
   it("die Rippe knickt nur einmal, an der Teilung der Wand, und bleibt sonst auf ihrer Bahn f·Y", () => {
     // bis 2026-12-27 lag sie dahinter bis 0,27 mm daneben und knickte auf 7,3° und zurück auf 3,5°
     for (const count of [2, 5]) for (const morphOn of [false, true]) {

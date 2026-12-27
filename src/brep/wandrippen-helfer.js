@@ -151,6 +151,8 @@ export const CASES = {
   "Rund: drei Seitenlängsrippen mit Zylindern": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 3, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150, wallRibFlankBossOn: true },
   // Zylinder Ø 20 stehen dichter als ihr Durchmesser und auf stark gerundeter, dünner Wand
   "Rund: fünf Seitenlängsrippen mit Zylindern, Wand 8": { ...CROSSING, morphOn: true, morphLength: 200, wandstaerke: 8, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 25, wallRibFlankCrossTo: 145, wallRibFlankBossOn: true, wallRibFlankBossD: 20 },
+  // ohne Faltung am Ende der Traktrix; bis 2026-12-27 ging beim Vereinen ein Stück verloren (Streifen zwischen zwei Teilungen)
+  "Dünne Wand: fünf Seitenlängsrippen, runder Throat, Wand 12": { ...CROSSING, morphOn: true, morphLength: 200, wandstaerke: 12, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 30, wallRibFlankCrossTo: 150 },
   "Rund: fünf Seitenlängsrippen, eigene Querrippen": { ...CROSSING, morphOn: true, morphLength: 200, wallRibFlankLongCount: 5, wallRibFlankCrossFrom: 34, wallRibFlankCrossTo: 154 },
   "Seite: Kreuzung über der Faltung": CROSSING,
   "Seite: Throat-Flansch, Längsrippe ab z 50": { wallRibLongOn: false, wallRibCrossOn: false, flangeOn: true, wallRibFlankLongOn: true, wallRibFlankLongStartMode: "z", wallRibFlankLongStart: 50, wallRibFlankCrossOn: true },
