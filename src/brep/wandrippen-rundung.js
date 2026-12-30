@@ -307,15 +307,25 @@ export function heightSections(hd, { rv, H, ramp, flush, depth, a = rv, m = 1 })
  */
 const sideSections = (hd, o) => heightSections(hd, o).map(sc => ({ at: w => { const q = sc.at(w); return { v: 1 - q.v, h: q.h }; } }));
 
-/** Gerades Stück an der Seitenwand zwischen den Rundungen: Knoten y (je Querlage) und Höhe; hd = [unten, oben], from: 0 (halbe Rippe) oder null. */
-function wallSections(map, hd, from) {
+/** Gerades Stück an der Seitenwand zwischen den Rundungen: Knoten y (je Querlage) und Höhe; hd = [unten, oben], from: 0 (halbe Rippe) oder null, half: halbe Rippendicke. */
+function wallSections(map, hd, from, half) {
   // Abstand hinter dem Rand der Rundung: x = cu − |y|; Ende der Rampe unten bei −cu + rest, oben bei cu − rest
   const h = (y, vq) => { const c = map.cu(vq); return Math.min(hd[0].deck(c + y), hd[1].deck(c - y)); }, c0 = map.cu(0);
   const knots = [from === null ? vq => -map.cu(vq) : () => from,
     ...(from === null && hd[0].rest > 0.05 ? [vq => -map.cu(vq) + hd[0].rest] : []), ...(hd[1].rest > 0.05 ? [vq => map.cu(vq) - hd[1].rest] : []), vq => map.cu(vq)];
-  if (knots.some((k, i) => i && k(0) - knots[i - 1](0) < 0.05) || !(c0 > 0.05)) throw new Error("Seitenrippe auf der Rundung: Rampen treffen sich oder kein gerades Stück (nicht abgedeckt)");
+  // über die ganze Dicke: zwei Rampen treffen sich am Rand der Rippe bis 2 mm früher als in ihrer Mitte (gemessen 2026-12-30)
+  if (knots.some((k, i) => i && [-half, 0, half].some(vq => k(vq) - knots[i - 1](vq) < 0.05)) || !(c0 > 0.05)) throw new Error("Seitenrippe auf der Rundung: Rampen treffen sich oder kein gerades Stück (nicht abgedeckt)");
   return knots.slice(1).map((k, i) => ({ y: (w, vq) => { const a = knots[i](vq); return a + (k(vq) - a) * w; }, hy: h }));
 }
+
+/** Schmalstes Stück [mm], das eine Teilung übrig lassen darf; schmaler wären es Splitter. */
+const MIN_PIECE = 0.3;
+/**
+ * Liegt die Teilung cut(vq) über die ganze Rippendicke im Abschnitt? Eine Rampe endet schräg über die Dicke (gemessen bis 1,4 mm), anders als die
+ * Grenzen der Übergänge. Passt sie nicht, entfällt sie: die Übergänge sind glatt, die Fläche bleibt dieselbe. (Bis 2026-12-30 zählte nur die Mitte der
+ * Rippe; am Rand kreuzten sich beide, der Bau scheiterte nach Minuten.)
+ */
+const fits = (sc, cut, half) => [-half, 0, half].every(vq => cut(vq) > sc.y(0, vq) + MIN_PIECE && cut(vq) < sc.y(1, vq) - MIN_PIECE);
 
 /**
  * Seitenrippe, die eine Längsrippe kreuzt (c.meets, flankGeometry): Außenseite c.top statt gleicher Höhe über der Wand, bis |y| = reach, bis kurz vor
@@ -328,7 +338,7 @@ function matchSections(all, c, map, F, what) {
   if (!c.meets) return { secs: [...low, ...wall, ...back] };
   const { t, Hs } = F, up = p => (p[0] - c.P[0]) * c.N[0] + (p[2] - c.P[1]) * c.N[1];
   const fade = c.levels.length === 1 && c.levels[0].lo === 0 ? fadeOut(c, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)), t) : null;
-  if (fade) return { secs: [...low, ...fadeSections(wall, fade, (y, vq) => c.top(vq) - up(map.wall(y, vq).P) - Hs, Hs), ...back] };
+  if (fade) return { secs: [...low, ...fadeSections(wall, fade, (y, vq) => c.top(vq) - up(map.wall(y, vq).P) - Hs, Hs, t / 2), ...back] };
   return levelRound(all, c, map, F, what, up);
 }
 
@@ -359,8 +369,8 @@ function levelRound({ low, wall, back }, c, map, F, what, up) {
   };
   const cuts = steps.flat().filter(s => s > 0);
   const flat = wall.flatMap(sc => {
-    const g = vq => map.cu(vq) / c0, a = sc.y(0, 0), b = sc.y(1, 0), hy = (y, vq) => lift(sc.hy(y, vq), Math.abs(y) / g(vq), map.wall(y, vq), vq);
-    const k = [vq => sc.y(0, vq), ...[...cuts.map(s => -s).reverse(), ...cuts].filter(y => y > a + 0.3 && y < b - 0.3).map(y => vq => y * g(vq)), vq => sc.y(1, vq)];
+    const g = vq => map.cu(vq) / c0, hy = (y, vq) => lift(sc.hy(y, vq), Math.abs(y) / g(vq), map.wall(y, vq), vq);
+    const k = [vq => sc.y(0, vq), ...[...cuts.map(s => -s).reverse(), ...cuts].map(y => vq => y * g(vq)).filter(cut => fits(sc, cut, t / 2)), vq => sc.y(1, vq)];
     return k.slice(1).map((to, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (to(vq) - p) * w; }, hy }));
   });
   const round = sc => {
@@ -395,7 +405,7 @@ function levelRound({ low, wall, back }, c, map, F, what, up) {
 function meetSections(secs, c, map, F, flat, tilt) {
   const { t, Hs } = F, face = vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }, faces = [face(-t / 2), face(t / 2)], m = tilt ? F.meetAt(c, face) : null;
   const fade = m && fadeOut(m, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)) - flat, t);
-  return fade ? { secs: fadeSections(secs, bandsOf(fade, F.long.map(L => L.yc(c.tau)), t), (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
+  return fade ? { secs: fadeSections(secs, bandsOf(fade, F.long.map(L => L.yc(c.tau)), t), (y, vq) => m.top(vq) - Hs, Hs, t / 2), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
 }
 
 /**
@@ -634,13 +644,17 @@ function bandsOf({ a, b, part }, ys, t) {
   } };
 }
 
-/** Abschnitte der Seitenwand um rise(y, vq) [mm] höher, anteilig nach part(y) (fadeOut), geteilt an dessen Grenzen. flush: ganz in einem Band. */
-function fadeSections(secs, { a, b, part, bands = [[0, a]], cuts = [a, b] }, rise, Hs) {
+/**
+ * Abschnitte der Seitenwand um rise(y, vq) [mm] höher, anteilig nach part(y) (fadeOut), geteilt an dessen Grenzen (fits; half: halbe Rippendicke). flush: ein Stück davon liegt in einem Band, also auf der Außenseite der Längsrippe.
+ */
+function fadeSections(secs, { a, b, part, bands = [[0, a]], cuts = [a, b] }, rise, Hs, half) {
+  const across = [-half, 0, half], signed = bands.flatMap(([p, q]) => p > 0 ? [[p, q], [-q, -p]] : [[-q, q]]);
   return secs.flatMap(sc => {
     if (!sc.y) return [sc];
-    const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * rise(y, vq) / Hs) : h; }, lo = sc.y(0, 0), hi = sc.y(1, 0);
-    const k = [vq => sc.y(0, vq), ...cuts.flatMap(y => [-y, y]).sort((p, q) => p - q).filter(y => y > lo + 0.3 && y < hi - 0.3).map(y => () => y), vq => sc.y(1, vq)];
-    return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy, ...(bands.some(([p, q]) => [1, -1].some(m => Math.min(m * k[i](0), m * end(0)) > (p > 0 ? p : -q) - 1e-9 && Math.max(m * k[i](0), m * end(0)) < q + 1e-9)) ? { flush: true } : {}) }));
+    const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * rise(y, vq) / Hs) : h; };
+    const k = [vq => sc.y(0, vq), ...cuts.flatMap(y => [-y, y]).sort((p, q) => p - q).map(y => () => y).filter(cut => fits(sc, cut, half)), vq => sc.y(1, vq)];
+    const onBand = (from, to) => signed.some(([p, q]) => across.some(vq => Math.min(to(vq), q) - Math.max(from(vq), p) > 1e-9));
+    return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy, ...(onBand(k[i], end) ? { flush: true } : {}) }));
   });
 }
 
@@ -690,7 +704,7 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
     const map = cornerMap(R, { plan: (t, vq) => [c.P[0] - t * c.N[0] + vq * c.T[0], c.P[1] - t * c.N[1] + vq * c.T[1]], out: G.tilt ? null : () => c.N, tEnd: 0, scale: 10, half, what });
     const depth = depthOf(F.e, map, what), hd = sideHeights(w.flank, map, F.bosses.filter(b => b.cross === c.id), what), rc = w.flank.ramps?.cross ?? { start: 0, end: 0 }, o = i => ({ rv: map.r, H: w.flank.height, flush: rc.flush, depth, ramp: { length: (i ? rc.end : rc.start) || 0, shape: rc.shape } });
     const corner = i => sideSections(hd[i], o(i));
-    const { secs, tops } = matchSections({ low: corner(0).map(sc => ({ ...sc, low: true })), wall: wallSections(map, hd, null), back: corner(1).reverse().map(sc => ({ ...sc, back: true })) }, c, map, F, what);
+    const { secs, tops } = matchSections({ low: corner(0).map(sc => ({ ...sc, low: true })), wall: wallSections(map, hd, null, F.t / 2), back: corner(1).reverse().map(sc => ({ ...sc, back: true })) }, c, map, F, what);
     own.push({ c, rough: map.rough, depth, secs, tops, half, foot: (sc, x, vq) => footAt(map, sc, x, vq) });
   }
   return { own, skip, joined };
@@ -1070,7 +1084,7 @@ export function roundEnds(d, G) {
       if (joined) {
         const r = w.flank.ramps.cross;
         if (w.side !== "both" || r.start !== r.end) throw new Error(`${what}: durchgehende Rippe oben und unten verschieden (nicht abgedeckt)`);
-        const M = meetSections(wallSections(map, hs, 0).map(sc => ({ ...sc, wall: true })), c, map, F, hs[1].rest, G.tilt);
+        const M = meetSections(wallSections(map, hs, 0, F.t / 2).map(sc => ({ ...sc, wall: true })), c, map, F, hs[1].rest, G.tilt);
         const own = { ...base, depth: Math.min(depth, F.e), foot }, all = [...M.secs, ...joinedSections(hd, hs[1], map.r)]
         mine.push({ ...own, roughDeck, meet: M.meet, height: hd, secs: all, match: { c, map, flat: hs[1].rest, both: true }, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
         continue;

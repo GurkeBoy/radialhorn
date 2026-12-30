@@ -19,6 +19,11 @@ Datum und Commit: erster Commit, mit dem der Text in CLAUDE.md kam (`git log -S`
 
 ## architektur (`docs/architektur/architektur.md`)
 
+- **Seitenquerrippen mit Rampen an Längsrippen: Abstände über die ganze Rippendicke** (2026-12-30): Rampen enden schräg über die Dicke (bis 1,4 mm), geprüft wurde nur die Mitte der Rippe.
+  - Kreuzten sich Rampenende und Teilung (7 von 140 zufälligen), überschlug sich die Fläche; der Bau scheiterte nach rund 7 Minuten und der Export nahm das Netz. Jetzt entfällt die Teilung dort (`fits`), der Übergang ist ohnehin glatt. Zwei vorher gescheiterte Hörner bestehen die Formelprüfung.
+  - Treffen sich zwei Rampen nur am Rand der Rippe, sagt der Bau sofort „nicht abgedeckt“ (vorher nach 10 Minuten).
+  - Offen: Rampe einer Querrippe, „Kante der Stirnfläche 2,2·10⁻⁵ mm neben der Formel“; eine Seitenfläche an der Rundung wird nicht genau genug angepasst (`validation/prototyp/out/fade-bau.mjs`, Fälle 1 und 6). Beide Male nimmt der Export das Netz. Dieselbe Prüfung nur in der Mitte steht noch bei den durchgehenden Rippen (`lift`), dort ohne gemessenen Fall.
+
 - **Klare Zustände in der App** (2026-12-30): Kein allgemeiner Automat, sondern je Stelle genau ein Zustand statt loser Felder.
   - Rechnungen im Worker: Ergebnis oder Fehler, nie beides. Vorher blieb nach einem Fehler das alte 3D-Modell bzw. Volumen ohne Hinweis stehen.
   - Export: `source` nennt genau eine Herkunft (`export/body-source.js`, für STL und STEP gemeinsam), die Meldung ist eine reine Funktion (`export/save-notice.js`).
