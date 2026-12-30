@@ -1,3 +1,4 @@
+// DXF (dxf.js): Struktur, Entities je Layer, lückenlose Verrundung, Klothoide, Flansch, Lamellen
 import { describe, it, expect } from "vitest";
 import { solveHorn, computeFillet, makeProfile, createHornMath } from "../horn-math.js";
 import { flangeLayout } from "../horn-mesh.js";

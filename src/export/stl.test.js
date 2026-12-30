@@ -1,3 +1,4 @@
+// STL aus dem Netz mit EXPORT_RES: geschlossen, feiner als die Ansicht, mit Stützrippen und Randverrundung, Binärformat; Netzfehler werden gemeldet
 import { describe, it, expect, afterEach } from "vitest";
 import { solveHorn, makeProfile, throatMorph } from "../horn-math.js";
 import { flangeLayout, triangulate, EXPORT_RES } from "../horn-mesh.js";

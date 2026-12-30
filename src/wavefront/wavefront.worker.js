@@ -3,4 +3,10 @@ import { createWavefrontEngine } from "./engine.js";
 
 const run = createWavefrontEngine();
 
-self.onmessage = ({ data: { input } }) => self.postMessage({ output: run(input) });
+self.onmessage = ({ data: { input } }) => {
+  try {
+    self.postMessage({ output: run(input) });
+  } catch (error) {
+    self.postMessage({ error: String(error?.message ?? error) });
+  }
+};

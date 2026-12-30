@@ -1,3 +1,4 @@
+// Einstieg der App: Schriften und Stile einhängen, Einstellungen der Desktop-App laden, App starten.
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

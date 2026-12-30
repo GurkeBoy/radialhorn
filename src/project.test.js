@@ -1,3 +1,4 @@
+// Projektdateien (project.js): Rundlauf, ungültige und fehlende Werte, ältere und neuere Versionen; jeder Entwurfswert ist vollständig eingetragen
 import { describe, it, expect } from "vitest";
 import {
   ADDED_LATER, DESIGN_DEFAULTS, PROJECT_FORMAT, PROJECT_VERSION, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName, migrateSettings,
@@ -180,6 +181,19 @@ describe("Entwurfswerte", () => {
     for (const key of GEOMETRY_KEYS) expect(keys, key).toContain(key);
     // Wer einen neuen Entwurfswert einführt, entscheidet hier: Geometrie (GEOMETRY_KEYS in geometry.js) oder nicht
     expect(keys.filter(k => !GEOMETRY_KEYS.includes(k)).sort()).toEqual(NOT_GEOMETRY);
+  });
+
+  // Werte der ersten Fassung des Dateiformats. Die Liste ist abgeschlossen: jeder neue Wert kommt in ADDED_LATER, sonst meldet die App ihn bei älteren Dateien als fehlend
+  const FIRST_VERSION = ["throatDiam", "throatCustom", "openingAngle", "L", "Lt", "dw", "dh", "hMouth", "curve", "hypexT", "showRaumecke", "showWandstaerke", "wandstaerke",
+    "filletOn", "filletR", "clothoidOn", "clothoidLength", "edgeOn", "edgeR", "flangeOn", "flangeD", "flangeT", "holeCount", "holeCircle", "holeD", "holeAngle", "abstrahlung", "simTemp", "driver"];
+
+  it("jeder später dazugekommene Entwurfswert steht in ADDED_LATER", () => {
+    expect(Object.keys(DESIGN_DEFAULTS).filter(k => !ADDED_LATER.has(k)).sort()).toEqual([...FIRST_VERSION].sort());
+  });
+
+  it("jeder Entwurfswert aus Text ist eine feste Auswahl (CHOICES)", () => {
+    const text = Object.keys(DESIGN_DEFAULTS).filter(k => typeof DESIGN_DEFAULTS[k] === "string");
+    expect(text.filter(k => checkDesignValue(k, "gibt es nicht").invalid.length === 0)).toEqual([]);
   });
 
   it("gespeicherte Einstellungen werden wie Projektdateien geprüft: feste Auswahl, null, Treiberfelder", () => {

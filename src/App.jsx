@@ -4,7 +4,7 @@ import {
   hasThroatSection, throatAngle, CURVES, makeProfile, lengthOffset,
   mouthArea, verticalMouthAngle, frequencyEstimates, maxMouthRound,
 } from "./horn-math.js";
-import { ACCENTS, ACCENT_KEYS, AccentContext, COLOR, FONT, FONT_UI, KPIBAR_HEIGHT, SIDEBAR_WIDTH, TOPBAR_HEIGHT, ThemeContext, UI } from "./theme.js";
+import { ACCENTS, ACCENT_KEYS, AccentContext, COLOR, FONT, FONT_UI, KPIBAR_HEIGHT, SIDEBAR_WIDTH, TOPBAR_HEIGHT, ThemeContext, UI, shadow } from "./theme.js";
 import {
   Button, Card, Group, Note, Slider, Splitter, Toggle, SegmentedButtons, Stat, Warn, FullscreenPanel, Toast,
 } from "./components/ui.jsx";
@@ -152,6 +152,7 @@ export default function App() {
   } = geo.values;
 
   const conflictText = n => n === 1 ? t("export.conflictOne") : t("export.conflictMany", { n });
+  // Liefert das Ergebnis des Speicherns oder null, wenn es gescheitert ist
   const reportSave = async (run, conflictNote = null) => {
     try {
       const r = await run();
@@ -173,8 +174,10 @@ export default function App() {
         kind: "warn",
         text: `${saved.text} · ${conflictText(n)}${conflictNote === "3d" ? ", " + t("export.conflict3d") : conflictNote === "dxf" ? ", " + t("export.conflictDxf") : ""}`,
       } : saved);
+      return r;
     } catch (err) {
       setNotice({ kind: "error", text: t("save.error", { msg: err?.message ?? String(err) }) });
+      return null;
     }
   };
   const stepProgress = () => {
@@ -182,12 +185,23 @@ export default function App() {
     return ({ phase, done, total }) => setNotice({ kind: "progress", since, progress: phase === "fuse" && total > 0 ? done / total : null,
       text: t("export.progress." + phase, { done, total }) });
   };
-  const saveProject = () => {
+  // STL und STEP rechnen in einem eigenen Worker mit bis zu 4 GB und melden den Fortschritt an derselben Stelle: immer nur einer.
+  // Die Sperre liegt im Ref (gilt sofort), der Zustand sperrt die Knöpfe.
+  const [exporting, setExporting] = useState(false);
+  const exportLock = useRef(false);
+  const exportBody = async run => {
+    if (exportLock.current) return;
+    exportLock.current = true; setExporting(true);
+    try { await reportSave(run, "3d"); } finally { exportLock.current = false; setExporting(false); }
+  };
+  // Gespeichert ist der Stand, der geschrieben wurde, und erst wenn er geschrieben ist (nicht bei Abbruch oder Fehler)
+  const saveProject = async () => {
     setProjectStatus(null);
-    const name = projectFileName(designValues);
-    setProjectName(name);
-    setSavedJson(designJson);
-    reportSave(() => downloadFile(buildProject(designValues, { appVersion: APP_VERSION }), name, "application/json"));
+    const written = designJson;
+    const r = await reportSave(() => downloadFile(buildProject(designValues, { appVersion: APP_VERSION }), projectFileName(designValues), "application/json"));
+    if (r?.status !== "saved" && r?.status !== "downloaded") return;
+    setProjectName(r.name);
+    setSavedJson(written);
   };
   const openProject = async file => {
     try {
@@ -298,7 +312,7 @@ export default function App() {
   const bodyWarn = Boolean(
     flangeOverRaumecke || (flange?.invalidHoles > 0) || (mouthFlange?.conflicts?.length > 0) ||
     advice?.status === "thin" || (vanes && !vanes.ok) || (wallRibs?.missing > 0) ||
-    (volumes?.wallRibs?.droppedBosses > 0) || (volumes?.wallRibs?.droppedRings > 0),
+    (volumes?.wallRibs?.droppedBosses > 0) || (volumes?.wallRibs?.bossShort?.length > 0) || (volumes?.wallRibs?.droppedRings > 0),
   );
   const acousticsWarn = Boolean(wave?.error || (simOn && isPlaceholder(driver)));
 
@@ -364,11 +378,12 @@ export default function App() {
           stepFuse={stepFuse}
           setStepFuse={set.stepFuse}
           conflictText={conflictText}
+          exporting={exporting}
           onClose={() => setExportOpen(false)}
           onExportDxf={() => { setExportOpen(false); reportSave(() => exportDXF(design), "dxf"); }}
           onExportPdf={() => { setExportOpen(false); reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions, accent: ACCENTS[accent].light }, lang), "pdf"); }}
-          onExportStl={() => { setExportOpen(false); reportSave(() => exportSTL(design, { onProgress: stepProgress() }), "3d"); }}
-          onExportStep={() => { setExportOpen(false); reportSave(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() }), "3d"); }}
+          onExportStl={() => { setExportOpen(false); exportBody(() => exportSTL(design, { onProgress: stepProgress() })); }}
+          onExportStep={() => { setExportOpen(false); exportBody(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() })); }}
         />
       )}
 
@@ -790,7 +805,7 @@ export default function App() {
             <div style={{
               position: "absolute", left: 8, right: 8, bottom: KPIBAR_HEIGHT + 6, zIndex: 80,
               background: UI.bg, border: `1px solid ${UI.borderControl}`, borderRadius: 4,
-              boxShadow: "0 -6px 24px rgba(0,0,0,0.18)", padding: "12px 14px", maxHeight: "55vh", overflowY: "auto",
+              boxShadow: shadow(-6, 24, 0.18), padding: "12px 14px", maxHeight: "55vh", overflowY: "auto",
             }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
@@ -930,7 +945,7 @@ function TopBar({ t, projectName, isDirty, onOpen, onSave, history, abSlot, abHa
             <div onClick={() => setAccentOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 940 }} />
             <div role="dialog" aria-label={t("accent.title")} style={{
               position: "absolute", top: 32, right: 120, zIndex: 950, padding: "8px 10px", borderRadius: 4,
-              background: UI.bg, border: `1px solid ${UI.borderControl}`, boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
+              background: UI.bg, border: `1px solid ${UI.borderControl}`, boxShadow: shadow(8, 24, 0.22),
               display: "flex", alignItems: "center", gap: 7,
             }}>
               {ACCENT_KEYS.map(key => {
@@ -978,7 +993,7 @@ function TopBar({ t, projectName, isDirty, onOpen, onSave, history, abSlot, abHa
         }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
           <span>{t("card.export")}</span>
-          {hasExportWarn && <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
+          {hasExportWarn && <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: UI.accentText }} />}
           <span aria-hidden style={{ fontSize: 9, opacity: 0.85 }}>▾</span>
         </button>
       </div>
@@ -1000,14 +1015,14 @@ function IconBtn({ title, onClick, disabled = false, active = false, children })
 
 /* ── EXPORT-POPOVER ──────────────────────────────────────────────────────── */
 
-function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimensions, setPdfDimensions, stepFuse, setStepFuse, conflictText, onClose, onExportDxf, onExportPdf, onExportStl, onExportStep }) {
+function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimensions, setPdfDimensions, stepFuse, setStepFuse, conflictText, exporting, onClose, onExportDxf, onExportPdf, onExportStl, onExportStep }) {
   return (
     <>
       <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 940 }} />
       <div role="dialog" aria-label={t("card.export")} style={{
         position: "fixed", top: TOPBAR_HEIGHT + 4, right: 12, width: 290, zIndex: 950,
         background: UI.bg, border: `1px solid ${UI.borderControl}`, borderRadius: 4,
-        boxShadow: "0 10px 30px rgba(0,0,0,0.24)", padding: "12px 14px 8px",
+        boxShadow: shadow(10, 30, 0.24), padding: "12px 14px 8px",
       }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: "0.12em", color: UI.label, textTransform: "uppercase" }}>{t("card.export")}</span>
@@ -1022,8 +1037,8 @@ function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimension
         <div style={{ marginTop: 6 }}>
           <Button primary disabled={!s} onClick={onExportDxf}>{t("export.dxf")}</Button>
           <Button disabled={!s} onClick={onExportPdf}>{t("export.pdf")}</Button>
-          <Button disabled={!s} onClick={onExportStl}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
-          <Button disabled={!s} onClick={onExportStep}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
+          <Button disabled={!s || exporting} title={exporting ? t("export.busy") : undefined} onClick={onExportStl}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
+          <Button disabled={!s || exporting} title={exporting ? t("export.busy") : undefined} onClick={onExportStep}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
         </div>
       </div>
     </>

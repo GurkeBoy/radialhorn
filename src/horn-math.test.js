@@ -1,3 +1,4 @@
+// Draufsicht-Geometrie bei 140° (horn-math.js): Konstanten, zN / xN, Invarianten von solveHorn, Grenzen
 import { describe, it, expect } from "vitest";
 import {
   ALPHA2, T_TRANS, zN, xN,

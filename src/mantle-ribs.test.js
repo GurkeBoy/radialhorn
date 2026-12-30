@@ -236,7 +236,7 @@ describe("Mantelrippen: Körper", () => {
         expect(Math.abs(got - ref) / ref, `${id} ${wallRibCrossBossOn ? "mit" : "ohne"} Zylinder: ${got.toFixed(1)} gegen ${ref.toFixed(1)} mm³`).toBeLessThan(0.06);
       }
     }
-  }, 60000);
+  });
 
   it("Volumen: Schale mit Rippen = ohne + Körper − Überlapp; Überlapp plausibel (eingebettet, Kreuzungen, Zylinder)", () => {
     const over = { hornShape: "oval", wallRibCrossBossOn: true };

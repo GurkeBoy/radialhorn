@@ -38,7 +38,7 @@ Die 3D-Referenz von 20 Hz bis 20 kHz ist gerechnet (39 Hörner, 103 Läufe auf d
 
 ## Berechnete Wellenfronten (wählbar)
 
-Einstellung `areaMethod`: `assumed` (Standard, Kreis- bzw. Kugelbögen wie oben) | `computed` (Karte „Querschnitt“ → „Wellenfronten“). Verfahren und Prüfung: Punkte „3D-Löser“ bis „Mundabschluss, aktueller Stand“ unter „3D-Körper“. Der Rechenkern liegt in `src/wavefront/`; die Studie in `validation/wellenfront/` importiert ihn von dort (3D-Referenz, 2D-Vergleich).
+Einstellung `areaMethod`: `assumed` (Standard, Kreis- bzw. Kugelbögen wie oben) | `computed` (Karte „Querschnitt“ → „Wellenfronten“). Verfahren und Prüfung: Punkte „3D-Löser“ bis „Mundabschluss, aktueller Stand“ oben. Der Rechenkern liegt in `src/wavefront/`; die Studie in `validation/wellenfront/` importiert ihn von dort (3D-Referenz, 2D-Vergleich).
 
 - **Aufstellung** (`mount`): Raumecke (Karte „Aufstellung“, nur Radialhorn, π) – sonst „Am Mund“ in der Karte „Querschnitt“ (Einstellung `mouthMount`): Schallwand (`baffle`, 2π, Standard) | frei stehend (`free`, 4π). Der Raumwinkel folgt daraus und ist bei „Berechnet“ keine Eingabe; die Auswahl „Abstrahlung“ gilt nur für „Angenommen“. **Boden/Decke** gibt es noch nicht.
 - **Ablauf:** `App.jsx` gibt `{ s, rt, hMouth, curve, hypexT, fillet, morph }` (frei stehend auch `wall` und `driver: { dw, dh }`) und die Aufstellung an den Worker (`useWavefront`, erst nach 300 ms Ruhe, höchstens eine Rechnung; im Browser ≈ 1,5–2,5 s, frei stehend in Node 2,4–10 s). Ergebnis `{ x, S, end: { radius, solidAngle } }` (SI). Bis eines zur aktuellen Geometrie passt, gelten Diagramm und Frequenzgang mit den angenommenen Fronten (Hinweis in Karte und Diagrammtitel).

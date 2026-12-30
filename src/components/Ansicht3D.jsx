@@ -5,8 +5,9 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n.js";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { ACCENTS, COLOR, FONT, FONT_UI, THEME_HEX, UI, useAccent, useTheme } from "../theme.js";
+import { ACCENTS, COLOR, FONT, FONT_UI, SCENE, THEME_HEX, UI, useAccent, useTheme } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
+import { createLatestWorker } from "../latest-worker.js";
 import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
 const SECTION_KEYS = ["traktrix", "klothoide", "linear", "rim", "flansch", "lamellen", "wandrippen"];
@@ -188,27 +189,23 @@ function useMeshWorker(input) {
   const [sections, setSections] = useState(null);
   const state = useRef(null);
   useEffect(() => {
-    const worker = new Worker(new URL("../mesh.worker.js", import.meta.url), { type: "module" });
-    const st = { worker, busy: null, pending: null, wanted: null, timer: 0 };
-    st.send = job => { st.busy = job; worker.postMessage({ input: { ...job.input, quality: job.quality } }); };
-    st.request = job => { if (st.busy) st.pending = job; else st.send(job); };
-    worker.onmessage = ({ data }) => {
-      st.busy = null;
-      if (data.error) console.error("3D-Netz:", data.error);
-      if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (st.wanted && data.sections) setSections(data.sections);   // ohne Eingabe (ungültig): verwerfen
-    };
+    const st = { wanted: null, timer: 0, latest: createLatestWorker({
+      create: () => new Worker(new URL("../mesh.worker.js", import.meta.url), { type: "module" }),
+      message: job => ({ input: { ...job.input, quality: job.quality } }),
+      onResult: data => { if (st.wanted) setSections(data.sections); },   // ohne Eingabe (ungültig): verwerfen
+      onError: msg => console.error("3D-Netz:", msg),
+    }) };
     state.current = st;
-    return () => { clearTimeout(st.timer); worker.terminate(); state.current = null; };
+    return () => { clearTimeout(st.timer); st.latest.close(); state.current = null; };
   }, []);
   useEffect(() => {
     const st = state.current;
     if (!st) return;
     st.wanted = input;
     clearTimeout(st.timer);
-    if (!input) { st.pending = null; return; }
-    st.request({ input, quality: "draft" });
-    st.timer = setTimeout(() => st.request({ input, quality: "fine" }), FINE_DELAY);
+    if (!input) { st.latest.skip(); return; }
+    st.latest.request({ input, quality: "draft" });
+    st.timer = setTimeout(() => st.latest.request({ input, quality: "fine" }), FINE_DELAY);
   }, [input]);
   return input ? sections : null;
 }
@@ -271,8 +268,8 @@ function referenceGroup(s, dw, dh, top, showRaumecke, materials) {
  */
 function centroidGroup(c, size) {
   const group = new THREE.Group(), r = Math.max(2, size * 0.012);
-  const material = new THREE.MeshBasicMaterial({ color: 0xff3b5c, depthTest: false, transparent: true });
-  const line = new THREE.LineBasicMaterial({ color: 0xff3b5c, depthTest: false });
+  const material = new THREE.MeshBasicMaterial({ color: SCENE.focus, depthTest: false, transparent: true });
+  const line = new THREE.LineBasicMaterial({ color: SCENE.focus, depthTest: false });
   const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), material);
   ball.renderOrder = 999;
   group.add(ball);
@@ -354,6 +351,7 @@ function SectionPanel({ cuts, bounds, tr }) {
         return (
           <div key={axis} style={{ display: "grid", gridTemplateColumns: "28px minmax(0, 1fr) 58px 28px", alignItems: "center", gap: 6 }}>
             <ViewButton active={c.on} onClick={() => c.setOn(v => !v)} title={tr("view.sectionAxis", { axis })}>{axis}</ViewButton>
+            {/* eslint-disable-next-line no-restricted-syntax -- eigener schmaler Regler im Bild: ohne Zahlenfeld, zieht beim Bewegen den Schnitt mit an */}
             <input type="range" min={0} max={1000} step={1} value={Math.round(c.depth * 1000)} aria-label={tr("view.sectionAxis", { axis })}
               onChange={e => { c.setDepth(Number(e.target.value) / 1000); c.setOn(true); }}
               style={{ width: "100%", margin: 0, accentColor: UI.accent, opacity: c.on ? 1 : 0.45 }} />
@@ -467,11 +465,11 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     containerRef.current.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(pal.sceneBg);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x3b3935, 1.55));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.35);
+    scene.add(new THREE.HemisphereLight(SCENE.sky, SCENE.ground, 1.55));
+    const sun = new THREE.DirectionalLight(SCENE.sun, 1.35);
     sun.position.set(1.2, 2.2, 1.5);
     scene.add(sun);
-    const rimLight = new THREE.DirectionalLight(0xfff5eb, 0.45);
+    const rimLight = new THREE.DirectionalLight(SCENE.rim, 0.45);
     rimLight.position.set(-1.5, -0.5, -1.2);
     scene.add(rimLight);
     const cameras = { perspective: new THREE.PerspectiveCamera(FOV, 1, 1, 10000), parallel: new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000) };

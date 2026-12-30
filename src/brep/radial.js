@@ -17,12 +17,31 @@
  * export.js): Morph, Radial-Ellipse. Wandrippen: wandrippen.js (mit deck von hier).
  */
 import { flareStart, makeProfile } from "../horn-math.js";
+import { outerCrease } from "./kehle.js";
 import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { wallEdges } from "./rund.js";
 import { vanePlanFaces } from "./lamellen.js";
 
-/** Seitenprofil des Entwurfs (halbe Höhe über z) wie exportDesign – im Worker neu gebaut, die Funktion selbst ist nicht übertragbar. */
-export const sideProfile = d => makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet);
+/**
+ * Seitenprofil des Entwurfs (halbe Höhe über z) wie exportDesign – im Worker neu gebaut, die Funktion selbst ist nicht übertragbar. In einer
+ * Klothoiden-Verrundung die Formel statt der linear verbundenen Tabelle der App (bis 4·10⁻⁵ mm daneben, mit Knicken): u zu z mit Newton (die
+ * Klothoide steigt flach an, z wächst streng), das Ende genau auf der Aufweitung.
+ */
+export function sideProfile(d) {
+  const F = d.fillet, hp = makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, F);
+  if (F?.kind !== "clothoid") return hp;
+  const fc = filletClothoidForm(d), [hE, zE] = fc.P(1), dh = F.hT2 - hE, dz = F.zT2 - zE;
+  return z => {
+    if (!(z > F.zT1 && z < F.zT2)) return hp(z);
+    let u = (z - F.zT1) / (F.zT2 - F.zT1);
+    for (let i = 0; i < 20; i++) {
+      const st = (fc.P(u)[1] + u * dz - z) / (fc.D(u)[1] + dz);
+      u = Math.min(1, Math.max(0, u - st));
+      if (Math.abs(st) < 1e-14) break;
+    }
+    return fc.P(u)[0] + u * dh;
+  };
+}
 
 /**
  * Klothoiden-Verrundung im Seitenriss als Formel [h, z]. Die App (computeFilletClothoid) behält nur eine Tabelle mit 400 Punkten und
@@ -39,7 +58,8 @@ export function filletClothoidForm(d) {
   const theta = u => u <= half ? ka * u * u / l : ka * l / 4 + ka * (u - half) + (kE - ka) * (u - half) ** 2 / l;
   const dtheta = u => u <= half ? 2 * ka * u / l : ka + 2 * (kE - ka) * (u - half) / l;
   // θ von der z-Achse zur Höhe: h += sin θ, z += cos θ – in der Reihenfolge [h, z] wie angleForm
-  return angleForm([rt, F.zT1], l, theta, dtheta);
+  // kappaMax: größte Krümmung (kleinster Radius); uKnick, thetaKnick: Mitte, dort springt die Ableitung der Krümmung
+  return { ...angleForm([rt, F.zT1], l, theta, dtheta), kappaMax: Math.max(ka, kE), uKnick: 0.5, thetaKnick: theta(half) };
 }
 
 /**
@@ -175,7 +195,22 @@ export function buildRadial(kit, d, opts = {}) {
   const planOuter = upright(planFace);
   // Außenprofil im Seitenriss: je Profilkante Punkt + t·Normale; Knick nur ohne Verrundung am Aufweitungsbeginn (Übergang 0: flach →
   // Aufweitung). Der Zug läuft in +z: rechts davon (u größer) ist außen.
-  const outer2d = offsetSmooth(top, t, log.versatz, fillet ? new Set() : new Set([0]), top.map(e => e === rise.edge ? sideForm : bendFit && e === bendFit.edge ? fc : null));
+  let outer2d = offsetSmooth(top, t, log.versatz, fillet ? new Set() : new Set([0]), top.map(e => e === rise.edge ? sideForm : bendFit && e === bendFit.edge ? fc : null));
+  // runder Throat: Kehle außen ausgerundet (kehle.js) – ebenes Stück, Übergang, Versatz der Aufweitung dahinter, gerade verlängert
+  const kx = outerCrease(d);
+  if (kx) {
+    const Lb = z1 - kx.zq;
+    const off = z => { const q = kx.side.par(z); return [q.h + t * q.n, z - t * q.m * q.n]; }, n1 = 1 / len, end = [h1 + t * n1, z1 - t * slope * n1];
+    // ein Zug: ebenes Stück ab w0 (deckStart, schalennaht.js), Übergang, Aufweitung – die Fläche darüber ist dort nicht geteilt; u nach Länge in z
+    const w0 = Math.min(opts.deckStart ?? kx.wq, kx.wq), ua = kx.wq - w0, ub = ua + kx.wb - kx.wq, uc = ub + Lb;
+    const form = {
+      P: u => u <= ua ? [kx.P, w0 + u] : u < ub ? [kx.at(w0 + u)[0], w0 + u] : u >= uc ? end : off(kx.zq + u - ub),
+      D: u => { if (u <= ua) return [0, 1]; if (u < ub) return [kx.at(w0 + u)[1], 1]; const m = kx.side.par(kx.zq + u - ub).m; return [m, 1]; },
+    };
+    const fit = fitForm(form, 0, uc, EPS_FORM, { p0: [kx.P, w0], p1: end, t0: [0, 1], t1: [slope, 1], knots: [ua, ub].filter(u => u > 0) });
+    const e0 = [kx.P, -size], e1 = [end[0] + E * slope / len, end[1] + E / len];
+    outer2d = { start: e0, end: e1, edges: [segment(e0, [kx.P, w0]), fit.edge, segment(end, e1)] };
+  }
   const [e0, e1] = [outer2d.start, outer2d.end];
   const sideOuter = [toSide(faceOfAny([segment([-e0[0], e0[1]], e0), ...outer2d.edges, segment(e1, [-e1[0], e1[1]]), ...outer2d.edges.map(mir)]))];
   // deck: für die Wandrippen (wandrippen.js) – Draufsicht außen, Höhenkörper außen und Höhenkörper zu einem Zug im Seitenriss (u, z) von a0

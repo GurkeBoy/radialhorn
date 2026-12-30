@@ -1,3 +1,4 @@
+// Karte „Wandrippen“ für runde, ovale und rechteckige Hörner und die Radial-Ellipse (Rippen auf dem Mantel).
 import { memo } from "react";
 import { Card, Group, Slider, Toggle, SegmentedButtons, Button, Note, Warn } from "./ui.jsx";
 import { MANTLE_RING_MODES, MANTLE_MIRRORS, MANTLE_LONG_DEFAULT, spreadMantleLong } from "../mantle-ribs.js";

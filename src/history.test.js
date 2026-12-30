@@ -1,3 +1,4 @@
+// Rückgängig und Wiederherstellen (history.js)
 import { describe, it, expect } from "vitest";
 import { createHistory, record, undo, redo, canUndo, canRedo } from "./history.js";
 

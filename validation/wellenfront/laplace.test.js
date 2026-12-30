@@ -1,3 +1,4 @@
+// Laplace-Wellenfronten gegen exakte Fälle
 import { describe, it, expect } from "vitest";
 import { solveLaplace, frontAt, frontCurve, energyCurve, volumeBelow } from "./laplace.js";
 

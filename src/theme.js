@@ -73,6 +73,12 @@ export const THEME_HEX = {
   },
 };
 
+/** Licht und Marker der 3D-Szene (gleich in hell und dunkel). */
+export const SCENE = { sky: "#ffffff", ground: "#3b3935", sun: "#ffffff", rim: "#fff5eb", focus: "#ff3b5c" };
+
+/** Schlagschatten: y-Versatz und Unschärfe [px], Deckkraft. */
+export const shadow = (y, blur, alpha) => `0 ${y}px ${blur}px rgba(0,0,0,${alpha})`;
+
 /** Oberfläche: Hintergründe, Rahmen, Text, Akzent (CSS Custom Properties, Light & Dark). */
 export const UI = {
   bg:               "var(--rh-chrome)",
@@ -93,6 +99,7 @@ export const UI = {
   faint:            "var(--rh-muted)",
   accent:           "var(--rh-accent)",
   accentText:       "#ffffff",
+  knobOff:          "#ffffff",
   accentSoft:       "var(--rh-accent-soft)",
   signal:           "var(--rh-signal)",
   activeBg:         "var(--rh-active-bg)",

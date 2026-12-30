@@ -1,3 +1,4 @@
+// Radialhorn mit elliptischem Querschnitt (ellipse-mesh.js): Luftkörper, Fläche der Wellenfront, Schale
 import { describe, it, expect } from "vitest";
 import { solveHorn, createHornMath, maxLt, makeProfile, computeFillet, computeFilletClothoid, crossSection } from "./horn-math.js";
 import { buildHornGeometry, triangulate, DRAFT_RES, EXPORT_RES, DEFAULT_RES } from "./horn-mesh.js";

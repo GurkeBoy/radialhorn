@@ -10,7 +10,7 @@
 import { createKit } from "./kern.js";
 import { buildRound } from "./rund.js";
 import { buildRadial } from "./radial.js";
-import { buildRadialEdges, kehleOf } from "./kanten.js";
+import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
 import { hasClothoid } from "../horn-math.js";
@@ -21,15 +21,18 @@ import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
+import { deckStart, joinEnd } from "./schalennaht.js";
+import { ringsOnRounding } from "./wandrippen-rundung.js";
 import { meshDefects } from "../mesh-check.js";
+import { bossExits } from "./kehle.js";
 import { step } from "./fortschritt.js";
 import { meshVolume } from "../volume.js";
 
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
- * Wandrippen auf Deckel/Boden (wallRibsCovered), als Luftvolumen mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
- * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch Morph (mit Wand, Mundecken) und gerundete
+ * Wandrippen auf Deckel/Boden (wallRibsCovered), mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
+ * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
  * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
@@ -45,12 +48,13 @@ export function brepUncovered(d) {
 }
 
 /**
- * Runder Throat aus den Formeln (morph.js): Radialhorn, Luftvolumen, nur der Übergang am Throat. Was morphPlan darüber hinaus nicht abdeckt
- * (ohne Traktrix, Deckel im Eingang nicht eben, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
+ * Runder Throat aus den Formeln (morph.js): Radialhorn, nur der Übergang am Throat – Luftvolumen, Schale scharf (shellPlan) und mit gerundeten
+ * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
+ * Eingang nicht eben, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
-  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.wall > 0 || d.morph?.mouth) return false;
-  try { morphPlan(d); return true; } catch { return false; }
+  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
+  try { if (!(d.wall > 0)) morphPlan(d); else if (d.edgeR > 0) edgePlan(d); else shellPlan(d); return true; } catch { return false; }
 }
 
 /**
@@ -58,11 +62,11 @@ function morphCovered(d) {
  * denselben Innenflächen), Wandrippen (Draufsicht und Höhenkörper außen aus radial.js, ohne dessen Schale) und Lamellen, ohne gerundete
  * Kanten (die bauen auf Außenkörper und Luft aus radial.js auf). Grund: an der Kante Seitenwand/Deckel der mit Booleans gebauten Schale
  * scheitern in OpenCascade Bohrungen, und ihr Volumen weicht um 5·10⁻⁶ von der Formel ab (entscheidungen.md, 2026-12-15). Was
- * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung, …), wirft dort – dann radial.js.
+ * shellPlan darüber hinaus nicht abdeckt (Mundabschluss nicht senkrecht zur Wand, Klothoiden-Verrundung ab dem Throat, …), wirft dort – dann radial.js.
  */
 function sewnShellCovered(d) {
   const s = d.s;
-  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.morph?.r > 0 || d.edgeR > 0) return false;
+  if (!s || s.round || s.oval || s.ellipse || !(d.wall > 0) || d.edgeR > 0) return false;
   try { shellPlan(d); return true; } catch { return false; }
 }
 
@@ -83,14 +87,14 @@ function edgesCovered(d) {
  * Querschnitt (quer.js) zur Hülle bzw. zum Luftvolumen (huelle.js); Radialhorn: Draufsicht ∩ Höhenkörper (radial.js), die Schale ohne
  * Anbauten genäht (morph.js, sewnShellCovered).
  * Wandrippen (wandrippen.js) zuletzt, an Schale, Flansch und Stützrippen.
- * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribs? }}  w, F, sec, plain, shell, ribs für die Formelprüfung (pruefung.js); plain:
+ * @returns {{ body, log, w?, F?, sec?, plain?, shell?, ribParts?, holes?, ribs? }}  w, F, sec, plain, shell, ribParts (Seitenrippen und ihre Zylinder einzeln) und holes (ihre Bohrungen), ribs für die Formelprüfung (pruefung.js); plain:
  *   Körper ohne Stütz- und Wandrippen
  */
 export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 ? buildRadialMorph(kit, d) : sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
@@ -100,15 +104,15 @@ export function buildBody(kit, d) {
   // Throat-Flansch nur an der Schale (geometry.js: flange nur mit Wand); Stützrippen danach (stuetzrippen.js) – plain: Körper ohne Rippen
   // für die Formelprüfung der Schale und des Flanschs, shell: Schale ohne Flansch (Wandlage), ribs: Lage der Rippen
   if (d.flange && d.wall > 0) {
-    const shell = b.body, air = b.air();
+    const shell = b.body;
     step("Bau: Throat-Flansch");
-    b.body = withThroatFlange(kit, shell, air, d.flange);
+    b.body = withThroatFlange(kit, shell, d.wall, d.flange, b.turned);
     if (d.flange.ribs) {
       b.shell = shell;
       b.ribs = ribPlan(kit, shell, d.flange, d.wall);
       b.plain = b.body;
       step("Bau: Stützrippen");
-      b.body = withFlangeRibs(kit, b.body, air, b.ribs);
+      b.body = withFlangeRibs(kit, b.body, shell, d.wall, b.ribs);
     }
   }
   if (d.wallRibs) {
@@ -116,22 +120,25 @@ export function buildBody(kit, d) {
     b.plain ??= b.body;
     const r = withWallRibs(kit, d, b.body, { ...b.deck, shell: shell0 }, b.air());
     b.body = r.body;
+    b.ribParts = r.ribParts;
+    b.holes = r.holes;
     b.log.wandrippen = r.log;
   }
   return b;
 }
 
-/** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen). */
-export const brepInput = d => ({
+/** Die Teile des Entwurfs, die der Bau braucht – klonbar für den Worker (exportDesign trägt auch Funktionen); Ringe am runden Throat: ringsOnRounding. */
+export const brepInput = d => ringsOnRounding({
   s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
   // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
   hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,
+  bossExits: d.morph?.r > 0 ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
 });
 
 /**
  * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
  * die Prüfung in einer frischen Instanz (checkStep).
- * @returns {{ step, r, parts: { plain?, shell? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
+ * @returns {{ step, r, parts: { plain?, shell?, ribParts, holes? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
  */
 export function buildStep(kit, d, fileName) {
   const b = buildBody(kit, d);
@@ -140,7 +147,7 @@ export function buildStep(kit, d, fileName) {
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
   return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, faces: r.faces },
-    parts: { plain: text(b.plain), shell: text(b.shell) }, ribs: b.ribs, log: b.log };
+    parts: { plain: text(b.plain), shell: text(b.shell), ribParts: (b.ribParts ?? []).map(text), holes: b.holes }, ribs: b.ribs, log: b.log };
 }
 
 /**
@@ -156,8 +163,10 @@ export function checkStep(kit, d, built, dense = false) {
   if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
     throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);
   const read = text => text && kit.fromCad(kit.readStep(text));
-  const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribs: built.ribs };
-  return formCheck(kit, d, b, dense);
+  const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribParts: built.parts.ribParts.map(read), holes: built.parts.holes, ribs: built.ribs };
+  const fc = formCheck(kit, d, b, dense);
+  if (dense && fc.over.length) return fc;
+  return { ...fc, r: { ...fc.r, splitter: kit.slivers(b.body) } };
 }
 
 /**
@@ -189,7 +198,7 @@ export async function brepStep(openOC, d, fileName, onProgress = () => {}) {
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const step = kit.stepText(cad, fileName);
   const back = kit.report(kit.readStep(step));
-  // zurückgelesen dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (OpenCascade, je ≈ 2·10⁻⁸ relativ)
+  // zurückgelesen dasselbe Volumen bis auf die Fehlerschätzungen beider Rechnungen (kern.js, sameVolume)
   if (!back.valid || back.solids !== 1 || !kit.sameVolume(r, back))
     throw new Error(`STEP zurückgelesen: ${back.valid ? "gültig" : "ungültig"}, ${back.solids} Körper, Volumen ${back.volume.toFixed(1)} statt ${r.volume.toFixed(1)} mm³`);
   return { step, volume: r.volume, faces: r.faces };

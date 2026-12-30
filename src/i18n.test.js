@@ -1,3 +1,4 @@
+// Wörterbücher (locales/): gleiche Schlüssel und Platzhalter wie Deutsch, keine leeren Texte; translate und Spracherkennung
 import { describe, it, expect } from "vitest";
 import { LANGUAGES, detectLanguage, translate } from "./i18n.js";
 

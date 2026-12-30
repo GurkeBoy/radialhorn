@@ -1,7 +1,9 @@
+// React-Hooks: Größe, Zoom, gedrosselte Werte, Rechnen im Web Worker, gespeicherte Einstellungen, Rückgängig.
 import { useState, useEffect, useRef } from "react";
 import { readSetting, writeSetting } from "./settings.js";
 import * as H from "./history.js";
 import { createGeometryEngine, adoptGeometry } from "./geometry.js";
+import { createLatestWorker } from "./latest-worker.js";
 
 /** Größe eines DOM-Elements, laufend per ResizeObserver gemessen. */
 export function useSize(ref) {
@@ -99,38 +101,30 @@ export function useThrottledValue(value, gap = 8) {
 }
 
 /**
- * Web Worker, der immer nur die neueste Eingabe rechnet: Es läuft höchstens eine Berechnung; Eingaben,
- * die währenddessen kommen, ersetzen einander, nur die neueste wird danach gerechnet. Der Worker lebt
- * so lange wie die Komponente (sein Zustand, z. B. Zwischenspeicher, bleibt erhalten).
+ * Eingabe laufend im Web Worker rechnen, immer nur die neueste (latest-worker.js). Der Worker lebt so lange wie die Komponente.
  * @param create    () ⇒ new Worker(new URL(…, import.meta.url)) – so an der Aufrufstelle, sonst bündelt Vite den Worker nicht
  * @param message   Eingabe ⇒ Nachricht an den Worker
  * @param onResult  Antwort des Workers (ohne Fehler) ⇒ void; wanted = die zuletzt gesendete Eingabe (null: keine mehr gewollt)
  * @param skip      Eingabe ⇒ true, wenn nichts zu senden ist
+ * @param onError   (Meldung, Eingabe) ⇒ void, zusätzlich zur Ausgabe in der Konsole
  */
-function useLatestWorker(create, input, message, onResult, label, skip = inp => !inp) {
-  const ref = useRef(null);
-  const handle = useRef(onResult);
-  useEffect(() => { handle.current = onResult; });
+function useLatestWorker(create, input, message, onResult, label, { skip = inp => !inp, onError = () => {} } = {}) {
+  const ref = useRef(null), wanted = useRef(null);
+  const handle = useRef({ onResult, onError });
+  useEffect(() => { handle.current = { onResult, onError }; });
   useEffect(() => {
-    const worker = create();
-    const st = { busy: false, pending: null, wanted: null };
-    st.send = inp => { st.busy = true; worker.postMessage(message(inp)); };
-    worker.onmessage = ({ data }) => {
-      st.busy = false;
-      if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (data.error) { console.error(label + ":", data.error); return; }
-      handle.current(data, st.wanted);
-    };
-    ref.current = st;
-    return () => { worker.terminate(); ref.current = null; };
+    const latest = createLatestWorker({
+      create, message,
+      onResult: data => handle.current.onResult(data, wanted.current),
+      onError: (msg, job) => { console.error(label + ":", msg); handle.current.onError(msg, job); },
+    });
+    ref.current = latest;
+    return () => { latest.close(); ref.current = null; };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps -- ein Worker je Komponente
   useEffect(() => {
-    const st = ref.current;
-    if (!st) return;
-    st.wanted = input;
-    if (skip(input)) { st.pending = null; return; }
-    if (st.busy) st.pending = input;
-    else st.send(input);
+    wanted.current = input;
+    if (skip(input)) ref.current?.skip();
+    else ref.current?.request(input);
   }, [input]);   // eslint-disable-line react-hooks/exhaustive-deps -- nur bei neuen Eingaben senden
 }
 
@@ -145,7 +139,7 @@ export function useGeometry(params) {
   const first = useRef(state.params);
   useLatestWorker(() => new Worker(new URL("./geometry.worker.js", import.meta.url), { type: "module" }), params, prm => ({ params: prm }),
     data => setState(prev => adoptGeometry(prev, data)), "Geometrie",
-    prm => prm === first.current);   // erster Stand ist schon gerechnet
+    { skip: prm => prm === first.current });   // erster Stand ist schon gerechnet
   return state;
 }
 
@@ -163,7 +157,8 @@ export function useSimulation(input) {
 
 /**
  * Berechnete Wellenfronten (wavefront/engine.js) zu input = { key, geometry, corners } oder null, im Web Worker. Gerechnet wird erst,
- * wenn die Eingabe settle ms ruht (eine Rechnung dauert Sekunden). Liefert nur das Ergebnis zu genau dieser Eingabe, sonst null.
+ * wenn die Eingabe settle ms ruht (eine Rechnung dauert Sekunden). Liefert nur das Ergebnis zu genau dieser Eingabe, sonst null;
+ * scheitert sie, { key, error }.
  */
 export function useWavefront(input, settle = 300) {
   const [settled, setSettled] = useState(null);
@@ -173,7 +168,7 @@ export function useWavefront(input, settle = 300) {
   }, [input, settle]);
   const [output, setOutput] = useState(null);
   useLatestWorker(() => new Worker(new URL("./wavefront/wavefront.worker.js", import.meta.url), { type: "module" }), settled, inp => ({ input: inp }),
-    data => setOutput(data.output), "Wellenfronten");
+    data => setOutput(data.output), "Wellenfronten", { onError: (msg, inp) => setOutput({ key: inp.key, error: msg }) });
   return input && output?.key === input.key ? output : null;
 }
 

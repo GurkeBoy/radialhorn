@@ -1,3 +1,4 @@
+// 1D-Simulation (simulation.js) gegen Sonderfälle mit bekannter Lösung: Transfermatrix, Zylinder, unendliche Hörner, Energieerhaltung, Strahlungsimpedanz, Treiber
 import { describe, it, expect } from "vitest";
 import {
   airAt, logFrequencies, sampleStep, transverseLimit, cx, abs,

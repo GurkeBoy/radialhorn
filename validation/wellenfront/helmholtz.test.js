@@ -1,3 +1,4 @@
+// Helmholtz-Referenz für runde Hörner gegen bekannte Lösungen
 import { describe, it, expect } from "vitest";
 import { throatImpedance, meshFor, outgoing } from "./helmholtz.js";
 import { radiationImpedance } from "../../src/simulation.js";

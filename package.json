@@ -18,6 +18,7 @@
     "lint": "eslint .",
     "hornresp": "node validation/hornresp/referenz.js",
     "hornresp:import": "node validation/hornresp/import.js",
+    "struktur": "node validation/struktur.mjs",
     "wellenfront": "node validation/wellenfront/empfindlichkeit.js",
     "wellenfront:laplace": "node validation/wellenfront/vergleich.js",
     "wellenfront:3d": "node validation/wellenfront/vergleich3d.js",

@@ -744,14 +744,32 @@ export function simplifyPlate(path, rows, planTol = SIMPLIFY_PLAN, heightTol = S
 }
 
 const CYLINDER_SEGMENTS = 48;   // Ecken der Zylinder
+const FOOT_SHARE = 0.8, FOOT_MIN = 0.5;   // Boden eines Zylinders: höchstens so tief in der Wand (Anteil der Wandstärke), mindestens so tief [mm]
+
+/**
+ * Boden eines Zylinders auf der Wand: eine Ebene mit deren Neigung, damit er überall ähnlich tief steckt. Eben quer zur Achse reichte er auf einer
+ * gerundeten Wand auf der einen Seite bis in den Hornkanal, um auf der anderen nicht in der Luft zu hängen (bei 8 mm Wand 3,4 mm, 2026-12-27).
+ * @param W     Wand in der Mitte, Abstand entlang der Achse
+ * @param rim   Wand am Rand, gleichmäßig rundum: der Punkt i liegt bei R·(cos, sin)(2π·i/n) entlang (U, V)
+ * @param e     Einbettung der Rippen; der Zylinder steckt halb so tief: gleich tief berührte sein Boden an der tiefsten Stelle deren Unterseite, und
+ *              OpenCascade verlor beim Vereinen Stücke (2026-12-27). wall: Wandstärke
+ * @returns {{ low, u, v } | null}  Boden low + u·a + v·b am Punkt (a, b) quer zur Achse; null: die Wand ist zu dünn dafür
+ */
+export function cylinderFoot(W, rim, R, e, wall) {
+  const n = rim.length, cs = rim.map((_, i) => [Math.cos(2 * Math.PI * i / n), Math.sin(2 * Math.PI * i / n)]);
+  const [u, v] = [0, 1].map(k => 2 / (n * R) * rim.reduce((a, w, i) => a + w * cs[i][k], 0));
+  const over = [W, ...rim.map((w, i) => w - R * (u * cs[i][0] + v * cs[i][1]))], lo = Math.min(...over), arch = Math.max(...over) - lo;
+  const room = FOOT_SHARE * wall * Math.hypot(1, u, v) - arch;   // entlang der Achse gemessen, senkrecht zur Wand ist es weniger
+  return room < FOOT_MIN ? null : { low: lo - Math.min(e / 2, room), u, v };
+}
 
 /**
  * Zylinder mit Bohrung als geschlossener Körper: Mantel und Bohrungswand als Kreisgitter (STEP: Zylinderflächen), Deckring,
  * Bohrungsgrund und Boden eben. Lage: Punkt C + R·(cos·U + sin·V) + u·A, u entlang der Achse A (Boden bottom, Deckel top,
- * Grund der Bohrung bore); U, V, A paarweise senkrecht, Länge 1. r = 0: ohne Bohrung.
+ * Grund der Bohrung bore); U, V, A paarweise senkrecht, Länge 1. r = 0: ohne Bohrung. lean [u, v]: Neigung des Bodens (cylinderFoot).
  * @returns {{ surfaces, volume }}  surfaces mit body: name (ein Körper im STEP)
  */
-export function cylinderBody(name, C, A, U, V, R, r, bottom, top, bore, section = "wandrippen") {
+export function cylinderBody(name, C, A, U, V, R, r, bottom, top, bore, section = "wandrippen", lean = [0, 0]) {
   const at = (rad, a, u) => [0, 1, 2].map(i => C[i] + rad * (Math.cos(a) * U[i] + Math.sin(a) * V[i]) + u * A[i]);
   const ring = (rad, u) => Array.from({ length: CYLINDER_SEGMENTS }, (_, q) => at(rad, 2 * Math.PI * q / CYLINDER_SEGMENTS, u));
   const radial = p => { const d = sub(p, C), k = d[0] * A[0] + d[1] * A[1] + d[2] * A[2]; return [d[0] - k * A[0], d[1] - k * A[1], d[2] - k * A[2]]; };
@@ -759,7 +777,7 @@ export function cylinderBody(name, C, A, U, V, R, r, bottom, top, bore, section 
   const up = A, down = [-A[0], -A[1], -A[2]];
   const axis = u => [C[0] + u * A[0], C[1] + u * A[1], C[2] + u * A[2]];
   const fanTris = (loop, center, dir) => loop.flatMap((p, q) => oriented(center, p, loop[(q + 1) % loop.length], dir));
-  const outTop = ring(R, top), outBottom = ring(R, bottom);
+  const outTop = ring(R, top), outBottom = Array.from({ length: CYLINDER_SEGMENTS }, (_, q) => { const a = 2 * Math.PI * q / CYLINDER_SEGMENTS; return at(R, a, bottom + R * (lean[0] * Math.cos(a) + lean[1] * Math.sin(a))); });
   const surfaces = [
     { name: `${name}.mantel`, section, body: name, outward: radial, grid: [closed(outBottom), closed(outTop)] },
     { name: `${name}.boden`, section, body: name, oriented: true, triangles: fanTris(outBottom, axis(bottom), down) },

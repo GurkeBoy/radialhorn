@@ -1,3 +1,4 @@
+// Unsicherheitsband (uncertainty.js): Bereich 20 Hz – 20 kHz, Werte positiv und geordnet, wann es keines gibt
 import { describe, it, expect } from "vitest";
 import { uncertaintyBand, uncertaintyGap } from "./uncertainty.js";
 import { UNCERTAINTY, UNCERTAINTY_F, UNCERTAINTY_HORNS } from "./uncertainty-data.js";

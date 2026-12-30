@@ -72,7 +72,9 @@ export function createKit(oc) {
   const cut = (a, b) => run(new oc.BRepAlgoAPI_Cut(a, b, P));
   const common = (a, b) => run(new oc.BRepAlgoAPI_Common(a, b, P));
   const fuse = (a, b) => run(new oc.BRepAlgoAPI_Fuse(a, b, P));
-  /** Körper a mit vielen Werkzeugen in EINER Operation vereinen (die Werkzeuge dürfen sich gegenseitig durchdringen). Je Einzelvereinigung
+  /** Körper a mit vielen Werkzeugen in EINER Operation vereinen (statt nacheinander). Die Werkzeuge dürfen sich nicht
+   *  gegenseitig durchdringen: mit Längsrippe, Querrippen und Zylindern der Seite zugleich blieben von 51 776 mm³ still 7037 übrig, Ergebnis
+   *  gültig (gemessen 2026-12-24) – erst untereinander vereinen, danach mit missing prüfen. Je Einzelvereinigung
    *  wuchs der wasm-Speicher um die Datenstruktur des ganzen Horns (Ring mit drei Seitenlängsrippen und Zylindern: 42 Schritte, bis an die
    *  Grenze von 4,3 GB, gemessen 2026-12-20). */
   const fuseMany = (a, tools) => {
@@ -89,6 +91,41 @@ export function createKit(oc) {
     const out = [], ex = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum[type], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
     for (; ex.More(); ex.Next()) out.push(ex.Current());
     return out;
+  }
+  /**
+   * Was von a in b fehlt: die Reststücke von a − b (leer = nichts verloren). Für Kontrollen: der Schnitt lässt a und b unverändert. Ohne
+   * SetNonDestructive hebt ein Boolean die Toleranzen seiner Eingaben – ein Prüfschnitt setzte sie an vereinten Rampen von 1,7·10⁻⁴ auf
+   * 36 mm und zerstörte den Körper, den er prüfen sollte (gemessen 2026-12-22, docs/entscheidungen.md). Für Körper, die danach weiter
+   * verwendet werden. Auch dieser Schnitt kann irren, bisher nur zur sicheren Seite: am Horn mit Klothoide 150 und Stützrippen gab er
+   * a ungeschnitten zurück (alles „fehlt“), wo der gewöhnliche richtig lag – die Prüfungen am fertigen Körper (pruefung.js) nehmen cut.
+   */
+  function missing(a, b) {
+    const args = new oc.NCollection_List_TopoDS_Shape(), tools = new oc.NCollection_List_TopoDS_Shape(), op = new oc.BRepAlgoAPI_Cut();
+    args.Append(a); tools.Append(b);
+    op.SetArguments(args); op.SetTools(tools); op.SetNonDestructive(true); op.Build(new oc.Message_ProgressRange());
+    if (!op.IsDone()) { op.delete(); throw new Error("Kontrollschnitt gescheitert"); }
+    return parts(run(op), "TopAbs_SOLID");
+  }
+  /**
+   * Körper untereinander vereinen: je zusammenhängender Gruppe ein Körper. Getrennte Gruppen bleiben getrennt – als ein Verbund (Compound)
+   * weiter vereint, fehlten danach Stücke (gemessen 2026-12-24, drei Seitenlängsrippen mit Querrippen). Verlorenes wirft.
+   */
+  function fuseConnected(solids) {
+    let groups = [];
+    for (const so of solids) {
+      let cur = { shape: so, members: [so] };
+      const rest = [];
+      for (const g of groups) {
+        const f = parts(fuse(cur.shape, g.shape), "TopAbs_SOLID");
+        if (f.length === 1) cur = { shape: f[0], members: [...cur.members, ...g.members] }; else rest.push(g);
+      }
+      groups = [...rest, cur];
+    }
+    for (const g of groups) if (g.members.length > 1) {
+      const lost = g.members.map(m => missing(m, g.shape).length);
+      if (lost.some(n => n > 0)) throw new Error(`Vereinen: Stücke gehen verloren (${lost.join(", ")})`);
+    }
+    return groups.map(g => g.shape);
   }
   /**
    * Gerade Kanten aus den eigenen Eckpunkten neu: eine Kante aus einem Boolean erbt die Gerade des Werkzeugs samt Ursprung (bei den
@@ -121,7 +158,9 @@ export function createKit(oc) {
   // ── Auswertung, STEP ──
   /**
    * Volumen mit Genauigkeitsvorgabe 1e-7 (ohne rechnet OpenCascade große Spline-Flächen auf ≈ 0,15 % ungenau, siehe export.md) und der
-   * Fehlerschätzung, die OpenCascade dazu liefert (relativ; gemessen 2026-12-12 ≈ 1,5–2·10⁻⁸).
+   * Fehlerschätzung, die OpenCascade dazu liefert (relativ). Beides ist KEINE Schranke: an Rippen lag das Volumen bis 1 % daneben bei
+   * geschätzten 3·10⁻⁷ (gemessen 2026-12-22, docs/entscheidungen.md). Nur zum Vergleich gleicher Körper und für grobe Größen; ob etwas
+   * fehlt, direkt am Körper prüfen (missing).
    */
   function volumeAndError(shape) {
     const props = new oc.GProp_GProps();
@@ -129,12 +168,35 @@ export function createKit(oc) {
     return { volume: props.Mass(), error };
   }
   const volumeOf = shape => volumeAndError(shape).volume;
-  /** Zwei Volumenrechnungen (report) gleich bis auf ihre eigenen Fehlerschätzungen. */
+  /** Derselbe Körper vor und nach STEP: gleich gemessen, der Messfehler steckt in beiden Werten (Schwelle: beide Fehlerschätzungen). */
   const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError;
   function areaOf(shape) {
     const props = new oc.GProp_GProps();
     oc.BRepGProp.SurfaceProperties(shape, props, 1e-7, false);
     return props.Mass();
+  }
+  function lengthOf(shape) {
+    const props = new oc.GProp_GProps();
+    oc.BRepGProp.LinearProperties(shape, props, false, false);
+    return props.Mass();
+  }
+  /**
+   * Splitter: schmalste Fläche (mittlere Breite 2 · Fläche / Umfang) und kürzeste Kante [mm] mit Ort (Schwerpunkt, x, h, z). Schmaler als ein
+   * üblicher Verrundungsradius heißt: in CAD an dieser Stelle nicht zu verrunden.
+   */
+  function slivers(shape) {
+    const place = f => { const p = new oc.GProp_GProps(); f(p); const c = p.CentreOfMass(); return [c.X(), c.Y(), c.Z()].map(v => v.toFixed(1)).join(", "); };
+    const r = { breite: Infinity, breiteOrt: "", kante: Infinity, kanteOrt: "" };
+    for (const f of parts(shape, "TopAbs_FACE")) {
+      const b = 2 * areaOf(f) / lengthOf(f);
+      if (b < r.breite) Object.assign(r, { breite: b, breiteOrt: place(p => oc.BRepGProp.SurfaceProperties(f, p, 1e-7, false)) });
+    }
+    for (const e of parts(shape, "TopAbs_EDGE")) {
+      if (oc.BRep_Tool.Degenerated(oc.TopoDS.Edge(e))) continue;
+      const l = lengthOf(e);
+      if (l < r.kante) Object.assign(r, { kante: l, kanteOrt: place(p => oc.BRepGProp.LinearProperties(e, p, false, false)) });
+    }
+    return r;
   }
   function report(shape) {
     const types = {};
@@ -178,22 +240,43 @@ export function createKit(oc) {
    */
   function meshTriangles(shape, lin, ang) {
     new oc.BRepMesh_IncrementalMesh(shape, lin, false, ang, false);
-    const triangles = [];
+    const triangles = [], byFace = [];   // byFace: dieselben Dreiecke je Fläche
     let flat = 0;
     const same = (u, v) => u[0] === v[0] && u[1] === v[1] && u[2] === v[2];
     for (const f of parts(shape, "TopAbs_FACE")) {
       const face = oc.TopoDS.Face(f), loc = new oc.TopLoc_Location();
       const tr = oc.BRep_Tool.Triangulation(face, loc, 0);
       if (!tr || tr.IsNull?.()) throw new Error("Vernetzen: Fläche ohne Netz");
-      const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [];
-      for (let i = 1; i <= tr.NbNodes(); i++) { const q = tr.Node(i).Transformed(T); pts[i] = [q.X(), q.Y(), q.Z()]; }
+      const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [], own = [];
+      byFace.push(own);
+      // An einer Ecke der Fläche setzt der Vernetzer manchmal einen zweiten Punkt dicht daneben (5·10⁻⁶ mm, Ende einer Schnittkurve; gemessen 2026-12-29),
+      // aber nicht in jeder Fläche, die sie teilt: das Netz hätte dort ein Loch, der Körper nicht. Näher als die Baugenauigkeit ist es die Ecke selbst
+      const corners = parts(f, "TopAbs_VERTEX").map(v => { const q = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)); return [q.X(), q.Y(), q.Z()]; });
+      for (let i = 1; i <= tr.NbNodes(); i++) {
+        const q = tr.Node(i).Transformed(T), p = [q.X(), q.Y(), q.Z()];
+        pts[i] = corners.find(c => Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]) <= EPS_FORM) ?? p;
+      }
       for (let i = 1; i <= tr.NbTriangles(); i++) {
         const t = tr.Triangle(i), a = pts[t.Value(1)], b = pts[t.Value(2)], c = pts[t.Value(3)];
         if (same(a, b) || same(b, c) || same(c, a)) { flat++; continue; }
-        triangles.push(rev ? [a, c, b] : [a, b, c]);
+        own.push(rev ? [a, c, b] : [a, b, c]);
       }
+      for (const t of own) triangles.push(t);
     }
-    return { triangles, flat };
+    return { triangles, byFace, flat };
+  }
+  /** Genauer Abstand eines Punkts zur Oberfläche eines Körpers (auch von innen): p → mm. */
+  function distToFaces(shape) {
+    const builder = new oc.TopoDS_Builder(), comp = new oc.TopoDS_Compound();
+    builder.MakeCompound(comp);
+    for (const f of parts(shape, "TopAbs_FACE")) builder.Add(comp, f);
+    return p => {
+      const op = new oc.BRepExtrema_DistShapeShape(new oc.BRepBuilderAPI_MakeVertex(new oc.gp_Pnt(...p)).Vertex(), comp);
+      if (!op.IsDone()) throw new Error("Abstand zur Oberfläche gescheitert");
+      const v = op.Value();
+      op.delete();
+      return v;
+    };
   }
   /** Umkehrung von toCad: CAD → App-Koordinaten (Prüfung am zurückgelesenen STEP). */
   function fromCad(shape) {
@@ -244,7 +327,8 @@ export function createKit(oc) {
   function fitForm(form, a, b, eps = EPS_FORM, ends = {}) {
     const dirAt = u => { const d = form.D(u), l = Math.hypot(d[0], d[1]); return [d[0] / l, d[1] / l]; };
     const dense = Array.from({ length: 4001 }, (_, j) => a + (b - a) * j / 4000);
-    let knots = [0, 0.25, 0.5, 0.75, 1].map(f => a + (b - a) * f);
+    let knots = [...[0, 0.25, 0.5, 0.75, 1].map(f => a + (b - a) * f), ...(ends.knots ?? [])].sort((p, q) => p - q);
+    knots = knots.filter((u, k) => k === 0 || u - knots[k - 1] > 1e-9 * (b - a));
     for (let it = 0; it < 30; it++) {
       const n = knots.length - 1;
       const pts = knots.map((u, k) => k === 0 && ends.p0 ? ends.p0 : k === n && ends.p1 ? ends.p1 : form.P(u));
@@ -445,8 +529,8 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, parts, revolve,
-    volumeOf, sameVolume, areaOf, report, meshTriangles, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
+    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, missing, parts, revolve,
+    volumeOf, sameVolume, areaOf, slivers, report, meshTriangles, distToFaces, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };
 }

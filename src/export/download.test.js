@@ -1,3 +1,4 @@
+// Speichern von Dateien (download.js): Dialog, Abbruch, Fehler nach dem Dialog, Endungen
 import { describe, it, expect, afterEach } from "vitest";
 import { downloadFile, fileExtension } from "./download.js";
 

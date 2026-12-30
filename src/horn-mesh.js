@@ -1441,8 +1441,10 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
   const vaneSet = vanes ? vaneBodies(s, airTriangles(surfacesOf(air)), vanes, t) : null;
   // Wandrippen und Zylinder: eigene geschlossene Körper auf Deckel und Boden, Höhen aus dem Außenkörper (wall-ribs.js)
   // Radius der äußeren Längskante je Wellenfront: Eckradius innen (runder Throat, Mundverrundung) + Kantenradius (outerRows, roundEdges)
-  const edgeRound = z => (morph ? cornerRadius(wavefrontAtAxis(s, z).sWall, morph) : 0) + Math.min(edgeR || 0, t);
-  const ribSet = wallRibs ? wallRibBodies(wallRibs, surfaceTriangles(surfacesOf(outer)), t, edgeRound) : null;
+  const cornerRound = z => morph ? cornerRadius(wavefrontAtAxis(s, z).sWall, morph) : 0;
+  const edgeRound = z => cornerRound(z) + Math.min(edgeR || 0, t);
+  const wallRound = z => morph ? cornerRadius(wallArcLength(s, Math.min(s.zMouth, Math.max(0, z))), morph) : 0;   // am Wandpunkt statt auf der Achse
+  const ribSet = wallRibs ? wallRibBodies(wallRibs, surfaceTriangles(surfacesOf(outer)), t, edgeRound, cornerRound, wallRound) : null;
 
   const radialOut = ([x, , z]) => [x, 0, z - s.zFocus];
   const am = air.mouth, om = outer.mouth;
@@ -1495,7 +1497,7 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
     ribs: ribs && { count: ribs.count, length: ribs.length, overlap: ribs.overlap, shapes: ribs.shapes, thickness: layout.ribs.thickness },
     vanes: vaneSet && vaneSet.count > 0 ? { count: vaneSet.count, overlap: vaneSet.overlap, cavity: vaneSet.cavity, thickness: vanes.thickness } : null,
     wallRibs: ribSet && (ribSet.count > 0 || ribSet.bosses > 0) ? {
-      count: ribSet.count, bosses: ribSet.bosses, overlap: ribSet.overlap, volume: ribSet.volume, limitedBores: ribSet.limitedBores, droppedBosses: ribSet.droppedBosses,
+      count: ribSet.count, bosses: ribSet.bosses, overlap: ribSet.overlap, volume: ribSet.volume, limitedBores: ribSet.limitedBores, droppedBosses: ribSet.droppedBosses, bossShort: ribSet.bossShort,
     } : null,
   };
 }

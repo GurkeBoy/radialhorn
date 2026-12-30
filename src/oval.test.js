@@ -1,3 +1,4 @@
+// Ovale Form (oval.js, oval-mesh.js): Lösung, Wellenfrontfläche, Körper
 import { describe, it, expect } from "vitest";
 import { ovalSolution, ovalAxisSpec, curvesOf, ovalWavefront, crossSectionOval, ovalMouthArea } from "./oval.js";
 import { buildOvalHornGeometry, buildOvalShellGeometry, ovalShellOutline, ovalStations } from "./oval-mesh.js";

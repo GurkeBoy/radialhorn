@@ -15,11 +15,27 @@ import { EPS_FORM } from "./formen.js";
 
 /** Rationaler Viertelkreis von (1, 0) nach (0, 1): Pole, Gewichte (Grad 2, exakt). */
 export const QUARTER = { x: [1, 1, 0], y: [0, 1, 1], w: [1, Math.SQRT1_2, 1] };
+/** So viele Stützstellen je Richtung höchstens beim Anpassen einer Fläche (gebraucht werden bis rund 150). */
+const GRID_MAX = 1000;
+
 /** Parameter v (0 … 1) des rationalen Viertelkreises → (cos ψ, sin ψ) des Punkts, den die Tensorfläche dort hat. */
 export function quarterCs(v) {
   const n0 = (1 - v) ** 2, n1 = 2 * v * (1 - v) * QUARTER.w[1], n2 = v * v, den = n0 + n1 + n2;
   return [(n0 + n1) / den, (n1 + n2) / den];
 }
+
+/**
+ * Zwischenobjekte von OpenCascade nach Gebrauch freigeben. Der wasm-Speicher einer Instanz wächst nur, höchstens bis 4 GB, und JavaScript räumt
+ * dort nicht auf: fünf Seitenlängsrippen am runden Throat waren fertig gebaut und scheiterten beim Schreiben am vollen Speicher („table index is
+ * out of bounds“, 2026-12-29). work(tmp) bekommt tmp(x) → x; alles so Gemerkte ist danach freigegeben, auch nach einem Fehler – das Ergebnis
+ * also nie mit tmp anlegen. Ergebnisse, die OpenCascade als eigene Form oder gezählten Griff zurückgibt, bleiben gültig.
+ */
+export function freeing(work) {
+  const own = [], tmp = x => (own.push(x), x);
+  try { return work(tmp); } finally { for (const x of own.reverse()) x.delete(); }
+}
+
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 export function createSurfaces(kit) {
   const { oc, parts, volumeOf } = kit;
@@ -29,43 +45,57 @@ export function createSurfaces(kit) {
    * B-Spline-Kurve durch Punkte zu vorgegebenen Parametern (Interpolation, keine Tangenten). Sind alle Punkte gleich (entartete Kante,
    * z. B. eine Rundung, die einen festen Punkt umläuft), alle Pole auf diesem Punkt, Knoten wie bei der Interpolation zu denselben
    * Parametern – so passt die Kurve zu ihren Nachbarn in einer Tensorfläche (GeomAPI_Interpolate wirft bei gleichen Punkten).
+   * ends: Ableitungen am Anfang und Ende (sonst natürlich).
    */
-  function interpAt(points, params) {
+  function interpAt(points, params, ends = null) {
     // gleich bis auf Rundung (1·10⁻⁹ mm): die Punkte kommen aus einer Rechnung, die denselben Punkt auf verschiedenen Wegen trifft
     const same = points.every(p => Math.hypot(p[0] - points[0][0], p[1] - points[0][1], p[2] - points[0][2]) <= 1e-9);
     if (same) {
       const c = interpAt(params.map(u => [u, 0, 0]), params), p0 = P3(points[0]);
       for (let k = 1; k <= c.NbPoles(); k++) c.SetPole(k, p0);
+      p0.delete();
       return c;
     }
-    const pts = new oc.NCollection_Array1_gp_Pnt(1, points.length), par = new oc.NCollection_Array1_double(1, params.length);
-    points.forEach((p, i) => pts.SetValue(i + 1, P3(p)));
-    params.forEach((u, i) => par.SetValue(i + 1, u));
-    const ip = new oc.GeomAPI_Interpolate(new oc.NCollection_HArray1_gp_Pnt(pts), new oc.NCollection_HArray1_double(par), false, 1e-12);
-    ip.Perform();
-    if (!ip.IsDone()) throw new Error("Interpolation gescheitert");
-    return ip.Curve();
+    return freeing(tmp => {
+      const pts = tmp(new oc.NCollection_Array1_gp_Pnt(1, points.length)), par = tmp(new oc.NCollection_Array1_double(1, params.length));
+      points.forEach((p, i) => { const q = P3(p); pts.SetValue(i + 1, q); q.delete(); });
+      params.forEach((u, i) => par.SetValue(i + 1, u));
+      const ip = tmp(new oc.GeomAPI_Interpolate(tmp(new oc.NCollection_HArray1_gp_Pnt(pts)), tmp(new oc.NCollection_HArray1_double(par)), false, 1e-12));
+      if (ends) ip.Load(tmp(new oc.gp_Vec(...ends[0])), tmp(new oc.gp_Vec(...ends[1])), false);
+      ip.Perform();
+      if (!ip.IsDone()) throw new Error("Interpolation gescheitert");
+      return ip.Curve();
+    });
   }
   const xyz = p => [p.X(), p.Y(), p.Z()];
+  /** Koordinaten eines Punkts, den OpenCascade eigens dafür zurückgibt (Value, Pole): lesen und freigeben. */
+  const read = p => { const q = xyz(p); p.delete(); return q; };
+  const put = (P, i, j, p) => { P.SetValue(i, j, p); p.delete(); };
 
   /**
    * Tensor-Interpolation mit vorgegebenen Parametern: S(us[i], vs[j]) = F(us[i], vs[j]). Erst jede Spalte (fester v) über u, dann die Pole
    * gleichen Index über v. Die Fläche behält die Parameter der Formel (u, v): Flächen aus derselben Parametrisierung (Innenwand und ihr
    * Versatz) passen Punkt für Punkt zusammen, eine Regelfläche zwischen ihren Rändern verbindet zugehörige Punkte.
+   * F.dv0, F.dv1 (u → Vektor): Ableitung nach v bei v = 0 und 1. Sie gilt dann genau, über u wie die Punkte interpoliert: zwei Flächen mit
+   * zueinander passender Ableitung am gemeinsamen Rand lassen sich zu einer verbinden (joinV). F.du0, F.du1 (v → Vektor) ebenso nach u (joinU);
+   * mit beiden dazu F.duv [[v = 0: u = 0, u = 1], [v = 1: u = 0, u = 1]], die Ableitungen von dv0 und dv1 nach u.
    */
   function tensorInterp(F, us, vs) {
-    const cols = vs.map(v => interpAt(us.map(u => F(u, v)), us));
+    const cols = vs.map(v => interpAt(us.map(u => F(u, v)), us, F.du0 ? [F.du0(v), F.du1(v)] : null));
+    const ends = F.dv0 ? [F.dv0, F.dv1].map((D, i) => interpAt(us.map(u => D(u)), us, F.duv?.[i] ?? null)) : [];
     const c0 = cols[0], nu = c0.NbPoles();
-    const rows = Array.from({ length: nu }, (_, k) => interpAt(cols.map(c => xyz(c.Pole(k + 1))), vs));
+    const rows = Array.from({ length: nu }, (_, k) => interpAt(cols.map(c => read(c.Pole(k + 1))), vs, F.dv0 ? ends.map(c => read(c.Pole(k + 1))) : null));
     const r0 = rows[0], nv = r0.NbPoles();
-    const P = new oc.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
-    rows.forEach((r, k) => { for (let l = 0; l < nv; l++) P.SetValue(k + 1, l + 1, r.Pole(l + 1)); });
-    const arr = (n, get, T) => { const a = new T(1, n); for (let i = 0; i < n; i++) a.SetValue(i + 1, get(i + 1)); return a; };
-    const surf = new oc.Geom_BSplineSurface(P,
-      arr(c0.NbKnots(), i => c0.Knot(i), oc.NCollection_Array1_double), arr(r0.NbKnots(), i => r0.Knot(i), oc.NCollection_Array1_double),
-      arr(c0.NbKnots(), i => c0.Multiplicity(i), oc.NCollection_Array1_int), arr(r0.NbKnots(), i => r0.Multiplicity(i), oc.NCollection_Array1_int),
-      c0.Degree(), r0.Degree(), false, false);
-    for (const c of [...cols, ...rows]) c.delete();   // Speicher von wasm: Zwischenkurven freigeben
+    const surf = freeing(tmp => {
+      const P = tmp(new oc.NCollection_Array2_gp_Pnt(1, nu, 1, nv));
+      rows.forEach((r, k) => { for (let l = 0; l < nv; l++) put(P, k + 1, l + 1, r.Pole(l + 1)); });
+      const arr = (n, get, T) => { const a = tmp(new T(1, n)); for (let i = 0; i < n; i++) a.SetValue(i + 1, get(i + 1)); return a; };
+      return new oc.Geom_BSplineSurface(P,
+        arr(c0.NbKnots(), i => c0.Knot(i), oc.NCollection_Array1_double), arr(r0.NbKnots(), i => r0.Knot(i), oc.NCollection_Array1_double),
+        arr(c0.NbKnots(), i => c0.Multiplicity(i), oc.NCollection_Array1_int), arr(r0.NbKnots(), i => r0.Multiplicity(i), oc.NCollection_Array1_int),
+        c0.Degree(), r0.Degree(), false, false);
+    });
+    for (const c of [...cols, ...rows, ...ends]) c.delete();   // Speicher von wasm: Zwischenkurven freigeben
     return surf;
   }
 
@@ -75,33 +105,45 @@ export function createSurfaces(kit) {
    * gemeinsame Ränder (Stück k bei v = 1 und Stück k + 1 bei v = 0, Abschnitt m bei w = 1 und m + 1 bei w = 0) Interpolationen derselben
    * Formelpunkte zu denselben Parametern, also dieselbe Kurve. Fehler = |S(w, v) − F(w, v)| bei gleichen Parametern: Kantenmitte in w (auf
    * einer Gitterlinie v) zählt für w, Kantenmitte in v für v, die Zellmitte nur, wenn beide Kanten genau genug sind (dann für beide).
-   * Ergebnis: surfaces[k][m], maxDev, gitter.
+   * eps: Grenze, eine für alle oder je Abschnitt m eine (Liste). Ergebnis: surfaces[k][m], maxDev, gitter.
+   * shapeOnly[m]: im Abschnitt m zählt nur der Abstand senkrecht zur Fläche, nicht die Lage der Punkte in ihr. Für Rippen auf der Rundung über
+   * einem Knick des Deckels: gekippt laufen ihre Richtungen dort zusammen, die Punkte der glatten Oberseite springen in ihrem Abstand –
+   * bei gleichen Parametern geprüft, gab das 45 statt 5 Stützstellen quer und eine wellige Fläche (gemessen 2026-12-25).
    */
-  function fitPatches(Fs, wss, vss, eps = EPS_FORM) {
+  function fitPatches(Fs, wss, vss, eps = EPS_FORM, shapeOnly = []) {
     wss = wss.map(ws => [...ws]); vss = vss.map(vs => [...vs]);
-    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > eps ? [(xs[i - 1] + x) / 2, x] : [x]);
+    const epsOf = m => Array.isArray(eps) ? eps[m] : eps;
+    // Fehler je Zelle in Vielfachen der Grenze ihres Abschnitts
+    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > 1 ? [(xs[i - 1] + x) / 2, x] : [x]);
     let worstAt = null;
     for (let it = 0; it < 20; it++) {
       const surfs = Fs.map((row, k) => row.map((F, m) => tensorInterp(F, wss[m], vss[k])));
       const dws = wss.map(ws => new Array(ws.length - 1).fill(0)), dvs = vss.map(vs => new Array(vs.length - 1).fill(0));
-      let maxDev = 0;
+      let maxDev = 0, over = false;
       worstAt = null;
       const note = (d, k, m, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, k, m, w, v, P: Fs[k][m](w, v) }; };
       surfs.forEach((row, k) => row.forEach((S, m) => {
-        const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k];
-        const err = (w, v) => { const p = S.Value(w, v), q = F(w, v); return Math.hypot(p.X() - q[0], p.Y() - q[1], p.Z() - q[2]); };
+        const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k], lim = epsOf(m);
+        const err = (w, v) => {
+          const p = read(S.Value(w, v)), q = F(w, v), e = p.map((x, i) => x - q[i]), l = Math.hypot(...e);
+          if (!shapeOnly[m] || l <= lim) return l;
+          const D = (a, b) => a.map((x, i) => x - b[i]), h = 1e-4, n = cross3(D(F(Math.min(1, w + h), v), F(Math.max(0, w - h), v)), D(F(w, Math.min(1, v + h)), F(w, Math.max(0, v - h)))), ln = Math.hypot(...n);
+          return ln > 0 ? Math.abs(e[0] * n[0] + e[1] * n[1] + e[2] * n[2]) / ln : l;
+        };
         for (let i = 0; i + 1 < ws.length; i++) for (let j = 0; j + 1 < vs.length; j++) {
           const wm = (ws[i] + ws[i + 1]) / 2, vm = (vs[j] + vs[j + 1]) / 2, ew = err(wm, vs[j]), ev = err(ws[i], vm);
-          dw[i] = Math.max(dw[i], ew); dv[j] = Math.max(dv[j], ev); maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
-          if (ew <= eps && ev <= eps) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > eps) { dw[i] = Math.max(dw[i], ec); dv[j] = Math.max(dv[j], ec); } }
+          dw[i] = Math.max(dw[i], ew / lim); dv[j] = Math.max(dv[j], ev / lim); over ||= ew > lim || ev > lim; maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
+          if (ew <= lim && ev <= lim) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > lim) { over = true; dw[i] = Math.max(dw[i], ec / lim); dv[j] = Math.max(dv[j], ec / lim); } }
         }
       }));
-      if (maxDev <= eps) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) } };
+      if (!over) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) } };
       for (const row of surfs) for (const S of row) S.delete();
       wss = wss.map((ws, m) => refine(ws, dws[m])); vss = vss.map((vs, k) => refine(vs, dvs[k]));
+      // Rauscht oder knickt die Formel, wächst das Gitter mit jedem Schritt, ohne genauer zu werden: melden statt Stunden zu rechnen (2026-12-29)
+      if (Math.max(...wss.map(ws => ws.length), ...vss.map(vs => vs.length)) > GRID_MAX) break;
     }
     const wa = worstAt;   // wo der Fehler blieb (Stück k, Abschnitt m, Parameter, Punkt): ein Knick der Formel zeigt sich so
-    throw new Error(`Fläche: Genauigkeit ${eps} mm nach 20 Verfeinerungen nicht erreicht` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
+    throw new Error(`Fläche: Genauigkeit ${wa ? epsOf(wa.m) : eps} mm nicht erreicht, Gitter ${Math.max(...wss.map(ws => ws.length), ...vss.map(vs => vs.length))}` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
   }
 
   /** Eine Fläche bzw. Abschnitte mit gemeinsamem v (Sonderfall von fitPatches mit einem Stück). */
@@ -174,6 +216,19 @@ export function createSurfaces(kit) {
     return out.map(segs => segs.sort((x, y) => x[0] - y[0]).reduce((acc, sg) => { const last = acc.at(-1); if (last && sg[0] - last[1] < 1e-9) last[1] = Math.max(last[1], sg[1]); else acc.push([...sg]); return acc; }, []));
   }
   const rayHits = (body, A, B) => rayHitsMany(body, [[A, B]])[0];
+  /**
+   * Unter- und Oberseite des Materials an der Stelle (x, z) zwischen den Höhen lo und hi, ohne Schnitt Gerade × Fläche: Körper mit einem
+   * Quader von 0,1 × 0,1 mm Grundriss geschnitten, aus Volumen (Dicke) und Schwerpunkt (Mitte). Für ebene Seiten, auch geneigte, exakt;
+   * Krümmung κ verschiebt um κ · 0,05² / 6. Nichts darin: null.
+   */
+  function bandAt(body, x, z, lo, hi) {
+    const q = 0.05, op = new oc.BRepAlgoAPI_Common(new oc.BRepPrimAPI_MakeBox(P3([x - q, lo, z - q]), P3([x + q, hi, z + q])).Shape(), body, new oc.Message_ProgressRange());
+    const p = new oc.GProp_GProps();
+    oc.BRepGProp.VolumeProperties(op.Shape(), p, 1e-7, false, false);
+    const thick = p.Mass() / (4 * q * q), mid = p.CentreOfMass().Y();
+    op.delete();
+    return thick > 0 ? [mid - thick / 2, mid + thick / 2] : null;
+  }
 
   /** Fläche mit natürlichen Grenzen (Parameterbereich). */
   const faceOfSurface = surf => new oc.BRepBuilderAPI_MakeFace(surf, 1e-9).Face();
@@ -194,6 +249,71 @@ export function createSurfaces(kit) {
     return new oc.BRepBuilderAPI_MakeFace(w.Wire(), true).Face();
   }
 
+  /** In v gerade Fläche, genau verlängert bzw. verkürzt: neue Ränder bei v = a und v = b (über 0 … 1 hinaus erlaubt). */
+  function extendRuled(surf, a, b) {
+    // die Interpolation speichert die Gerade mit mehr als zwei Polen: nachsehen, dass die Fläche in v gerade und gleichmäßig läuft
+    const us = [0, 0.13, 0.37, 0.5, 0.71, 1].map(x => surf.UKnot(1) + (surf.UKnot(surf.NbUKnots()) - surf.UKnot(1)) * x);
+    for (const u of us) { const [p, q] = [0, 1].map(v => xyz(surf.Value(u, v))); for (const v of [0.2, 0.5, 0.7]) if (Math.hypot(...xyz(surf.Value(u, v)).map((x, i) => x - p[i] - (q[i] - p[i]) * v)) > 1e-9) throw new Error("Seitenfläche ist quer nicht gerade"); }
+    const last = surf.NbVPoles(), n = surf.NbUPoles(), k = surf.NbUKnots(), P = new oc.NCollection_Array2_gp_Pnt(1, n, 1, 2), K = new oc.NCollection_Array1_double(1, k), M = new oc.NCollection_Array1_int(1, k), V = new oc.NCollection_Array1_double(1, 2), W = new oc.NCollection_Array1_int(1, 2);
+    for (let i = 1; i <= n; i++) { const p = xyz(surf.Pole(i, 1)), q = xyz(surf.Pole(i, last)); [a, b].forEach((v, j) => P.SetValue(i, j + 1, new oc.gp_Pnt(...p.map((x, l) => x + (q[l] - x) * v)))); }
+    for (let i = 1; i <= k; i++) { K.SetValue(i, surf.UKnot(i)); M.SetValue(i, surf.UMultiplicity(i)); }
+    [0, 1].forEach(i => { V.SetValue(i + 1, i); W.SetValue(i + 1, 2); });
+    return new oc.Geom_BSplineSurface(P, K, V, M, W, surf.UDegree(), 1, false, false);
+  }
+
+  /**
+   * Zwei Flächen A (v 0 … 1) und B, die sich in A(v = 1) = B(v = 0) mit ∂A/∂v = c·∂B/∂v berühren (gleiche Knoten in u), als eine Fläche ohne
+   * Naht: v von A auf 0 … c, von B auf c … c + 1. Dort stetige Ableitung (Knoten doppelt bei Grad 3), nur die Krümmung darf springen.
+   * Geprüft wird, dass die Ableitungen passen (1·10⁻⁹ mm an den Polen) – verschoben wird nichts.
+   */
+  function joinV(A, B, c) {
+    const nu = A.NbUPoles(), a = A.NbVPoles(), b = B.NbVPoles(), ku = A.NbUKnots(), ka = A.NbVKnots(), kb = B.NbVKnots(), deg = A.VDegree();
+    if (B.NbUPoles() !== nu || deg !== 3 || B.VDegree() !== 3 || A.UDegree() !== B.UDegree()) throw new Error("Flächen verbinden: verschiedene Gliederung");
+    return freeing(tmp => {
+      const P = tmp(new oc.NCollection_Array2_gp_Pnt(1, nu, 1, a + b - 2)), la = c * (A.VKnot(ka) - A.VKnot(ka - 1)), lb = B.VKnot(2) - B.VKnot(1);
+      for (let i = 1; i <= nu; i++) {
+        const p = read(A.Pole(i, a - 1)), m = read(A.Pole(i, a)), q = read(B.Pole(i, 2)), off = Math.hypot(...m.map((x, k) => (p[k] * lb + q[k] * la) / (la + lb) - x));
+        if (off > 1e-9) throw new Error(`Flächen verbinden: Ableitungen passen nicht (${off.toExponential(1)} mm)`);
+        for (let j = 1; j < a; j++) put(P, i, j, A.Pole(i, j));
+        for (let j = 2; j <= b; j++) put(P, i, a + j - 2, B.Pole(i, j));
+      }
+      const U = tmp(new oc.NCollection_Array1_double(1, ku)), MU = tmp(new oc.NCollection_Array1_int(1, ku)), V = tmp(new oc.NCollection_Array1_double(1, ka + kb - 1)), MV = tmp(new oc.NCollection_Array1_int(1, ka + kb - 1));
+      for (let i = 1; i <= ku; i++) { U.SetValue(i, A.UKnot(i)); MU.SetValue(i, A.UMultiplicity(i)); }
+      for (let i = 1; i < ka; i++) { V.SetValue(i, c * A.VKnot(i)); MV.SetValue(i, A.VMultiplicity(i)); }
+      V.SetValue(ka, c); MV.SetValue(ka, 2);
+      for (let i = 2; i <= kb; i++) { V.SetValue(ka + i - 1, c + B.VKnot(i)); MV.SetValue(ka + i - 1, B.VMultiplicity(i)); }
+      return new oc.Geom_BSplineSurface(P, U, V, MU, MV, A.UDegree(), 3, false, false);
+    });
+  }
+
+  /**
+   * Flächen hintereinander in u (gleiche Knoten in v), die sich ohne Knick berühren, als eine Fläche: Stück i läuft über die Länge Ls[i]. Wie
+   * joinV: stetige Ableitung am Stoß (∂/∂u durch Länge gleich), geprüft, nicht verschoben.
+   */
+  function joinU(surfs, Ls) {
+    if (surfs.length === 1) return surfs[0];
+    const nv = surfs[0].NbVPoles(), kv = surfs[0].NbVKnots(), nk = surfs.reduce((a, S) => a + S.NbUKnots() - 1, 1), np = surfs.reduce((a, S) => a + S.NbUPoles() - 2, 2);
+    return freeing(tmp => {
+      const P = tmp(new oc.NCollection_Array2_gp_Pnt(1, np, 1, nv)), U = tmp(new oc.NCollection_Array1_double(1, nk)), MU = tmp(new oc.NCollection_Array1_int(1, nk)), V = tmp(new oc.NCollection_Array1_double(1, kv)), MV = tmp(new oc.NCollection_Array1_int(1, kv));
+      let row = 1, knot = 1, from = 0;
+      surfs.forEach((S, i) => {
+        const n = S.NbUPoles(), k = S.NbUKnots(), first = i === 0, last = i === surfs.length - 1;
+        if (S.NbVPoles() !== nv || S.UDegree() !== 3) throw new Error("Flächen verbinden: verschiedene Gliederung");
+        if (!last) for (let j = 1; j <= nv; j++) {
+          const N = surfs[i + 1], la = Ls[i] * (S.UKnot(k) - S.UKnot(k - 1)), lb = Ls[i + 1] * (N.UKnot(2) - N.UKnot(1));
+          const p = read(S.Pole(n - 1, j)), m = read(S.Pole(n, j)), q = read(N.Pole(2, j)), off = Math.hypot(...m.map((x, c) => (p[c] * lb + q[c] * la) / (la + lb) - x));
+          if (off > 1e-8) throw new Error(`Flächen verbinden: Ableitungen längs passen nicht (${off.toExponential(1)} mm)`);
+        }
+        // der Pol am Stoß entfällt (er liegt auf der Strecke zwischen seinen Nachbarn: Knoten doppelt)
+        for (let r = first ? 1 : 2; r <= (last ? n : n - 1); r++, row++) for (let j = 1; j <= nv; j++) put(P, row, j, S.Pole(r, j));
+        for (let r = first ? 1 : 2; r <= k; r++, knot++) { U.SetValue(knot, from + Ls[i] * S.UKnot(r)); MU.SetValue(knot, r === k && !last ? 2 : S.UMultiplicity(r)); }
+        from += Ls[i];
+    });
+    for (let i = 1; i <= kv; i++) { V.SetValue(i, surfs[0].VKnot(i)); MV.SetValue(i, surfs[0].VMultiplicity(i)); }
+    return new oc.Geom_BSplineSurface(P, U, V, MU, MV, 3, surfs[0].VDegree(), false, false);
+    });
+  }
+
   /** Randkante einer Fläche an der Isolinie u = u0 (Rand der natürlichen Grenzen: dieselbe Kurve wie der Flächenrand, ohne Suche). */
   const isoEdgeU = (surf, u0) => new oc.BRepBuilderAPI_MakeEdge(surf.UIso(u0)).Edge();
 
@@ -206,11 +326,16 @@ export function createSurfaces(kit) {
     for (const f of faces) sw.Add(f);
     sw.Perform(new oc.Message_ProgressRange());
     const shells = parts(sw.SewedShape(), "TopAbs_SHELL");
-    if (shells.length !== 1) throw new Error(`Körper: ${shells.length} Schalen nach dem Nähen`);
+    // eine offene Schale gibt trotzdem einen „Körper“, den jedes Vereinen still verliert (gemessen 2026-12-23): offene Kanten nennen
+    const open = Array.from({ length: sw.NbFreeEdges() }, (_, i) => sw.FreeEdge(i + 1));
+    const place = e => { const c = new oc.BRepAdaptor_Curve(e), a = c.FirstParameter(), b = c.LastParameter(); return [a, (a + b) / 2, b].map(t => { const p = c.Value(t); return [p.X(), p.Y(), p.Z()].map(v => v.toFixed(2)).join(" "); }).join(" – "); };
+    const where = open.length ? `${open.length} offene Kanten nach dem Nähen (${open.slice(0, 4).map(place).join("; ")})` : "";
+    if (shells.length !== 1) throw new Error(`Körper: ${shells.length} Schalen nach dem Nähen${where && `, ${where}`}`);
+    if (open.length) throw new Error(`Körper: ${where}`);
     let solid = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shells[0])).Solid();
     if (volumeOf(solid) < 0) solid = oc.TopoDS.Solid(solid.Reversed());
     return solid;
   }
 
-  return { tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, faceOfSurface, fourQuarters, capOf, isoEdgeU, solidOf };
+  return { interpAt, tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, bandAt, faceOfSurface, fourQuarters, capOf, isoEdgeU, extendRuled, joinV, joinU, solidOf };
 }

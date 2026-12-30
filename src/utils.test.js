@@ -1,3 +1,4 @@
+// Kleine Hilfsfunktionen (utils.js)
 import { describe, it, expect } from "vitest";
 import { linspace, clamp, svgPath, niceTicks, clipFromZ, fmtLength } from "./utils.js";
 

@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, throatMorph } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
-import { crossAxes } from "./flank-ribs.js";
+import { crossAxes, crowdedOverlap, pieceOverlap } from "./flank-ribs.js";
 import { edgeCheck } from "./test-helpers.js";
 import { heightIndex, heightsAt, arcPosition, pathNormals } from "./plate-body.js";
 
@@ -70,6 +70,39 @@ describe("seitliche Wandrippen", () => {
       const pts = flankSurfaces(g).filter(f => f.name.endsWith("R")).flatMap(f => f.triangles.flat());
       expect(Math.max(...pts.map(p => arcPosition(outline, [p[0], p[2]])))).toBeCloseTo(total, 1);
     }
+  }, 120000);
+
+  // Entscheidung 2026-12-27: wie die Deckelrippen; eine Stirn quer zur schrägen Wand stand außen mehrere Millimeter vor dem Throat
+  it.each([["stumpf", {}, HS], ["stumpf mit Kehle und Kopfradius", { edges: { head: 1, root: 2 } }, HS], ["Rampe Ellipse 20", { ramps: { long: { start: 20, shape: "ellipse" } } }, null],
+    ["Rampe Bogen 8", { ramps: { long: { start: 8, shape: "round" } } }, null], ["Rampe gerade 3, ganz vor der Ebene", { ramps: { long: { start: 3 } } }, HS], ["Rampe gerade 30, nichts davor", { ramps: { long: { start: 30 } } }, 0]])(
+    "Längsrippe endet am Throat in der Ebene z = 0: %s", (_, more, reach) => {
+      const ribs = flankSurfaces(build(resolve({}, { long: FLANK_LONG, ...more })));
+      expect(ribs.length).toBe(2);
+      for (const f of ribs) {
+        expect({ name: f.name, ...edgeCheck(f.triangles) }).toEqual({ name: f.name, open: 0, flipped: 0 });
+        const pts = f.triangles.flat();
+        expect(Math.min(...pts.map(p => p[2]))).toBeGreaterThan(-1e-3);
+        expect(Math.max(...pts.map(outside))).toBeLessThan(HS + 0.5);
+        // Stirn in der Ebene: so weit steht sie dort von der Wand ab
+        const front = pts.filter(p => Math.abs(p[2]) < 1e-3).map(outside);
+        if (reach !== null) expect(Math.max(0, ...front)).toBeCloseTo(reach, 1);
+        else { expect(Math.max(...front)).toBeGreaterThan(1); expect(Math.max(...front)).toBeLessThan(HS); }
+      }
+    }, 120000);
+
+  it("Volumen der Längsrippe: Dicke × Fläche in der Draufsicht außerhalb der Wand, ab der Throat-Ebene", () => {
+    const n = pathNormals(outline), M = 60;
+    let area = 0;
+    for (let i = 0; i < M; i++) {
+      const d = HS * (i + 0.5) / M, line = outline.map((p, k) => [p[0] + d * n[k][0], p[1] + d * n[k][1]]);
+      for (let k = 0; k + 1 < line.length; k++) {
+        const [p, q] = [line[k], line[k + 1]], l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        area += HS / M * l * (p[1] >= 0 ? 1 : q[1] <= 0 ? 0 : q[1] / (q[1] - p[1]));
+      }
+    }
+    const w = build(resolve({}, { long: FLANK_LONG })).wallRibs;
+    // die Stirn quer zur Wand gab je Seite rund 100 mm³ mehr
+    expect(Math.abs(w.volume - 2 * T * area)).toBeLessThan(40);
   }, 120000);
 
   it("zwei Längsrippen laufen mit dem Deckel auseinander (fester Anteil der Wandhöhe)", () => {
@@ -166,6 +199,60 @@ describe("seitliche Wandrippen", () => {
     expect(Math.min(...only[0].triangles.flat().map(p => p[1]))).toBeLessThan(-50);
   }, 120000);
 
+  // Unabhängige Referenz: senkrechte Strahlen durch den fertigen Ringkörper – über dem Deckel seine Oberkante − Schale, neben der Wand die
+  // ganze Säule. Die Summe zählte den ersten Abschnitt neben der Wand nur halb (−0,6 %, 2026-12-22)
+  it("verbinden: das Volumen des Rings stimmt mit dem ausgemessenen Körper überein (nur oben)", () => {
+    const g = build(resolve({ cross: { count: 1, from: 250, to: 250, span: "wall" }, side: "top" }, { connect: true }));
+    const tris = g.surfaces.filter(f => f.wallRib).flatMap(f => triangulate(f)), pts = tris.flat();
+    const rib = heightIndex(tris), shell = heightIndex(g.surfaces.filter(f => !f.rib && !f.body).flatMap(f => triangulate(f)));
+    const range = k => pts.reduce(([a, b], p) => [Math.min(a, p[k]), Math.max(b, p[k])], [Infinity, -Infinity]), [x0, x1] = range(0), [z0, z1] = range(2);
+    const D = 0.25;
+    let V = 0;
+    for (let x = x0 + D / 2; x < x1; x += D) for (let z = z0 + D / 2; z < z1; z += D) {
+      const r = rib(x, z);
+      if (r) V += Math.max(0, r.top - (shell(x, z)?.top ?? r.bottom)) * D * D;
+    }
+    expect(Math.abs(g.wallRibs.volume / V - 1)).toBeLessThan(0.002);
+  }, 120000);
+
+  // Referenz ohne die Messung selbst: an der geraden Wand ist das gemeinsame Stück ein Quader t × t × Höhe (je Kreuzung rechts und links)
+  it("Kreuzungen ohne Zylinder zählen einfach: Längs- und Querrippe zusammen = einzeln − t² · Höhe je Kreuzung", () => {
+    const long = { ...FLANK_LONG, count: 2 }, cross = { mode: "own", count: 2, from: 200, to: 280 }, vol = f => build(resolve({}, f)).wallRibs.volume;
+    const lost = vol({ long }) + vol({ cross }) - vol({ long, cross });
+    expect(lost / (2 * 4 * T * T * HS)).toBeCloseTo(1, 2);
+    // Querrippe mit gerader Rampe über die halbe Wandhöhe: an der Kreuzung niedriger, das gemeinsame Stück auch
+    const ramps = { cross: { start: 60, end: 60 } }, less = vol({ long, ramps }) + vol({ cross, ramps }) - vol({ long, cross, ramps });
+    expect(less).toBeLessThan(0.95 * lost);
+    expect(less).toBeGreaterThan(0.2 * lost);
+  }, 120000);
+
+  it("Ring × Seitenlängsrippe ohne Zylinder: auch hier zählt das gemeinsame Stück einfach", () => {
+    const deck = { cross: { count: 1, from: 250, to: 250, span: "wall" } }, long = { ...FLANK_LONG, count: 1 };
+    const vol = (d, f) => build(resolve(d, { corner: HS, ...f })).wallRibs.volume;
+    const lost = vol(deck, { connect: true }) + vol({}, { long }) - vol(deck, { connect: true, long });
+    expect(lost / (2 * T * T * HS)).toBeCloseTo(1, 2);
+  }, 120000);
+
+  it("Verbinden, gekippte Rippen, senkrechte Zylinder auf dem Deckel: jede Querrippe steht auf beiden Seitenwänden", () => {
+    const two = { count: 2, from: 200, to: 300, span: "wall" }, long = { count: 3, start: { mode: "throat" }, end: { mode: "mouth" }, split: null };
+    const r = resolve({ cross: two, long, normal: true, crossBosses: { all: true, ids: [], boss: { d: 12, h: 15, bore: 5.6, depth: 8 } } }, { connect: true, corner: HS });
+    // die Enden an den Zylindern sind verschoben (fitEnds), die äußeren Stücke reichen trotzdem bis zur Seite
+    const rims = [];   // Enden der Querrippen an der Außenkontur, je Seite
+    for (const id of new Set(r.ribs.filter(b => b.corner).map(b => b.id))) {
+      const parts = r.ribs.filter(b => b.id === id), ends = parts.map(b => b.whole.ends);
+      rims.push({ id, p: parts[0].path[0] }, { id, p: parts.at(-1).path.at(-1) });
+      expect(ends.map(e => e[0])).toEqual(ends.map((_, i) => i === 0));
+      expect(ends.map(e => e[1])).toEqual(ends.map((_, i) => i === ends.length - 1));
+    }
+    // Dreiecke, die in halber Höhe der Seite (h = 20) neben einer Querrippe liegen, auf jeder Seite
+    const tris = build(r).surfaces.filter(f => f.wallRib && !/boss/i.test(f.name)).flatMap(f => f.triangles);
+    expect(rims).toHaveLength(4);
+    for (const { id, p: [x, z] } of rims) for (const h of [-20, 20]) {
+      const near = tris.filter(t => Math.min(...t.map(p => p[1])) <= h && Math.max(...t.map(p => p[1])) >= h && t.every(p => Math.hypot(p[0] - x, p[2] - z) < 20));
+      expect(near.length, `${id} bei x ${x.toFixed(0)}, h ${h}`).toBeGreaterThan(3);
+    }
+  }, 120000);
+
   it("Ring × Seitenlängsrippe: Zylinder an der Kreuzung, der Ring ist dort ausgespart (Bohrung frei), Stücke darunter eigene Körper", () => {
     const cross = { count: 1, from: 250, to: 250, span: "wall" };
     const bosses = { all: true, ids: [], boss: { d: 14, h: 15, bore: 5.6, depth: 8 } };
@@ -253,5 +340,26 @@ describe("seitliche Wandrippen", () => {
     const st = r.flank.cross.map(c => c.s);
     expect(st[1]).toBeGreaterThan(st[0]);
     expect(st[2]).toBeGreaterThan(st[1]);
+  });
+});
+
+describe("Zylinder dichter als ihr Durchmesser: Überlapp", () => {
+  const cyl = (yc, o) => ({ yc, R: 10, r: 0, W: 0, mean: 0, rim: [0, 0], top: 15, bore: 15, rc: 5, end: 200, ...o });
+  const lens = s => 200 * Math.acos(s / 20) - s / 2 * Math.sqrt(400 - s * s);
+  it("ebene Wand: Linse mal Höhe, auch enger als ein Radius; getrennt 0", () => {
+    for (const s of [7, 11, 16]) expect(crowdedOverlap(cyl(0), cyl(s)) / (lens(s) * 15)).toBeCloseTo(1, 2);
+    expect(crowdedOverlap(cyl(0), cyl(20))).toBe(0);
+  });
+  it("Bohrung geht durch den Nachbarn: dort bleibt nur ihr Grund", () => {
+    // gezählt (7 + 15), wirklich 7: doppelt 15 wie ohne Bohrung
+    expect(crowdedOverlap(cyl(0, { r: 2.8, bore: 7 }), cyl(11)) / (lens(11) * 15)).toBeCloseTo(1, 2);
+    // höherer Nachbar: doppelt nur die gemeinsame Höhe, über der Bohrung die ganze des Nachbarn
+    expect(crowdedOverlap(cyl(0, { r: 2.8, bore: 7 }), cyl(11, { top: 18 }))).toBeGreaterThan(crowdedOverlap(cyl(0), cyl(11, { top: 18 })));
+  });
+  it("Rippenstück: fehlend, frei, zwischen getrennten und in dichten Zylindern", () => {
+    expect(pieceOverlap(cyl(0), cyl(11), 1, 4, 10)).toBe(-400);        // zu kurz, nicht gebaut
+    expect(pieceOverlap(null, cyl(0), 30, 4, 10)).toBe(0);
+    expect(pieceOverlap(cyl(0), cyl(40), 30, 4, 10)).toBe(0);
+    expect(pieceOverlap(cyl(0), cyl(15), 5, 4, 10)).toBeCloseTo(200 - 400, 6);   // ganz in beiden: das Stück zählt einmal zu viel, die Enden waren abgezogen
   });
 });
