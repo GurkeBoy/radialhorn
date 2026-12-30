@@ -128,7 +128,7 @@ describe("Export meldet Netzfehler", () => {
     save();
     const step = await exportSTEP(known("luft-uebergang-doppelt"));
     expect(step.status).toBe("saved");
-    expect(step.brep?.used).toBeUndefined();
+    expect(step.source.kind).not.toBe("formulas");
     expect(step.defects).toEqual([expect.objectContaining({ body: "main", open: 0 })]);
     expect(step.defects[0].flipped).toBeGreaterThan(0);
   });

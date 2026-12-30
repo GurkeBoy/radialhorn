@@ -11,7 +11,7 @@ import { fitBSpline, fitBSplineSurface } from "./bspline.js";
 import { gridArea } from "../plate-body.js";
 import { hornGeometry, toCad } from "./stl.js";
 import { triangulate } from "../horn-mesh.js";
-import { brepInput, brepUncovered } from "../brep/export.js";
+import { fromFormulas } from "./body-source.js";
 import { downloadFile } from "./download.js";
 import { meshDefects } from "../mesh-check.js";
 
@@ -523,32 +523,20 @@ export function hornStep(design, meta, geo = hornGeometry(design)) {
  *              Fortschritt nach dem Speichern-Dialog
  * @param fuse  true: Rippen, Lamellen und Horn zu einem Körper vereinen (step-fuse.js, im Worker); schlägt das fehl, wird die Datei
  *              mit getrennten Körpern geschrieben und das Ergebnis trägt warning
- * @returns Ergebnis wie downloadFile, dazu brep: { used: true } (aus den Formeln), { why: [...] } (Bauform abgedeckt, der Entwurf nicht) oder
- *              { failed: Meldung } (aus den Formeln gescheitert, aus dem Netz gebaut); bei misslungener Vereinigung warning; aus dem Netz gebaut
- *              und das Netz fehlerhaft (meshDefects): defects – gespeichert wird trotzdem, die Meldung warnt
+ * @returns Ergebnis wie downloadFile, dazu source: woher der Körper kommt (body-source.js; fehlt nur nach Abbruch); bei misslungener Vereinigung
+ *              warning; aus dem Netz gebaut und das Netz fehlerhaft (meshDefects): defects – gespeichert wird trotzdem, die Meldung warnt
  */
 export async function exportSTEP(design, { fuse = false, onProgress = () => {} } = {}) {
   const { s, rt, wall = 0 } = design;
   const kind = wall > 0 ? `schale_${wall}mm${design.flange ? "_flansch" : ""}` : "luftvolumen";
   const fname = `radialhorn_${s.round ? "rund_" : s.box ? "rechteck_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.step`;
-  let warning = null, brep = null, defects = [];
+  let warning = null, source = null, defects = [];
   const result = await downloadFile(async () => {
     onProgress({ phase: "build", done: 0, total: 0 });
     await new Promise(r => setTimeout(r, 0));   // Meldung zeichnen, bevor der Aufbau den Haupt-Thread belegt
-    const input = brepInput(design), why = brepUncovered(input);
-    if (!why.includes("form")) {
-      if (why.length) brep = { why };
-      else {
-        try {
-          const { brepStepInWorker } = await import("./step-fuse-client.js");
-          const r = await brepStepInWorker(input, fname, onProgress);
-          brep = { used: true };
-          return r.step;
-        } catch (err) {
-          brep = { failed: err?.message ?? String(err) };
-        }
-      }
-    }
+    const built = await fromFormulas(design, async input => (await (await import("./step-fuse-client.js")).brepStepInWorker(input, fname, onProgress)).step);
+    source = built.source;
+    if (source.kind === "formulas") return built.data;
     const geo = hornGeometry(design);
     defects = meshDefects(geo.surfaces);
     const step = hornStep(design, { fileName: fname }, geo);
@@ -561,5 +549,5 @@ export async function exportSTEP(design, { fuse = false, onProgress = () => {} }
       return step;
     }
   }, fname, "model/step");
-  return { ...result, ...(warning ? { warning } : {}), ...(brep ? { brep } : {}), ...(defects.length ? { defects } : {}) };
+  return { ...result, ...(warning ? { warning } : {}), ...(source ? { source } : {}), ...(defects.length ? { defects } : {}) };
 }

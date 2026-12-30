@@ -107,16 +107,18 @@ export function useThrottledValue(value, gap = 8) {
  * @param onResult  Antwort des Workers (ohne Fehler) ⇒ void; wanted = die zuletzt gesendete Eingabe (null: keine mehr gewollt)
  * @param skip      Eingabe ⇒ true, wenn nichts zu senden ist
  * @param onError   (Meldung, Eingabe) ⇒ void, zusätzlich zur Ausgabe in der Konsole
+ * @returns Meldung, wenn die letzte Rechnung gescheitert ist, sonst null. Das Ergebnis davor gehört dann zu einer älteren Eingabe
  */
 function useLatestWorker(create, input, message, onResult, label, { skip = inp => !inp, onError = () => {} } = {}) {
   const ref = useRef(null), wanted = useRef(null);
+  const [error, setError] = useState(null);
   const handle = useRef({ onResult, onError });
   useEffect(() => { handle.current = { onResult, onError }; });
   useEffect(() => {
     const latest = createLatestWorker({
       create, message,
-      onResult: data => handle.current.onResult(data, wanted.current),
-      onError: (msg, job) => { console.error(label + ":", msg); handle.current.onError(msg, job); },
+      onResult: data => { setError(null); handle.current.onResult(data, wanted.current); },
+      onError: (msg, job) => { console.error(label + ":", msg); setError(msg); handle.current.onError(msg, job); },
     });
     ref.current = latest;
     return () => { latest.close(); ref.current = null; };
@@ -126,33 +128,37 @@ function useLatestWorker(create, input, message, onResult, label, { skip = inp =
     if (skip(input)) ref.current?.skip();
     else ref.current?.request(input);
   }, [input]);   // eslint-disable-line react-hooks/exhaustive-deps -- nur bei neuen Eingaben senden
+  return error;
 }
 
 /**
  * Abgeleitete Geometrie zu den Reglerwerten params, gerechnet im Web Worker (geometry.worker.js).
  * Der erste Stand wird direkt gerechnet (kein leerer Start). Liefert das zuletzt fertige Ergebnis
  * { params, values, versions } – params sind die Werte, zu denen es gehört; unveränderte Teile
- * behalten ihr Objekt (adoptGeometry).
+ * behalten ihr Objekt (adoptGeometry). Dazu error: Meldung, wenn die Rechnung zu neueren Werten gescheitert ist (der Stand bleibt der letzte fertige).
  */
 export function useGeometry(params) {
   const [state, setState] = useState(() => createGeometryEngine()(params));
   const first = useRef(state.params);
-  useLatestWorker(() => new Worker(new URL("./geometry.worker.js", import.meta.url), { type: "module" }), params, prm => ({ params: prm }),
+  const error = useLatestWorker(() => new Worker(new URL("./geometry.worker.js", import.meta.url), { type: "module" }), params, prm => ({ params: prm }),
     data => setState(prev => adoptGeometry(prev, data)), "Geometrie",
     { skip: prm => prm === first.current });   // erster Stand ist schon gerechnet
-  return state;
+  return { ...state, error };
 }
+
+/** Ergebnis oder Fehler, nie beides: nach einem Fehler gehört das alte Ergebnis zu einer älteren Eingabe. */
+const settledResult = (output, error) => ({ output: error ? null : output, error });
 
 /**
  * Frequenzgang zu input (createSimulationEngine), gerechnet im Web Worker (simulation.worker.js) –
- * beim Ziehen folgt die Kurve laufend. Liefert das zuletzt fertige Ergebnis, null ohne Eingabe
- * (und bis das erste da ist).
+ * beim Ziehen folgt die Kurve laufend. Liefert { output, error }: output = das zuletzt
+ * fertige Ergebnis, null ohne Eingabe, bis das erste da ist und nach einem Fehler; error = dessen Meldung, sonst null.
  */
 export function useSimulation(input) {
   const [output, setOutput] = useState(null);
-  useLatestWorker(() => new Worker(new URL("./simulation.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
+  const error = useLatestWorker(() => new Worker(new URL("./simulation.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
     (data, wanted) => setOutput(wanted ? data.output : null), "Simulation");   // ausgeschaltet, während noch gerechnet wurde: verwerfen
-  return input ? output : null;
+  return input ? settledResult(output, error) : settledResult(null, null);
 }
 
 /**
@@ -172,12 +178,12 @@ export function useWavefront(input, settle = 300) {
   return input && output?.key === input.key ? output : null;
 }
 
-/** Volumen zu input (computeVolumes), gerechnet im Web Worker (volume.worker.js); null bis das erste Ergebnis da ist. */
+/** Volumen zu input (computeVolumes), gerechnet im Web Worker (volume.worker.js): { output, error } wie bei useSimulation. */
 export function useVolumes(input) {
   const [output, setOutput] = useState(null);
-  useLatestWorker(() => new Worker(new URL("./volume.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
+  const error = useLatestWorker(() => new Worker(new URL("./volume.worker.js", import.meta.url), { type: "module" }), input, inp => ({ input: inp }),
     data => setOutput(data.output), "Volumen");
-  return output;
+  return settledResult(output, error);
 }
 
 /** useState, dessen Wert gespeichert wird und beim nächsten Start wieder da ist (settings.js). */

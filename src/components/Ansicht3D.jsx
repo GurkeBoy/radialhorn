@@ -8,6 +8,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ACCENTS, COLOR, FONT, FONT_UI, SCENE, THEME_HEX, UI, useAccent, useTheme } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
 import { createLatestWorker } from "../latest-worker.js";
+import { Warn } from "./ui.jsx";
 import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
 const SECTION_KEYS = ["traktrix", "klothoide", "linear", "rim", "flansch", "lamellen", "wandrippen"];
@@ -175,6 +176,8 @@ function axisGizmo() {
 
 const FINE_DELAY = 300;   // ms ohne neue Eingabe, bis das feine Netz gerechnet wird
 
+const NO_MESH = { sections: null, error: null };
+
 /**
  * Netz im Web Worker bauen lassen, in zwei Stufen: bei jeder neuen Eingabe sofort ein Entwurf
  * (grobes Netz, flach schattiert – beim Ziehen schnell), nach FINE_DELAY ms Ruhe das feine,
@@ -183,17 +186,18 @@ const FINE_DELAY = 300;   // ms ohne neue Eingabe, bis das feine Netz gerechnet 
  * gezeigt, auch wenn inzwischen eine neuere Eingabe wartet: der Worker rechnet der Reihe nach,
  * jedes Ergebnis ist also neuer als das angezeigte. Beim Ziehen kommen die Eingaben schneller,
  * als ein Entwurf dauert – nur passende Ergebnisse zu zeigen hieß, fast alle zu verwerfen, das
- * Modell blieb stehen. Liefert die Sektionen (null ohne Eingabe).
+ * Modell blieb stehen. Liefert { sections, error }: null ohne Eingabe; scheitert ein Netz,
+ * verschwindet das alte Modell (es gehört zu einem älteren Entwurf) und error nennt die Ursache.
  */
 function useMeshWorker(input) {
-  const [sections, setSections] = useState(null);
+  const [result, setResult] = useState(NO_MESH);
   const state = useRef(null);
   useEffect(() => {
     const st = { wanted: null, timer: 0, latest: createLatestWorker({
       create: () => new Worker(new URL("../mesh.worker.js", import.meta.url), { type: "module" }),
       message: job => ({ input: { ...job.input, quality: job.quality } }),
-      onResult: data => { if (st.wanted) setSections(data.sections); },   // ohne Eingabe (ungültig): verwerfen
-      onError: msg => console.error("3D-Netz:", msg),
+      onResult: data => { if (st.wanted) setResult({ sections: data.sections, error: null }); },   // ohne Eingabe (ungültig): verwerfen
+      onError: msg => { console.error("3D-Netz:", msg); if (st.wanted) setResult({ sections: null, error: msg }); },
     }) };
     state.current = st;
     return () => { clearTimeout(st.timer); st.latest.close(); state.current = null; };
@@ -207,7 +211,7 @@ function useMeshWorker(input) {
     st.latest.request({ input, quality: "draft" });
     st.timer = setTimeout(() => st.latest.request({ input, quality: "fine" }), FINE_DELAY);
   }, [input]);
-  return input ? sections : null;
+  return input ? result : NO_MESH;
 }
 
 /**
@@ -452,7 +456,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
     s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, morph,
     flange: wall > 0 ? flange : null, vanes, wallRibs: wall > 0 ? wallRibs : null, sections: SECTION_KEYS,
   } : null, [s, rt, hMouth, curve, hypexT, fillet, wall, edgeR, flange, morph, vanes, wallRibs]);
-  const sections = useMeshWorker(meshInput);
+  const { sections, error: meshError } = useMeshWorker(meshInput);
   const bounds = useMemo(() => cutBounds(sections), [sections]);
   const cutKey = JSON.stringify(CUT_AXES.map(a => [cuts[a].on, cuts[a].depth, cuts[a].flip]));
 
@@ -646,6 +650,7 @@ export const Ansicht3D = memo(function Ansicht3D({ s, rt, dw, dh, hMouth, curve,
       </div>
       {cutPanel && s && <SectionPanel cuts={cuts} bounds={bounds} tr={tr} />}
       {!s && <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: COLOR.trans, fontSize: 12, fontFamily: FONT_UI }}>{tr("view.invalid")}</div>}
+      {s && meshError && <div style={{ position: "absolute", inset: 0, padding: 12, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}><Warn>{tr("view.meshError", { msg: meshError })}</Warn></div>}
     </div>
   );
 });
