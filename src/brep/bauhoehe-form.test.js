@@ -21,37 +21,39 @@ const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, to
 
 describe("Bauhöhe in der Form der Rippenenden", () => {
   // unter FLUSH gekreuzt (auf der Rundung bzw. mit Rampe erst dahinter), 50 unter dem freien Ende, FLUSH bündig, 120 darüber
-  for (const [name, p, caps] of [["stumpf", {}, [50, 58, FLUSH, 120]], ["Rampe gerade", RAMPS, [50, 58, FLUSH, 120]], ["Rampe Bogen bündig", { ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" }, [50, 58, FLUSH, 120]]])
-    it(name, () => {
-      const d0 = design({ ...p, wallRibCapOn: false }), G0 = deckGeometry(d0), free = roundEnds(d0, G0);
-      for (const cap of caps) {
-        const d = design({ ...p, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2, ends = roundEnds(d, G);
-        expect(brepUncovered(d), `Bauhöhe ${cap}`).toEqual([]);
-        expect(ends).toHaveLength(4);
-        for (const X of ends) for (const vq of [-half, 0.3 * half, half]) {
-          const { secs } = X.capped;
-          let before = null;
-          for (const sc of secs) {
-            for (const w of [0, 0.3, 0.7, 1]) {
-              const f = endFoot(X, sc, w, vq);
-              if (sc.flat) { expect(top(f)[1]).toBeCloseTo(cap, 9); continue; }
-              const a = sc.from(vq), raw = endFoot(X, sc.of, a + (sc.to(vq) - a) * w, vq);
-              expect(top(f)[1]).toBeCloseTo(Math.min(top(raw)[1], cap), 9);
-            }
-            const at0 = top(endFoot(X, sc, 0, vq));
-            if (before) before.forEach((v, k) => expect(at0[k]).toBeCloseTo(v, 9));
-            before = top(endFoot(X, sc, 1, vq));
+  for (const [name, p, caps] of [["stumpf", {}, [50, 58, FLUSH, 120]], ["Rampe gerade", RAMPS, [50, 58, FLUSH, 120]], ["Rampe Bogen bündig", { ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" }, [50, 58, FLUSH, 120]]]) {
+    let ohne = null;   // ohne Bauhöhe, für alle Bauhöhen dieselbe
+    const uncapped = () => { if (!ohne) { const d0 = design({ ...p, wallRibCapOn: false }), G0 = deckGeometry(d0); ohne = { G0, free: roundEnds(d0, G0) }; } return ohne; };
+    // je Bauhöhe ein eigener Test: alle vier zusammen brauchen auf einem ausgelasteten Rechner über eine Minute
+    for (const cap of caps) it(`${name}, Bauhöhe ${cap}`, () => {
+      const { G0, free } = uncapped();
+      const d = design({ ...p, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2, ends = roundEnds(d, G);
+      expect(brepUncovered(d), `Bauhöhe ${cap}`).toEqual([]);
+      expect(ends).toHaveLength(4);
+      for (const X of ends) for (const vq of [-half, 0.3 * half, half]) {
+        const { secs } = X.capped;
+        let before = null;
+        for (const sc of secs) {
+          for (const w of [0, 0.3, 0.7, 1]) {
+            const f = endFoot(X, sc, w, vq);
+            if (sc.flat) { expect(top(f)[1]).toBeCloseTo(cap, 9); continue; }
+            const a = sc.from(vq), raw = endFoot(X, sc.of, a + (sc.to(vq) - a) * w, vq);
+            expect(top(f)[1]).toBeCloseTo(Math.min(top(raw)[1], cap), 9);
           }
-          // hinter der Kreuzung höchstens ein ebenes Stück, bis zum Deckelrand
-          const flat = secs.filter(sc => sc.flat);
-          expect(flat.length).toBeLessThanOrEqual(1);
-          if (flat.length) { expect(secs.at(-1)).toBe(flat[0]); before.forEach((v, k) => { const f = X.at(1, vq); expect(v).toBeCloseTo(f.P[k] + (cap - f.P[1]) / f.N[1] * f.N[k], 9); }); }
-          // eben hinter der Kreuzung, wenn die Rippe am Stoß höher wäre (Q2 steht schon auf der ausgerundeten Kehle: etwas über FLUSH)
-          const F = free.find(o => o.rib.id === X.rib.id && o.side === X.side), rim = Math.max(...[-half, 0, half].map(q => top(deckSection(G0, F).deck(1, q))[1]));
-          expect(X.capped.flat).toBe(cap < rim - EPS_FORM);
+          const at0 = top(endFoot(X, sc, 0, vq));
+          if (before) before.forEach((v, k) => expect(at0[k]).toBeCloseTo(v, 9));
+          before = top(endFoot(X, sc, 1, vq));
         }
+        // hinter der Kreuzung höchstens ein ebenes Stück, bis zum Deckelrand
+        const flat = secs.filter(sc => sc.flat);
+        expect(flat.length).toBeLessThanOrEqual(1);
+        if (flat.length) { expect(secs.at(-1)).toBe(flat[0]); before.forEach((v, k) => { const f = X.at(1, vq); expect(v).toBeCloseTo(f.P[k] + (cap - f.P[1]) / f.N[1] * f.N[k], 9); }); }
+        // eben hinter der Kreuzung, wenn die Rippe am Stoß höher wäre (Q2 steht schon auf der ausgerundeten Kehle: etwas über FLUSH)
+        const F = free.find(o => o.rib.id === X.rib.id && o.side === X.side), rim = Math.max(...[-half, 0, half].map(q => top(deckSection(G0, F).deck(1, q))[1]));
+        expect(X.capped.flat).toBe(cap < rim - EPS_FORM);
       }
     });
+  }
   // Oberseite in sich gefaltet: ihr Umlaufsinn um die Höhenrichtung wechselt. Die Formelprüfung am Körper sieht das nicht (sie vergleicht mit derselben
   // Formel). Q2 liegt über einer nach innen gekrümmten Außenkontur mit kleinerem Radius als die Rippenhöhe
   for (const [name, p] of [["stumpf", {}], ["Rampe gerade", RAMPS], ["Rampe Bogen bündig", { ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" }]])

@@ -35,6 +35,7 @@ import { exportPDF } from "./export/pdf.js";
 import { exportSTL } from "./export/stl.js";
 import { exportSTEP } from "./export/step.js";
 import { exportCSV } from "./export/csv.js";
+import { conflictText, saveNotice } from "./export/save-notice.js";
 import { airAt, logFrequencies, PLACEHOLDER_DRIVER, phaseWithoutDelay } from "./simulation.js";
 import { BUILTIN_DRIVER_PRESETS, sameDriver } from "./driver-presets.js";
 import { CUSTOM, MATERIAL_KEYS, materialOf, wallAdvice } from "./wall-advice.js";
@@ -151,29 +152,11 @@ export default function App() {
     LtMin, LtMax, LtClamped, LtMinClothoid, LMaxRaumecke, Lmin, Lmax, LClamped, warnings,
   } = geo.values;
 
-  const conflictText = n => n === 1 ? t("export.conflictOne") : t("export.conflictMany", { n });
   // Liefert das Ergebnis des Speicherns oder null, wenn es gescheitert ist
-  const reportSave = async (run, conflictNote = null) => {
+  const reportSave = async (run, conflict = null) => {
     try {
       const r = await run();
-      const saved = r.status === "cancelled" ? { kind: "info", text: t("save.cancelled") }
-        : r.status === "opened" ? { kind: "ok", text: t("save.printOpened") }
-        : { kind: "ok", text: t(r.status === "downloaded" ? "save.downloaded" : r.html ? "save.savedHtml" : "save.saved", { name: r.name }) };
-      const n = conflictNote && r.status !== "cancelled" ? flange?.invalidHoles ?? 0 : 0;
-      if (r.brep?.used) saved.text = `${saved.text} · ${t("export.brepUsed")}`;
-      if (r.brep?.why) saved.text = `${saved.text} · ${t("export.brepUncovered", { why: r.brep.why.map(k => t("export.brepWhy." + k)).join(", ") })}`;
-      if (r.brep?.failed) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.brepFailed", { msg: r.brep.failed })}`; }
-      if (r.warning) { saved.kind = "warn"; saved.text = `${saved.text} · ${t("export.fuseFailed", { msg: r.warning })}`; }
-      if (r.defects && r.status !== "cancelled") {
-        saved.kind = "warn";
-        saved.text = `${saved.text} · ${t("export.meshDefects", { list: r.defects.map(x => [
-          x.open && t("export.meshOpen", { n: x.open }), x.flipped && t("export.meshFlipped", { n: x.flipped }), x.inverted && t("export.meshInverted"),
-        ].filter(Boolean).join(", ")).join("; ") })}`;
-      }
-      setNotice(n > 0 ? {
-        kind: "warn",
-        text: `${saved.text} · ${conflictText(n)}${conflictNote === "3d" ? ", " + t("export.conflict3d") : conflictNote === "dxf" ? ", " + t("export.conflictDxf") : ""}`,
-      } : saved);
+      setNotice(saveNotice(r, { t, invalidHoles: flange?.invalidHoles, conflict }));
       return r;
     } catch (err) {
       setNotice({ kind: "error", text: t("save.error", { msg: err?.message ?? String(err) }) });
@@ -255,7 +238,7 @@ export default function App() {
     geoKey: simGeoKey, geometry: { s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, vanes },
     temp: p.simTemp, mouth: radiation, driver: p.driver, freqs: SIM_FREQS, wave: simWave,
   } : null, [simGeoKey, p.simOn, p.simTemp, radiation, p.driver, simWave]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über simGeoKey
-  const sim = useSimulation(simInput);
+  const { output: sim, error: simError } = useSimulation(simInput);
   const simResult = useMemo(() => sim && (simNoDelay
     ? { ...sim.result, phase: phaseWithoutDelay(sim.result.f, sim.result.phase, sim.delay) }
     : sim.result), [sim, simNoDelay]);
@@ -286,7 +269,7 @@ export default function App() {
   const volInput = useMemo(() => s ? {
     s, rt, hMouth: g.hMouth, curve: g.curve, hypexT: g.hypexT, fillet, morph, wall, flange, edgeR: edge, vanes, wallRibs,
   } : null, [volKey]);   // eslint-disable-line react-hooks/exhaustive-deps -- Geometrie über volKey
-  const volumes = useVolumes(volInput);
+  const { output: volumes, error: volumeError } = useVolumes(volInput);
 
   const airK = useMemo(() => { const air = airAt(p.simTemp); return air.rho * air.c ** 2; }, [p.simTemp]);
   const advice = useMemo(() => s && profile
@@ -314,7 +297,7 @@ export default function App() {
     advice?.status === "thin" || (vanes && !vanes.ok) || (wallRibs?.missing > 0) ||
     (volumes?.wallRibs?.droppedBosses > 0) || (volumes?.wallRibs?.bossShort?.length > 0) || (volumes?.wallRibs?.droppedRings > 0),
   );
-  const acousticsWarn = Boolean(wave?.error || (simOn && isPlaceholder(driver)));
+  const acousticsWarn = Boolean(wave?.error || simError || (simOn && isPlaceholder(driver)));
 
   // Mundabschluss inkl. Mundflansch als gemeinsame Auswahl (nicht-radial)
   const rimChoiceValue = !radial && mouthFlangeOn ? "mouthFlange" : (!oval && rimSel.mode === "plane" ? "wall" : rimSel.mode);
@@ -377,7 +360,7 @@ export default function App() {
           setPdfDimensions={setPdfDimensions}
           stepFuse={stepFuse}
           setStepFuse={set.stepFuse}
-          conflictText={conflictText}
+          conflictText={n => conflictText(t, n)}
           exporting={exporting}
           onClose={() => setExportOpen(false)}
           onExportDxf={() => { setExportOpen(false); reportSave(() => exportDXF(design), "dxf"); }}
@@ -668,6 +651,7 @@ export default function App() {
                     ms: (sim.delay * 1e3).toLocaleString(LANGUAGES[lang].locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
                     mm: (sim.delayPath * 1e3).toLocaleString(LANGUAGES[lang].locale, { maximumFractionDigits: 1 }),
                   })} />}
+                {simError && <Warn>{t("sim.error", { msg: simError })}</Warn>}
                 {sim && <Button onClick={() => reportSave(() => exportCSV(simResult))}>{t("sim.csv")}</Button>}
               </Card>
 
@@ -760,8 +744,10 @@ export default function App() {
                     {sim
                       ? <Frequenzgang result={simResult} fLimit={sim.fLimit} mouth={radiation} computed={sim.computed} pending={wantWave && !wave} showPhase={simPhase} placeholder={isPlaceholder(p.driver)} band={simBand && !bandGap} reference={abReference} />
                       : <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, color: UI.muted, fontSize: 12 }}>
-                          <span>{t("sim.offHint")}</span>
-                          <div style={{ width: 200 }}><Button primary onClick={() => setSimOn(true)}>{t("sim.enable")}</Button></div>
+                          {simError ? <Warn>{t("sim.error", { msg: simError })}</Warn> : <>
+                            <span>{t("sim.offHint")}</span>
+                            <div style={{ width: 200 }}><Button primary onClick={() => setSimOn(true)}>{t("sim.enable")}</Button></div>
+                          </>}
                         </div>}
                   </ViewPanel>
                 </div>
@@ -823,6 +809,10 @@ export default function App() {
           )}
 
           {/* ==================== LIVE-KPI-LEISTE (32 px) ==================== */}
+          {(geo.error || volumeError) && <div style={{ padding: "0 8px 0 4px" }}>
+            {geo.error && <Warn>{t("geometry.error", { msg: geo.error })}</Warn>}
+            {volumeError && <Warn>{t("volume.error", { msg: volumeError })}</Warn>}
+          </div>}
           <KpiBar entries={kpiEntries} pins={kpiPins} wall={wall} advice={advice} open={kpiOpen} onToggle={() => setKpiOpen(o => !o)} t={t} />
         </div>
       </div>

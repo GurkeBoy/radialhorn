@@ -3,7 +3,7 @@ import { triangulate, EXPORT_RES } from "../horn-mesh.js";
 import { buildAir, buildShell } from "../bodies.js";
 import { downloadFile } from "./download.js";
 import { meshDefects } from "../mesh-check.js";
-import { brepInput, brepUncovered } from "../brep/export.js";
+import { fromFormulas } from "./body-source.js";
 
 // CAD-Achsen (STL und STEP): X = Breite, Y = Hornachse, Z = Höhe (Z nach oben, wie in CAD üblich).
 // Eine Drehung, keine Spiegelung (deshalb −x): das Teil im CAD ist seitenrichtig wie in der 3D-Ansicht, die Umlaufrichtung bleibt.
@@ -49,34 +49,25 @@ export const hornTriangles = (design, res = undefined) => hornGeometry(design, r
  * (brepStl). Sonst und wenn das scheitert aus dem Netz (EXPORT_RES); das Netz wird vor dem Schreiben geprüft (meshDefects), Fehler stehen
  * im Ergebnis als defects und die Meldung warnt – gespeichert wird trotzdem.
  * @param onProgress  optional, wie bei exportSTEP (Phasen "load" | "brep" | "check" | "mesh")
- * @returns Ergebnis wie downloadFile, dazu brep wie bei exportSTEP und bei Netzfehlern defects
+ * @returns Ergebnis wie downloadFile, dazu source wie bei exportSTEP und bei Netzfehlern defects
  */
 export async function exportSTL(design, { onProgress = () => {} } = {}) {
   const { s, rt, wall = 0 } = design;
   const kind = wall > 0 ? `schale_${wall}mm${design.flange ? "_flansch" : ""}` : "luftvolumen";
   const fname = `radialhorn_${s.round ? "rund_" : s.box ? "rechteck_" : ""}${Math.round(s.openingAngle)}deg_L${Math.round(design.L)}_T${(rt * 2).toFixed(0)}mm_${kind}.stl`;
-  let defects = [], brep = null;
+  let defects = [], source = null;
   const result = await downloadFile(async () => {
-    const input = brepInput(design), why = brepUncovered(input);
-    if (!why.includes("form")) {
-      if (why.length) brep = { why };
-      else {
-        try {
-          const { brepStlInWorker } = await import("./step-fuse-client.js");
-          const { triangles: f } = await brepStlInWorker(input, onProgress);
-          brep = { used: true };
-          const tris = [];
-          for (let i = 0; i < f.length; i += 9) tris.push([[f[i], f[i + 1], f[i + 2]], [f[i + 3], f[i + 4], f[i + 5]], [f[i + 6], f[i + 7], f[i + 8]]]);
-          return stlBinary(tris);
-        } catch (err) {
-          brep = { failed: err?.message ?? String(err) };
-        }
-      }
-    }
+    const built = await fromFormulas(design, async input => {
+      const { triangles: f } = await (await import("./step-fuse-client.js")).brepStlInWorker(input, onProgress), tris = [];
+      for (let i = 0; i < f.length; i += 9) tris.push([[f[i], f[i + 1], f[i + 2]], [f[i + 3], f[i + 4], f[i + 5]], [f[i + 6], f[i + 7], f[i + 8]]]);
+      return stlBinary(tris);
+    });
+    source = built.source;
+    if (source.kind === "formulas") return built.data;
     // doppelte Auflösung: Facetten ≈ ¼ so tief wie in der Ansicht (≤ 0,02 mm statt ≤ 0,06 mm innen)
     const { surfaces } = hornGeometry(design, EXPORT_RES);
     defects = meshDefects(surfaces);
     return stlBinary(surfaces.flatMap(triangulate));
   }, fname, "model/stl");
-  return { ...result, ...(brep ? { brep } : {}), ...(defects.length ? { defects } : {}) };
+  return { ...result, ...(source ? { source } : {}), ...(defects.length ? { defects } : {}) };
 }
