@@ -29,9 +29,9 @@ Vor jedem Commit: `npm run lint` und `npm test` grün, bei Änderungen an Export
 
 ## Wo steht was
 
-Diese Datei enthält nur, was in jeder Sitzung gilt. Die Einzelheiten stehen in `docs/architektur/` – **vor der Arbeit an einem Bereich die passende Datei lesen**:
+Diese Datei enthält nur, was in jeder Sitzung gilt. Die Einzelheiten stehen in `docs/architektur/` – **bei Bedarf nachschlagen**, vieles davon steht auch als Kommentar am Code:
 
-| Datei | Inhalt | Lesen bei Arbeit an |
+| Datei | Inhalt | Gehört zu |
 |---|---|---|
 | `architektur.md` | Worker, Stufen-Zwischenspeicher (`geometry.js`), flüssige Regler, 3D-Ansicht, Einstellungsdatei | `App.jsx`, `hooks.js`, Workern, `Ansicht3D.jsx`, `settings.js` |
 | `geometrie.md` | Traktrix, Klothoide, Kreisbogen, L/Lₜ-Grenzen, vertikales Profil, Verrundungen, runder Throat, Mundecken, Querschnitt, Kennwerte | `horn-math.js`, `profiles.js`, `geometry.js` |
@@ -45,7 +45,7 @@ Diese Datei enthält nur, was in jeder Sitzung gilt. Die Einzelheiten stehen in 
 | `tests.md` | Konventionen, festgehaltene Ergebnisse, Fehlersuche (was welche Datei prüft: `npm run struktur`) | Tests |
 | `release.md` | Release, automatische Updates, Beta, Signierung, Open Source, App-Icon | Workflows, `src-tauri/` |
 
-Verworfene Versuche, frühere Stände und Messprotokolle mit Datum: `docs/entscheidungen.md`. Neue Erkenntnisse dorthin bzw. in die passende Architektur-Datei schreiben, nicht hierher.
+Verworfene Versuche, frühere Stände und Messprotokolle mit Datum: `docs/entscheidungen.md`. **Vor einem neuen Lösungsweg dort nach verworfenen Versuchen suchen** („Verworfen“, Name der Funktion), sie stehen meist nicht im Code. Neue Erkenntnisse dorthin bzw. in die passende Architektur-Datei schreiben, nicht hierher.
 
 ## Aufbau in Kürze
 

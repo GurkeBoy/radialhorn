@@ -9,14 +9,6 @@ Die 3D-Referenz von 20 Hz bis 20 kHz ist gerechnet (39 Hörner, 103 Läufe auf d
 ## Wellenfront – Studien und Modellgrenzen
 
 - **Wellenfront – Modellgrenzen** (kein fehlender Code: der Querschnitt nimmt überall den Voigt-Bogen, siehe „Querschnitt“). Offen bleibt nur, was ein 1D-Modell grundsätzlich nicht abbildet: (1) die echte Wellenfront hängt von der Frequenz ab – tief fast eben, hoch den Wänden folgend; jede 1D-Rechnung (Webster, auch Hornresp) legt sich auf eine Form fest. (2) Hals: Treiberausgang eben, erste Wellenfront gekrümmt, dazwischen ein Konus als Notbehelf (siehe „Flächenkurve“). (3) Senkrecht wird die Wellenfront als gerade angenommen (Fläche = Bogen × Höhe) – im Traktrix-Bereich mit ebenem Deckel gut, im Verrundungsband eine Näherung.
-- **Empfindlichkeit:** siehe `docs/entscheidungen.md`
-- **Gerechnete Wellenfronten:** siehe `docs/entscheidungen.md`
-- **Helmholtz-Referenz:** siehe `docs/entscheidungen.md`
-- **Blindtest:** siehe `docs/entscheidungen.md`
-- **3D-Löser:** siehe `docs/entscheidungen.md`
-- **3D-Referenz:** siehe `docs/entscheidungen.md`
-- **Mundabschluss aus der Laplace-Lösung:** siehe `docs/entscheidungen.md`
-- **Alle Bauformen:** siehe `docs/entscheidungen.md`
 - **Raumecke** (2026-12-04, `hornOf`): zwei Wände unter 45° zur Achse ab der Hut-Spitze, unbegrenzt hoch, ohne Boden und Decke; die Schallwand schließt den Spalt zwischen Mundkante und Wand (Annahme). Abstrahlung in π. Die Referenz ist dort unabhängig vom Rechengebiet (≤ 0,18 dB bis doppelt so groß).
 - **Mundabschluss, aktueller Stand** (`mouthLoad` in `simulation.js`): z = (jkr − (kL)²)/(1 + 2jkL²/r − (kL)²) mit L² = S/Ω, bezogen auf ρc/S – bei tiefen Frequenzen die Luftmasse aus der Laplace-Lösung **und** der Strahlungswiderstand in den Raumwinkel Ω (Energieerhaltung), bei hohen → 1. Die reine Kugelwelle mit r traf nur die Masse; ihr Widerstand lag bis zum Faktor 2 daneben (langes Eckhorn: 1,04 statt 0,43 dB unter 200 Hz). Gegenprobe 2D-Helmholtz (8 runde Hörner, ab 20 Hz): in jedem Fall und Band gleich oder besser. Mittel über 18 3D-Fälle (100–200 / 200–800 / 800–2000 / 2000–3000 Hz): 0,25/0,29/0,16/0,21 → 0,11/0,14/0,14/0,21 dB. **Blindtest** (Formel vorher festgelegt, sechs neue Hörner `neu-*`, davon drei in der Raumecke): App heute 2,46/1,69/0,47/0,23 → 0,13/0,14/0,13/0,16; Kriterien „unter 800 Hz besser als nur Masse“ und „nirgends > 0,1 dB schlechter“ erfüllt, „nirgends schlechter als die App“ **in einem Band um 0,03 dB verfehlt** (breites Oval, 2–3 kHz; dort auch Spitze 1,3 dB zwischen 200 und 800 Hz, bei jeder 3D-Variante).
 
@@ -38,15 +30,12 @@ Die 3D-Referenz von 20 Hz bis 20 kHz ist gerechnet (39 Hörner, 103 Läufe auf d
 
 ## Berechnete Wellenfronten (wählbar)
 
-Einstellung `areaMethod`: `assumed` (Standard, Kreis- bzw. Kugelbögen wie oben) | `computed` (Karte „Querschnitt“ → „Wellenfronten“). Verfahren und Prüfung: Punkte „3D-Löser“ bis „Mundabschluss, aktueller Stand“ oben. Der Rechenkern liegt in `src/wavefront/`; die Studie in `validation/wellenfront/` importiert ihn von dort (3D-Referenz, 2D-Vergleich).
+Einstellung `areaMethod`: `assumed` (Standard, Kreis- bzw. Kugelbögen wie oben) | `computed` (Karte „Querschnitt“ → „Wellenfronten“). Verfahren und Prüfung: „Mundabschluss, aktueller Stand“ oben, Studien ab „3D-Löser“ in `docs/entscheidungen.md`. Der Rechenkern liegt in `src/wavefront/`; die Studie in `validation/wellenfront/` importiert ihn von dort (3D-Referenz, 2D-Vergleich).
 
 - **Aufstellung** (`mount`): Raumecke (Karte „Aufstellung“, nur Radialhorn, π) – sonst „Am Mund“ in der Karte „Querschnitt“ (Einstellung `mouthMount`): Schallwand (`baffle`, 2π, Standard) | frei stehend (`free`, 4π). Der Raumwinkel folgt daraus und ist bei „Berechnet“ keine Eingabe; die Auswahl „Abstrahlung“ gilt nur für „Angenommen“. **Boden/Decke** gibt es noch nicht.
 - **Ablauf:** `App.jsx` gibt `{ s, rt, hMouth, curve, hypexT, fillet, morph }` (frei stehend auch `wall` und `driver: { dw, dh }`) und die Aufstellung an den Worker (`useWavefront`, erst nach 300 ms Ruhe, höchstens eine Rechnung; im Browser ≈ 1,5–2,5 s, frei stehend in Node 2,4–10 s). Ergebnis `{ x, S, end: { radius, solidAngle } }` (SI). Bis eines zur aktuellen Geometrie passt, gelten Diagramm und Frequenzgang mit den angenommenen Fronten (Hinweis in Karte und Diagrammtitel).
 - **Frei stehend** (`columns.js`): je Säule Luft in [0, `top`) und ab `outer`, dazwischen die Wand; das Gitter reicht hinter den Hals (z < 0, Kante genau bei 0, `bothSides`), der Hals ist eine innere Zellfläche (`k0`, `grid.throat`). Fest sind die Schale der App (Wandstärke, Mundflansch) und der Treiber als Zylinder (Radialhorn: Ø `dw`, Länge `dh`; sonst Ø 4·rt, Länge 2·rt + 10 mm; Radius mindestens rt + Wand). **Dünnere Wände zählen mit `MIN_WALL` = 18 mm** (auch ohne Wandstärke und beim Mundflansch), sonst ließen 12-mm-Zellen Luft durch. Der Flansch am Throat zählt nicht. S(x) nimmt nur das innere Volumen (`Vin`).
 - **Frequenzgang:** `createSimulationEngine` nimmt `wave` statt `areaCurve`; `simulate` schließt bei `curve.end` mit `mouthLoad` ab statt mit dem Kolben, mit `end.solidAngle` (4π, 2π, π). CSV folgt dem angezeigten Ergebnis.
-- **Prüfung frei stehend:** siehe `docs/entscheidungen.md`
-- **Boden/Decke – zurückgestellt:** siehe `docs/entscheidungen.md`
-- **Gitterkonvergenz der 3D-Referenz:** siehe `docs/entscheidungen.md`
 - **Querschnitt:** berechnete Fläche über dem Weg x entlang der Fronten (nicht z), die angenommene Kurve gestrichelt.
 - **Nicht umgestellt:** Kennwerte (Mundfläche, Grenzfrequenzen), Wandstärke-Empfehlung. Das PDF-Datenblatt enthält keine Flächenkurve.
 - **Lamellen:** nicht modelliert – mit Lamellen bleibt es bei den angenommenen Fronten (Hinweis).
