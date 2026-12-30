@@ -14,12 +14,22 @@ const D = () => design({ wallRibSide: "bottom", wallRibCrossOn: false, wallRibLo
 describe("Rampen: Kontrolle beim Vereinen und Beschneiden", () => {
   it("Gegenprobe: geht eine Rampe beim Vereinen verloren, scheitert die Formelprüfung (dünne Stufe wie im Export)", async () => {
     const kit = createKit(await initOC()), fuseMany = kit.fuseMany, d = D();
-    let dropped = 0;
-    kit.fuseMany = (a, tools) => { dropped++; return fuseMany(a, tools.slice(1)); };
+    // zwei Aufrufe: die Teilstücke des Netzes nach dem Schnitt an den Stoßkanten (cutAtJoints), dann Netz und Rampen – nur dort fehlt eine Rampe
+    let calls = 0;
+    kit.fuseMany = (a, tools) => fuseMany(a, ++calls === 2 ? tools.slice(1) : tools);
     const built = buildStep(kit, d, "t.step");
-    expect(dropped).toBe(1);
+    expect(calls).toBe(2);
     await expect(check(built, d, false)).rejects.toThrow(/Wandrippenprüfung: .* trifft nichts/);
   }, 1200000);
+
+  it("Gegenprobe: geht nach dem Schnitt an den Stoßkanten ein Teilstück des Netzes verloren, scheitert der Bau", async () => {
+    const kit = createKit(await initOC()), fuseMany = kit.fuseMany;
+    let calls = 0, tools1 = 0;
+    kit.fuseMany = (a, tools) => { if (++calls > 1) return fuseMany(a, tools); tools1 = tools.length; return fuseMany(a, tools.slice(1)); };
+    expect(() => buildStep(kit, D(), "t.step")).toThrow(/Stirnfläche der Rampe von \S+: 0 Flächen/);
+    expect(calls).toBe(1);
+    expect(tools1).toBeGreaterThan(0);
+  }, 600000);
 
   it("Gegenprobe: beim Beschneiden am Rand geht ein Stück des übrigen Netzes verloren", async () => {
     const kit = createKit(await initOC()), { oc, fuseMany, common, cut } = kit;

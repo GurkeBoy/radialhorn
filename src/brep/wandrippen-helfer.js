@@ -33,6 +33,10 @@ const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, SI
 const SIDE_RAMPS = { wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" };
 const CROSSING = { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "own", wallRibFlankCrossCount: 3, wallRibFlankCrossFrom: 38, wallRibFlankCrossTo: 158 };
 const TILTED = { ...NEAR, morphOn: true, morphLength: 200, wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true };
+/** Senkrechte Querrippen am runden Throat, deren Rampen auf der Aufweitung des Deckels an die Rippe stoßen; dazu Seitenrippen. */
+const JOINT = { morphOn: true, morphLength: 105, wandstaerke: 9, hMouth: 280, wallRibThickness: 6, wallRibHeight: 28, wallRibLongOn: false, wallRibCrossCount: 2,
+  wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck",
+  wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampStart: 20, wallRibFlankCrossRampEnd: 20 };
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -98,6 +102,9 @@ export const CASES = {
   "Rampe (Stufe): gekippt Bogen am Rand": { wallRibNormal: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round", wallRibCrossRampStartOn: true, wallRibCrossRampStart: 12, wallRibCrossRampShape: "round" },
   "Rampe (Stufe): gekippt Bogen, freies Ende mitten auf dem Deckel": { wallRibNormal: true, wallRibSide: "bottom", wallRibCrossOn: false, wallRibLongStartMode: "z", wallRibLongStart: 60, wallRibLongRampStartOn: true, wallRibLongRampStart: 12, wallRibLongRampShape: "round" },
   "Rampe (Zylinder): senkrecht Ellipse über die Kreuzung, Verrundung": { filletOn: true, wallRibSide: "bottom", wallRibLongRampStartOn: true, wallRibLongRampStart: 200, wallRibLongRampShape: "ellipse" },
+  // Stoßkante aus der Formel (wandrippen-rampen.js, cutAtJoints): angenähert lag sie hier 4,2 bzw. 3,0·10⁻⁵ mm neben der Oberseite (2026-12-30)
+  "Rampe (Stoß senkrecht): runder Throat, zweite Querrippe bei 98": { ...JOINT, wallRibCrossFrom: 58, wallRibCrossTo: 98 },
+  "Rampe (Stoß senkrecht): runder Throat, zweite Querrippe bei 112": { ...JOINT, wallRibCrossFrom: 72, wallRibCrossTo: 112 },
   // nahe am Throat bis zur Seitenwand: am zweiten Anpassen derselben Außenkontur scheiterte das Vereinen (morph.js, ribTop)
   "Nahe am Throat: senkrecht, Querrippen 30 bis 100": NEAR,
   "Nahe am Throat: Bauhöhe 55": { ...NEAR, wallRibCapOn: true, wallRibCap: 55 },
