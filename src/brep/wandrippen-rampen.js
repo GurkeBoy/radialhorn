@@ -32,6 +32,8 @@ import { step } from "./fortschritt.js";
 const EXT = 0.5;
 /** Abweichung der Rampe von der Regel beim Bau höchstens [mm]: die halbe Prüfgrenze (die andere Hälfte bleibt der Prüfung, pruefung.js). */
 const RAMP_EPS = EPS_FORM / 2;
+/** So genau liegt die vorgegebene Stoßkante auf der Oberseite [mm]: 1/5 der Toleranz, unter der OpenCascade zwei Punkte gleichsetzt (1·10⁻⁷). */
+const JOINT_EDGE = 2e-8;
 /** Breite des Streifens jenseits der Rippe [mm]; so weit muss jede andere Rippe und jeder Zylinder entfernt bleiben. */
 export const STRIP = 1;
 /** So weit bleibt der Stoß eines Endes auf der Rundung von anderen Rippen mindestens weg [mm]. */
@@ -148,6 +150,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   const all = [...deckRamps(d, G).map(x => ({ ...x, ends: x.ends.filter(E => !roundAt(x.rib, E.side)) })).filter(x => x.ends.length), ...rounds], log = { rampen: [] }, tilt = !!ctx.tilt;
   if (all.some(x => x.through) && w.bosses.length) throw new Error("Wandrippen: Rampe durch Zylinder (nicht abgedeckt)");
   const P3 = ([x, h, z]) => new oc.gp_Pnt(x, h, z);
+  const xyzOf = v => { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)); return [p.X(), p.Y(), p.Z()]; };
   const ends = [];
   const shapes = bossShapes(d, G), insideBoss = q => shapes.some(b => b && Math.hypot(q[0] - b.O[0], q[1] - b.O[2]) < b.R);
   for (const R of all) {
@@ -205,8 +208,74 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       // Kanten (das Werkzeug ordnet jeder Kante ihre Formel zu: eine verkettete Kante aus Seite und Verlängerung über den Rand hat keine)
       if (X.others.length) { const o = common(X.others.reduce((a, b) => kit.fuse(a, b)), X.strip); plan = tilt ? ctx.unify(kit.fuse(plan, o), false) : ctx.unify(kit.fuse(plan, common(o, ctx.planOuter))); }
     }
-    return tilt ? common(ctx.layer, ctx.tool(plan)) : common(ctx.top, ctx.upright(plan));
+    return tilt ? common(ctx.layer, ctx.tool(plan)) : cutAtJoints(ctx.top, ctx.upright(plan));
   });
+
+  /**
+   * Senkrecht: Körper über dem Grundriss (tool), unter der Oberseite top. Die Oberkante der Stirnflächen ist vorgegeben: OpenCascade nähert Schnittkurven
+   * nur an (gemessen 2026-12-30: 1,7 bis 4,2·10⁻⁵ mm neben der Fläche, sieben von acht Lagen z 98 bis 120 fielen auf das Netz zurück), eine Kante,
+   * die schon auf beiden Flächen liegt, übernimmt es.
+   */
+  function cutAtJoints(top, tool) {
+    const edges = jointEdges(top);
+    if (!edges.length) return common(top, tool);
+    const args = new oc.NCollection_List_TopoDS_Shape(), tools = new oc.NCollection_List_TopoDS_Shape(), op = new oc.BRepAlgoAPI_Splitter();
+    args.Append(tool); for (const e of [...edges, top]) tools.Append(e);
+    op.SetArguments(args); op.SetTools(tools); op.Build(new oc.Message_ProgressRange());
+    if (!op.IsDone()) throw new Error("Wandrippen: Schnitt an den Stoßkanten der Rampen gescheitert");
+    // was außerhalb von top liegt, reicht bis ans Ende des Werkzeugs (±B)
+    const inside = parts(op.Shape(), "TopAbs_SOLID").filter(s => parts(s, "TopAbs_VERTEX").every(v => Math.abs(xyzOf(v)[1]) < B / 2));
+    op.delete();
+    if (!inside.length) throw new Error("Wandrippen: Schnitt an den Stoßkanten der Rampen ohne Ergebnis");
+    return kit.fuseMany(inside[0], inside.slice(1));
+  }
+
+  /** Oberkanten der Stirnflächen (senkrecht): Außenfläche + H über der Querlinie am Stoß, in der Schnittebene lotrecht auf die angepasste Fläche geschoben. */
+  function jointEdges(top) {
+    const O = G.outer(), out = [], corners = parts(plan, "TopAbs_VERTEX").map(xyzOf);
+    // je Fläche ein Lotfußrechner für alle Punkte: jeder neue baut sein Suchgitter neu auf, 2 bis 3 GB für zwei Kanten (gemessen 2026-12-30)
+    const feet = parts(top, "TopAbs_FACE").map(f => {
+      const face = oc.TopoDS.Face(f), range = new oc.BRepAdaptor_Surface(face), pr = new oc.GeomAPI_ProjectPointOnSurf();
+      pr.Init(oc.BRep_Tool.Surface(face), range.FirstUParameter(), range.LastUParameter(), range.FirstVParameter(), range.LastVParameter(), oc.Extrema_ExtAlgo.Extrema_ExtAlgo_Grad);
+      range.delete();
+      return pr;
+    });
+    // Abstand zur Fläche und lotrechter Weg dorthin (Tangentialebene)
+    const toSurface = (pr, q) => {
+      const p = P3(q); pr.Perform(p);
+      const n = pr.NbPoints() ? pr.NearestPoint() : null;
+      const v = n && [n.X() - q[0], n.Y() - q[1], n.Z() - q[2]], d = v ? Math.hypot(...v) : Infinity;
+      n?.delete(); p.delete();
+      return { d, dy: v && d > 0 ? d * d / v[1] : 0 };
+    };
+    for (const X of ends.filter(X => !X.full)) {
+      // von Ecke zu Ecke des Grundrisses: seine Seiten sind angepasst, die Kante soll genau auf den senkrechten Kanten des Werkzeugs enden. Ragte sie
+      // darüber hinaus, scheiterte der Schnitt an einem von vier gleichen Enden (Ring, 2026-12-30)
+      const f = X.at(X.E.Lr), [A, Z] = [1, -1].map(sg => corners.find(q => Math.hypot(q[0] - f.p[0] - sg * half * f.n[0], q[2] - f.p[1] - sg * half * f.n[1]) < 10 * EPS_FORM));
+      if (!A || !Z) continue;
+      const form = v => { const x = A[0] + (Z[0] - A[0]) * v, z = A[2] + (Z[2] - A[2]) * v; return [x, O.h(x, z) + H, z]; };
+      // eine Fläche über die ganze Dicke; läuft eine Grenze zwischen Flächen hindurch, bleibt es beim gewöhnlichen Schnitt (jointOf: split)
+      const pr = feet.find(s => [0, 0.25, 0.5, 0.75, 1].every(v => toSurface(s, form(v)).d < EPS_FORM));
+      if (!pr) continue;
+      const at = v => { const q = form(v); for (let i = 0; i < 8; i++) { const { d, dy } = toSurface(pr, q); if (d < 1e-10) break; q[1] += dy; } return q; };
+      out.push(edgeThrough(at, X.R.rib.id));
+    }
+    feet.forEach(pr => pr.delete());
+    return out;
+  }
+
+  /** Kante durch die Punkte point(v), v = 0 … 1, dazwischen auf JOINT_EDGE genau. */
+  function edgeThrough(point, id) {
+    const memo = new Map(), at = v => { if (!memo.has(v)) memo.set(v, point(v)); return memo.get(v); };
+    let vs = Array.from({ length: 9 }, (_, i) => i / 8);
+    for (let it = 0; it < 10; it++) {
+      const c = S.interpAt(vs.map(at), vs), off = vs.slice(1).map((v, i) => { const m = (v + vs[i]) / 2, p = c.Value(m), q = at(m), d = Math.hypot(p.X() - q[0], p.Y() - q[1], p.Z() - q[2]); p.delete(); return d; });
+      if (Math.max(...off) <= JOINT_EDGE) return new oc.BRepBuilderAPI_MakeEdge(c).Edge();
+      c.delete();
+      vs = vs.flatMap((v, i) => i && off[i - 1] > JOINT_EDGE ? [(vs[i - 1] + v) / 2, v] : [v]);
+    }
+    throw new Error(`Wandrippen: Rampe von ${id}: Stoßkante nicht auf ${JOINT_EDGE} mm getroffen`);
+  }
 
   // Bauhöhe von Rippen mit Enden auf der Rundung (wandrippen-rundung.js, capSections): das Netz samt den übrigen Rampen wird vor diesen
   // Enden geschnitten, sie selbst haben die Ebene in ihrer Oberseite
@@ -222,7 +291,6 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   // Ebene aus Querrichtung B und Normale N der Rippenmitte. Koordinaten eines Punkts: längs (Abstand von dieser Ebene), quer (Querlage),
   // lam (Höhe über dem Fuß). Erkannt an ihren Ecken: gekippt ist sie angepasst (≤ EPS_FORM), 10·EPS_FORM trennt sie von
   // jeder anderen Fläche (deren Ecken liegen mindestens 1 mm entfernt) ──
-  const xyzOf = v => { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)); return [p.X(), p.Y(), p.Z()]; };
   const endsOfEdge = e => parts(e, "TopAbs_VERTEX").map(xyzOf);
   const findFaces = (net, list) => {
     const faces = parts(net, "TopAbs_FACE").map(f => oc.TopoDS.Face(f));
@@ -463,7 +531,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       Fs[tops.length][m][name] = v => lerp(D(-half, 0), D(-half, 1), v); Fs[Fs.length - 1][m][name] = v => lerp(D(half, 1), D(half, 0), v);
     }
     // Quergitter so fein, dass der Rand am Stoß die Kante auf 1/5 der Nähtoleranz trifft (solidOf: 1·10⁻⁷ mm)
-    const EDGE = 2e-8;
+    const EDGE = JOINT_EDGE;
     let rand = 0;
     const gridFor = (vs, edge, a, b) => {
       if (full) return vs;
