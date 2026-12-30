@@ -6,6 +6,7 @@ Was welche Datei prüft, steht in ihrer ersten Zeile: `npm run struktur -- --tes
 - „schnell“ (`npm test`) ohne OpenCascade; `test-ohne-occ.js` bricht ab, wenn doch eine Datei es startet. „occ“ (`npm run test:occ`): die Dateien aus `OCC_TESTS` in `vite.config.js`.
 - Neue Geometrie zuerst an der Formel prüfen (`*-form.test.js`, Sekunden), dann am gebauten Körper (Minuten je Fall).
 - Schwere OCC-Dateien sind nach Fallgruppen geteilt (gemeinsame Teile in `*-helfer.js`, Fälle per Name über `itCases`): Vitest verteilt Dateien auf Worker, die Fälle einer Datei laufen nacheinander. Der längste Fall bestimmt die Dauer; neue schwere Fälle in eine eigene Datei. Jeder Fall aus `CASES` gehört in genau eine (`rippen-zuordnung.test.js`).
+- Die CI teilt die Stufe „occ“ auf zehn Rechner auf (`ci.yml`, `--shard`): am Stück käme sie über die 6 Stunden, die ein Job laufen darf.
 - Je schwerem Fall eine frische OpenCascade-Instanz: der Wasm-Speicher wächst trotz Freigabe, bis „memory access out of bounds“ kommt.
 
 **Konventionen:**
