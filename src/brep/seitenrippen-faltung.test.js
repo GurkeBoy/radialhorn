@@ -5,6 +5,14 @@ import { flankGeometry } from "./seitenrippen.js";
 import { deckGeometry } from "./wandrippen.js";
 import { roundSides } from "./wandrippen-rundung.js";
 
+// Steigung entlang der Außenkante [Grad]; ab der Teilung bei a0 beginnt sie bei null und springt nirgends (bis 2026-12-28 dort ein Knick von 2 bis 5°)
+const slope = (R, a, b) => { const p = R.O(a), q = R.O(b); return Math.atan2(R.yc(b) - R.yc(a), Math.hypot(q[0] - p[0], q[1] - p[1])) * 180 / Math.PI; };
+const smooth = (R, a0) => {
+  let prev = 0;
+  for (let i = 0; i <= 1000; i++) { const a = a0 + 0.4 * i / 1000, s = slope(R, a, a + 1e-5); expect(Math.abs(s - prev)).toBeLessThan(0.15); prev = s; }
+  expect(Math.abs(prev)).toBeGreaterThan(1);   // schwenkt überhaupt
+};
+
 describe("Seitenrippen: Faltung über hohler Wand", () => {
   const G = flankGeometry(design(CASES["Seite: Rampen Bogen kurz und lang, Längsrippe mitten"])), L = G.long[0], O = tau => { const { P, N } = G.frame(tau); return [P[0] + G.Hs * N[0], P[1] + G.Hs * N[1]]; };
   it("Krümmung aus der Formel = Drehung der Tangente je Bogenlänge", () => {
@@ -30,22 +38,20 @@ describe("Seitenrippen: Faltung über hohler Wand", () => {
       const pos = R.cuts.filter(x => x < 1.5).map(x => R.O(x));
       expect(R.cuts).toContain(1);
       for (let i = 1; i < pos.length; i++) expect(Math.hypot(pos[i][0] - pos[i - 1][0], pos[i][1] - pos[i - 1][1])).toBeGreaterThan(2);
-      // bleibt auf ihrer Bahn f·Y (Regressionsgrenze), davor waagerecht
-      for (let i = 0; i <= 400; i++) { const tau = 0.8 + 0.4 * i / 400; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.06); }
+      // nahe ihrer Bahn f·Y (Regressionsgrenze, gemessen 0,31 mm bei fünf Rippen), davor waagerecht, dahinter ohne Knick
+      for (let i = 0; i <= 400; i++) { const tau = 0.8 + 0.4 * i / 400; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.35); }
       expect(Math.abs(R.yc(1) - R.yc(0.9))).toBeLessThan(1e-9);
+      if (R.f) smooth(R, 1);
     }
   });
-  it("die Rippe knickt nur einmal, an der Teilung der Wand, und bleibt sonst auf ihrer Bahn f·Y", () => {
+  it("die Rippe schwenkt hinter der Teilung der Wand ohne Knick auf ihre Bahn f·Y", () => {
     // bis 2026-12-27 lag sie dahinter bis 0,27 mm daneben und knickte auf 7,3° und zurück auf 3,5°
     for (const count of [2, 5]) for (const morphOn of [false, true]) {
       const g = flankGeometry(design({ ...CASES["Seite: Kreuzung über der Faltung"], morphOn, morphLength: 200, wallRibFlankCrossOn: false, wallRibFlankLongCount: count })), R = g.long.at(-1), [F] = R.folds;
-      // Steigung entlang der Außenkante [Grad] knapp hinter der Kante X und nach dem Angleichen
-      const slope = (a, b) => { const p = R.O(a), q = R.O(b); return Math.atan2(R.yc(b) - R.yc(a), Math.hypot(q[0] - p[0], q[1] - p[1])) * 180 / Math.PI; };
-      const end = slope(F.b0, F.b0 + 1e-3);
-      for (let i = 0; i < 40; i++) { const a = F.t2 + (F.b0 - F.t2) * i / 40; expect(Math.abs(slope(a, a + 1e-3) - end)).toBeLessThan(0.5); }
-      expect(Math.abs(slope(F.a1, F.t1))).toBeLessThan(1e-6);
-      // der Rest ist der Sprung von Y in den letzten 0,3 mm vor der Teilung (Regressionsgrenze, gemessen 0,055 mm)
-      for (let i = 0; i <= 200; i++) { const tau = F.a0 + (F.b0 - F.a0) * i / 200; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.06); }
+      smooth(R, F.t2);
+      expect(Math.abs(slope(R, F.a1, F.t1))).toBeLessThan(1e-6);
+      // neben der Bahn: so weit holt sie die Steigung nach (Regressionsgrenze, gemessen 0,33 mm bei fünf Rippen)
+      for (let i = 0; i <= 200; i++) { const tau = F.a0 + (F.b0 - F.a0) * i / 200; expect(Math.abs(R.yc(tau) - R.f * g.Y(tau))).toBeLessThan(0.35); }
       // die Trennlinie läuft durch die Teilung der Wand
       for (const dy of [-g.t / 2, g.t / 2]) {
         const y = R.f * F.Yx + dy, on = morphOn && y > g.sp.mo.at(1, F.te - 1, 0)[1], low = F.low(dy), u = [F.X[0] - low[0], F.X[1] - low[1]];

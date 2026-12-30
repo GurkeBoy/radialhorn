@@ -249,7 +249,13 @@ export function createKit(oc) {
       if (!tr || tr.IsNull?.()) throw new Error("Vernetzen: Fläche ohne Netz");
       const T = loc.Transformation(), rev = String(face.Orientation()).includes("REVERSED"), pts = [], own = [];
       byFace.push(own);
-      for (let i = 1; i <= tr.NbNodes(); i++) { const q = tr.Node(i).Transformed(T); pts[i] = [q.X(), q.Y(), q.Z()]; }
+      // An einer Ecke der Fläche setzt der Vernetzer manchmal einen zweiten Punkt dicht daneben (5·10⁻⁶ mm, Ende einer Schnittkurve; gemessen 2026-12-29),
+      // aber nicht in jeder Fläche, die sie teilt: das Netz hätte dort ein Loch, der Körper nicht. Näher als die Baugenauigkeit ist es die Ecke selbst
+      const corners = parts(f, "TopAbs_VERTEX").map(v => { const q = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)); return [q.X(), q.Y(), q.Z()]; });
+      for (let i = 1; i <= tr.NbNodes(); i++) {
+        const q = tr.Node(i).Transformed(T), p = [q.X(), q.Y(), q.Z()];
+        pts[i] = corners.find(c => Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]) <= EPS_FORM) ?? p;
+      }
       for (let i = 1; i <= tr.NbTriangles(); i++) {
         const t = tr.Triangle(i), a = pts[t.Value(1)], b = pts[t.Value(2)], c = pts[t.Value(3)];
         if (same(a, b) || same(b, c) || same(c, a)) { flat++; continue; }

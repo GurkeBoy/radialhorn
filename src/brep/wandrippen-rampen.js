@@ -68,13 +68,13 @@ export function arcMap(sp, n = 64) {
 }
 
 /**
- * Linien im Grundriss, an denen die Fläche unter den Deckelrippen knickt: Höhenlinien w = Konstante und die Fokuslinie z = zF (dort springt
+ * Linien im Grundriss, an denen die Fläche unter den Deckelrippen knickt oder geteilt ist: Höhenlinien w = Konstante und die Fokuslinie z = zF (dort springt
  * ∂w/∂z). Die Fokuslinie zählt nur, wo die Höhe überhaupt von w abhängt – vor der ersten Höhenlinie ist der Deckel eben.
  * @returns [{ f(x, z) (Nullstelle), live(x, z) }]
  */
 export function knickLines(G) {
   const O = G.tilt ? null : G.outer(), wOf = G.tilt ? G.wOf : O.wOf, zF = G.tilt ? G.zFoc : O.zFoc;
-  const ws = G.tilt ? G.fillets.flatMap(f => [f.a, f.b]) : O.creases, flat = Math.min(...ws);   // ohne Höhenlinien: überall eben
+  const ws = G.tilt ? G.fillets.flatMap(f => [f.a, f.b]) : O.creases, flat = Math.min(...ws, (O ?? G).bend?.wq ?? Infinity);   // ohne Höhenlinien: überall eben
   return [...ws.map(k => ({ f: (x, z) => wOf(x, z) - k, live: () => true })), { f: (x, z) => z - zF, live: (x, z) => wOf(x, z) > flat }];
 }
 
@@ -388,8 +388,47 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       return p.map((v, k) => v + w * (gL[k] + (gT[k] - gL[k]) * f));
     };
     const bySeam = m => !!leaning && m >= nR - 1;
-    const topAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 1, vq); if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); } const sv = sOf(m, w, vq); return toEdge(topOn(sv, vq, lamOf(sv, vq)), m, w, "o", topEdge, q => topOn(Lr, q, H), vq); };
-    const lowAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 0, vq); if (m < nR) { const f = endFoot(round, secs[m], w, vq); return along(f, f.raise ? f.raise(-round.depth) : -round.depth); } return toEdge(lowOn(sOf(m, w, vq), vq, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, q => lowOn(Lr, q, 1), vq); };
+    // Senkrechte Rippe: Abschnitte an der Seitenwand und auf der Rundung, die ohne Knick aneinander schließen, bekommen gemeinsame Flächen (nahtlos.runs:
+    // [erster, letzter]). Ihre Teilungen (Rand der Rundung, Beginn des Eckbogens) gehören nicht zur Form; je nach Horn blieb neben der Kante einer Längsrippe
+    // ein Streifen (0,024 mm, gemessen 2026-12-28). Am Rand der Rundung läuft sie dahinter oben und unten verschieden schnell (r + h zu r − Tiefe): der
+    // Abschnitt an der Wand kommt mit demselben Verhältnis an (bend), so passen die Ableitungen (joinU). Gekippt: levelOnRounding
+    const topRaw = (m, w, vq) => { const f = endFoot(round, secs[m], w, vq); return along(f, f.h); };
+    const lowRaw = (m, w, vq) => { const f = endFoot(round, secs[m], w, vq); return along(f, f.raise ? f.raise(-round.depth) : -round.depth); };
+    const nahtlos = tilt || !round ? null : (() => {
+      const C4 = [-25, 48, -36, 16, -3], e = 5e-3, size = v => Math.hypot(...v), n = Math.min(nR, leaning ? nR - 1 : nR);
+      const slope = (f, end) => { const g = end ? -1 : 1, Q = C4.map((_, i) => f(end + g * i * e)); return [0, 1, 2].map(j => C4.reduce((t, c, i) => t + c * Q[i][j], 0) * g / (12 * e)); };
+      // je Abschnitt Ableitungen nach w an Anfang und Ende, oben und unten: an den Seiten und in der Mitte gemessen, dazwischen quadratisch. Der Fuß auf der
+      // Rundung rauscht um 1·10⁻⁹ mm, seine Ableitung je Querlage um 10⁻⁵: damit verfeinerte die Anpassung endlos (2026-12-29)
+      const measure = vq => Array.from({ length: n }, (_, m) => [topRaw, lowRaw].map(f => [0, 1].map(end => slope(w => f(m, w, vq), end))));
+      const [E, M, P] = [-half, 0, half].map(measure), memo = new Map(), at = vq => {
+        const key = vq.toFixed(12), x = vq / half, c = [x * (x - 1) / 2, 1 - x * x, x * (x + 1) / 2];
+        if (!memo.has(key)) memo.set(key, M.map((R, m) => R.map((r, k) => r.map((q, end) => q.map((v, j) => c[0] * E[m][k][end][j] + c[1] * v + c[2] * P[m][k][end][j])))));
+        return memo.get(key);
+      }, between = [-half / 2, half / 2].map(vq => [measure(vq), at(vq)]);
+      const even = m => between.every(([a, b]) => [0, 1].every(k => [0, 1].every(end => size(a[m][k][end].map((v, j) => v - b[m][k][end][j])) < 1e-3 * size(b[m][k][end]))));
+      const rim = m => !!secs[m].wall && !secs[m + 1].wall, qs = [-half, 0, half];
+      // Verhältnis der Ableitungen am Stoß m | m + 1, eines für die ganze Dicke; null: Knick (Rampe, stumpfes Ende), dort gehört die Teilung zur Form
+      const ratios = Array.from({ length: n - 1 }, (_, m) => {
+        const [T, t] = [at(0)[m][0][1], at(0)[m + 1][0][0]], r = size(T) / size(t);
+        if (!(r > 0.01 && r < 100) || !even(m) || !even(m + 1)) return null;
+        const fits = qs.every(vq => { const A = at(vq)[m], B = at(vq)[m + 1]; return [0, 1].every(k => {
+          const a = A[k][1], b = B[k][0].map(x => r * x), c = rim(m) ? size(b) / size(a) : 1;   // am Rand der Rundung zählt nur die Richtung, bend gleicht aus
+          return b[1] * a[1] + b[0] * a[0] + b[2] * a[2] > 0 && c < 4 && size(a.map((x, j) => x * c - b[j])) < 1e-5 * size(b);
+        }); });
+        return fits ? r : null;
+      });
+      const runs = []; let from = 0;
+      for (let m = 0; m < n; m++) if (m === n - 1 || ratios[m] === null) { if (m > from) runs.push([from, m]); from = m + 1; }
+      if (!runs.length) return null;
+      // Lauf w im Abschnitt vor dem Rand der Rundung, k: 0 oben, 1 unten
+      const run = (m, w, vq, k) => { if (m >= n - 1 || !rim(m) || ratios[m] === null) return w; const c = ratios[m] * size(at(vq)[m + 1][k][0]) / size(at(vq)[m][k][1]) - 1; return w + c * w * w * (w - 1); };
+      const slopeAt = (m, end, vq, k) => end && m < n - 1 && ratios[m] !== null ? at(vq)[m + 1][k][0].map(x => ratios[m] * x) : at(vq)[m][k][end];
+      // Längen für joinU: Ableitung durch Länge am Stoß gleich
+      const lens = ([a, b]) => { const L = [1]; for (let m = b - 1; m >= a; m--) L.unshift(L[0] * ratios[m]); return L; };
+      return { runs, run, slopeAt, lens };
+    })();
+    const topAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 1, vq); if (m < nR) return topRaw(m, nahtlos ? nahtlos.run(m, w, vq, 0) : w, vq); const sv = sOf(m, w, vq); return toEdge(topOn(sv, vq, lamOf(sv, vq)), m, w, "o", topEdge, q => topOn(Lr, q, H), vq); };
+    const lowAt = (m, w, vq) => { if (bySeam(m)) return seamPoint(m, w, 0, vq); if (nahtlos && m < nR) return lowRaw(m, nahtlos.run(m, w, vq, 1), vq); if (m < nR) return lowRaw(m, w, vq); return toEdge(lowOn(sOf(m, w, vq), vq, !full && m === nSec - 1 ? w : 0), m, w, "u", lowEdge, q => lowOn(Lr, q, 1), vq); };
     const ms = Array.from({ length: nSec }, (_, m) => m);
     // Seiten: gerade von unten nach oben (gekippt entlang der Normalen, senkrecht lotrecht – beides linear in λ bzw. h)
     // Knicklinien durch die Stirn (jointOf: split): Ober- und Unterseite entlang der Linie geteilt, auf der Rundung bei der Querlage am Deckelrand.
@@ -417,6 +456,12 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       ...lows,                                                                          // unten, −half → +half
       ms.map(m => (w, v) => bySeam(m) ? seamPoint(m, w, v, half) : lerp(lowAt(m, w, half), topAt(m, w, half), v)),             // Seite +, unten → oben
     ];
+    // Ableitungen an den Enden der verbundenen Abschnitte, für alle vier Seiten: gemeinsame Ränder sind sonst nicht dieselbe Kurve
+    if (nahtlos) for (const [a, b] of nahtlos.runs) for (let m = a; m <= b; m++) for (const [name, end] of [["du0", 0], ["du1", 1]]) {
+      const D = (vq, k) => nahtlos.slopeAt(m, end, vq, k), quer = ([p, q], k) => v => { const x = p(0, 0); return D(x + (q(0, 0) - x) * v, k); };
+      spanT.forEach((sp1, i) => { Fs[i][m][name] = quer(sp1, 0); }); spanB.forEach((sp1, i) => { Fs[tops.length + 1 + i][m][name] = quer(sp1, 1); });
+      Fs[tops.length][m][name] = v => lerp(D(-half, 0), D(-half, 1), v); Fs[Fs.length - 1][m][name] = v => lerp(D(half, 1), D(half, 0), v);
+    }
     // Quergitter so fein, dass der Rand am Stoß die Kante auf 1/5 der Nähtoleranz trifft (solidOf: 1·10⁻⁷ mm)
     const EDGE = 2e-8;
     let rand = 0;
@@ -435,15 +480,19 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const vTe = spanT.map(s => gridFor(vT, topEdge, ...atEnd(s))), vBe = spanB.map(s => gridFor(vB, lowEdge, ...atEnd(s)));
     // Seiten gerade in der Höhe; an der schrägen Naht gebogen, mit einer Stützstelle genau am Fuß
     const vSide = vq => { if (!leaning) return [0, 1]; const f0 = lean.footAt(vq); return [0, f0 / 2, f0, ...[0.2, 0.4, 0.6, 0.8].map(k => f0 + (1 - f0) * k), 1]; };
-    const rough = m => !!round && (m < nR ? round.rough : round.roughDeck);
+    // auf der Längsrippe (flush) genau: ihre Oberseiten werden eine Fläche (oberseiten.js), deren Rand liegt sonst bis ROUGH_EPS daneben
+    const rough = m => !!round && (m < nR ? round.rough && !secs[m].flush : round.roughDeck);
     const r = clock("loft", () => S.fitPatches(Fs, ms.map(() => [0, 0.25, 0.5, 0.75, 1]), [...vTe, vSide(-half).map(v => 1 - v).reverse(), ...vBe, vSide(half)], ms.map(m => rough(m) ? ROUGH_EPS : RAMP_EPS), ms.map(rough)));
+    if (round?.meet?.cut) round.sides = { minus: r.surfaces[tops.length], plus: r.surfaces.at(-1) };   // die Seitenlängsrippen enden an ihnen (seitenrippen.js)
     const iB = tops.length + 1;   // erste Unterseite (nach den Oberseiten und Seite −)
     const edgeOf = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();
     // Oberseite an der Bauhöhe: alle Abschnitte dort zusammen eine echte Ebene, begrenzt von ihren Rändern
     const mFlat = !capped?.flat ? nSec : capped.seam ? nR : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - 1;
     if (mFlat < nSec && tops.length > 1) throw new Error(`Wandrippen: Bauhöhe an ${X.R.rib.id} auf der Achse (nicht abgedeckt)`);
     const flatTop = r.surfaces[0].slice(mFlat);
-    const faces = [...r.surfaces.flatMap((row, k) => k ? row : row.slice(0, mFlat)).map(S.faceOfSurface),
+    const joinRuns = row => { const out = [...row]; for (const X1 of [...(nahtlos?.runs ?? [])].reverse()) if (X1[1] < row.length) out.splice(X1[0], X1[1] - X1[0] + 1, S.joinU(row.slice(X1[0], X1[1] + 1), nahtlos.lens(X1))); return out; };
+    const rowOf = (row, k) => joinRuns(k ? row : row.slice(0, mFlat));
+    const faces = [...r.surfaces.flatMap(rowOf).map(S.faceOfSurface),
       ...(flatTop.length ? [S.capOf([edgeOf(flatTop[0].UIso(0)), ...flatTop.map(f => edgeOf(f.VIso(1))), edgeOf(flatTop.at(-1).UIso(1)), ...flatTop.map(f => edgeOf(f.VIso(0)))])] : [])];
     // Abschluss quer bei u: senkrecht eben; gekippt die Regelfläche zwischen Unter- und Oberkante – entlang der Normalen gerade, also genau
     // der Querschnitt der Formel (je Stück der Oberseite eines; die Unterseite läuft in Gegenrichtung)
@@ -470,7 +519,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     }
     const loft = S.solidOf([...faces, ...capsAt(0, 0), ...rest]);
     globalThis.__radialhornLoft?.(X.R.rib.id, loft, kit);   // Untersuchung (Skripte); im Export ohne Wirkung
-    log.rampen.push({ rippe: X.R.rib.id, ende: X.E.side ? "Ende" : "Beginn", form: X.round ? "Rundung" : X.E.shape, laenge: +X.E.Lr.toFixed(3), abweichung: r.maxDev, gitter: r.gitter, stoss });
+    log.rampen.push({ rippe: X.R.rib.id, ende: X.E.side ? "Ende" : "Beginn", form: X.round ? "Rundung" : X.E.shape, laenge: +X.E.Lr.toFixed(3), abweichung: r.maxDev, gitter: r.gitter, nahtlos: nahtlos?.runs ?? [], stoss });
     return loft;
   }
   const build = list => list.map(X => { step(`Rampen: ${X.R.rib.id} aus Flächen`); return formRamp(X); });

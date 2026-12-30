@@ -4,7 +4,7 @@
  * Außerdem: Fehler eines Tests sofort ausgeben, nicht erst am Ende des Laufs.
  */
 import { appendFileSync } from "node:fs";
-import { beforeEach, expect } from "vitest";
+import { afterEach, beforeEach, expect } from "vitest";
 
 beforeEach(({ onTestFailed }) => onTestFailed(({ task }) => {
   for (const e of task.result?.errors ?? []) console.error(`ROT ${task.name}: ${e.message}\n${(e.stack ?? "").split("\n").filter(l => l.includes("src")).slice(0, 4).join("\n")}`);
@@ -16,4 +16,7 @@ if (file) {
     const s = expect.getState(), test = `${(s.testPath ?? "").split(/[\\/]/).pop()} > ${s.currentTestName ?? "?"}`;
     appendFileSync(file, JSON.stringify({ t: Date.now(), test, text, rss: Math.round(process.memoryUsage().rss / 1e6) }) + "\n");
   };
+  // Beginn und Ende: wer eine Weile nichts meldet, hängt oder ist fertig
+  beforeEach(() => globalThis.__radialhornFortschritt("Beginn"));
+  afterEach(() => globalThis.__radialhornFortschritt("Ende"));
 }

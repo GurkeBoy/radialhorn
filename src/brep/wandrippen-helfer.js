@@ -16,7 +16,9 @@ import { buildShell } from "../bodies.js";
 import { makeProfile } from "../horn-math.js";
 import { brepUncovered, brepInput, buildStep, checkStep } from "./export.js";
 import { deckGeometry } from "./wandrippen.js";
-import { endFoot, roundEnds } from "./wandrippen-rundung.js";
+import { endFoot, roundEnds, roundSides } from "./wandrippen-rundung.js";
+import { flankGeometry } from "./seitenrippen.js";
+import { flankRibCheck } from "./pruefung.js";
 
 const engine = createGeometryEngine();
 const RIBS = { wallRibsOn: true, wallRibLongOn: true, wallRibCrossOn: true };
@@ -30,6 +32,7 @@ export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...
 const RAMPS = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true }, SIDES = { wallRibLongOn: false, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck" };
 const SIDE_RAMPS = { wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" };
 const CROSSING = { wallRibLongOn: false, wallRibCrossOn: false, wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "own", wallRibFlankCrossCount: 3, wallRibFlankCrossFrom: 38, wallRibFlankCrossTo: 158 };
+const TILTED = { ...NEAR, morphOn: true, morphLength: 200, wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true };
 export const CASES = {
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -54,6 +57,12 @@ export const CASES = {
   // gekippt ist die durchgehende Rippe so hoch wie die Seitenlängsrippe: ihre Außenseiten lagen aufeinander (wandrippen-rundung.js, meetSections)
   "Ring: gekippt, Seitenlängsrippe, ab z 50": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 50, wallRibCrossTo: 120 },
   "Ring: gekippt, Seitenlängsrippe, an deren Faltung": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 100 },
+  // Längsrippen auf der Rundung: dort angeglichen, die Längsrippe endet an den gekrümmten Seiten der Querrippe (wandrippen-rundung.js, levelEnds)
+  "Rund: gekippt verbunden, drei Seitenlängsrippen, Wand 20": { ...TILTED, wallRibFlankLongCount: 3, wandstaerke: 20 },
+  "Rund: gekippt verbunden, drei Seitenlängsrippen, Wand 10": { ...TILTED, wallRibFlankLongCount: 3, wandstaerke: 10 },
+  "Rund: gekippt verbunden, fünf Seitenlängsrippen, Wand 20": { ...TILTED, wallRibFlankLongCount: 5, wandstaerke: 20 },
+  // senkrecht: die Teilung der Querrippe am Rand der Rundung lag 0,05 mm neben der Kante der Längsrippe (wandrippen-rampen.js, nahtlos)
+  "Rund: verbunden, drei Seitenlängsrippen, Wand 10": { ...TILTED, wallRibNormal: false, wallRibFlankLongCount: 3, wandstaerke: 10 },
   // der Vernetzer faltet hier Dreiecke im Inneren einer Fläche (pruefung.js, meshTight)
   "Ring: erste Querrippe bei z 46": { wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 46, wallRibCrossTo: 116 },
   "Ring: nur oben": { wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibSide: "top" },
@@ -218,6 +227,14 @@ const PROBES = {
   "Rampe (Stoß): gekippt gerade an beiden Enden längs": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
 };
 
+/** Gegenprobe am Körper: ein Loch in der untersten Seitenlängsrippe, dort wo OpenCascade sie im Strahl übersieht – der Quader (bandAt) muss es merken. */
+const HOLED = "Rund: gekippt verbunden, drei Seitenlängsrippen, Wand 10";
+function holed(kit, d, body) {
+  const { oc } = kit, G = flankGeometry(d, roundSides(d, deckGeometry(d)).joined), L = G.long.reduce((a, b) => b.f < a.f ? b : a), tau = L.a + (L.b - L.a) * 0.55, { P, N } = G.frame(tau);
+  const c = [-(P[0] + G.Hs / 2 * N[0]), L.yc(tau), P[1] + G.Hs / 2 * N[1]], h = [1, G.t / 2 + 1, 1], corner = s => new oc.gp_Pnt(...c.map((v, i) => v + s * h[i]));
+  return kit.cut(body, new oc.BRepPrimAPI_MakeBox(corner(-1), corner(1)).Shape());
+}
+
 const CROWDED = "Rund: fünf Seitenlängsrippen mit Zylindern, Wand 8";
 
 /** Ein it je genanntem Fall, dazu seine Gegenproben: abgedeckt, Prüfung dicht ohne Überschreitung, Rippen getroffen. */
@@ -232,6 +249,8 @@ export function itCases(names) {
       done = built;
       const f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
+      // gemeinsame Oberseiten an Kreuzungen (oberseiten.js): ungeteilt bleibt nur, was über einer Faltung liegt oder über mehrere Längsrippen reicht
+      for (const why of [...(built.log.wandrippen?.oberseiten?.getrennt ?? []), ...(built.log.wandrippen?.seitenrippen?.oberseitenGetrennt ?? [])]) expect(why).toMatch(/Faltung unter|über mehrere/);
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
       if (d.wallRibs.ribs.length) expect(f.r.wandrippeStrahlen).toBeGreaterThan(0);
       if (d.wallRibs.flank) expect(f.r.seiteStrahlen + (f.r.rundungStrahlen ?? 0)).toBeGreaterThan(0);
@@ -256,6 +275,11 @@ export function itCases(names) {
         expect(Math.abs((built.r.volume - plain.volumeOf(plain.readStep(built.parts.plain))) / want - 1)).toBeLessThan(5e-4);
       } else if (/^(Nahe|Rund:)/.test(name) && !d.flange && !d.wallRibs.normal) expect(Math.abs(await ribVolumeError(CASES[name], built))).toBeLessThan(flush || name === CROWDED ? 0.015 : 0.01);   // dicht stehende Zylinder: gemessen 1,1 % (flank-ribs.js, crowdedOverlap)
       // Zeitgrenze nur gegen Hängen: allein bis 947 s (gekippt, Zylinder, Bauhöhe 120; 2026-12-15), mit allen OCC-Dateien parallel über 1200 s
+    }, 3600000);
+    if (name === HOLED) it(`${name} – Gegenprobe: Loch in einer Längsrippe`, async () => {
+      expect(done, "Horn des Falls nicht gebaut").not.toBeNull();
+      const d = design(CASES[name]), kit = createKit(await initOC()), body = kit.fromCad(kit.readStep(done.step));
+      expect(() => flankRibCheck(kit, d, { ...done, body: holed(kit, d, body) }, true)).toThrow(/senkrecht bei τ .* Stücke statt 3/);
     }, 3600000);
     for (const [what, wrong, keys] of PROBES[name] ?? []) it(`${name} – Gegenprobe: ${what}`, async () => {
       expect(done, "Horn des Falls nicht gebaut").not.toBeNull();

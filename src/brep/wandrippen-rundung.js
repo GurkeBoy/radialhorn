@@ -121,7 +121,7 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }
   const memo = new Map();
   const find = (v, vq) => {
     const key = v.toFixed(13) + "|" + vq.toFixed(12);
-    if (!memo.has(key)) { const x = Math.min(39, Math.floor(v * 40)), f = v * 40 - x; memo.set(key, solve(v, vq, ...[0, 1].map(k => line[x][k] + (line[x + 1][k] - line[x][k]) * f))); }
+    if (!memo.has(key)) { const x = Math.max(0, Math.min(39, Math.floor(v * 40))), f = v * 40 - x; memo.set(key, solve(v, vq, ...[0, 1].map(k => line[x][k] + (line[x + 1][k] - line[x][k]) * f))); }
     return memo.get(key);
   };
   /** Fußpunkt P und Richtung N der Höhe (rechts). Höhe und Steigung aus der Fläche an der Außenkontur (deren Höhenlinie die Zeile τ ist): die
@@ -384,21 +384,254 @@ function levelRound({ low, wall, back }, c, map, F, what, up) {
  * @returns {{ secs, meet: { c, faces (Seitenflächen: Fuß P, Richtung N im Grundriss), level (an der Längsrippe angeglichen) } }}
  */
 function meetSections(secs, c, map, F, flat, tilt) {
-  // gekippt auf der Rundung stehen die Seiten der Querrippe weder eben noch senkrecht: Angleichen dort nicht gebaut, ohne blieb ein Zwickel von 0,0001 mm
-  // (ein Zylinder an der Kreuzung verdeckt ihn)
-  if (tilt && F.long.some((L, i) => Math.abs(L.yc(c.tau)) + F.t / 2 > map.cu(0) && !F.bosses.some(b => b.cross === c.id && b.long === i))) throw new Error("Gekippte Rippe über die Kante an einer Längsrippe auf der Rundung (nicht abgedeckt)");
   const { t, Hs } = F, face = vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }, faces = [face(-t / 2), face(t / 2)], m = tilt ? F.meetAt(c, face) : null;
   const fade = m && fadeOut(m, Math.min(map.cu(-t / 2), map.cu(0), map.cu(t / 2)) - flat, t);
-  return fade ? { secs: fadeSections(secs, fade, (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
+  return fade ? { secs: fadeSections(secs, bandsOf(fade, F.long.map(L => L.yc(c.tau)), t), (y, vq) => m.top(vq) - Hs, Hs), meet: { c, faces, level: true } } : { secs, meet: { c, faces, level: false } };
 }
 
-/** Abschnitte der Seitenwand um rise(y, vq) [mm] höher, anteilig nach part(y) (fadeOut), geteilt an dessen Grenzen. */
-function fadeSections(secs, { a, b, part }, rise, Hs) {
+/**
+ * Gekippte durchgehende Rippe, die eine Längsrippe auf der Rundung kreuzt: je Längsrippe ein Bereich, in dem ihre Außenseite auf der der Längsrippe liegt
+ * (entlang der eigenen Richtung N gemessen), dazwischen und dahinter weich zurück (levelRound). Ihre Seiten sind dort gekrümmt (bis 0,34 mm neben einer
+ * Ebene, gemessen 2026-12-27): die Längsrippe endet genau an diesen Flächen (cut: Abschnitte, deren Seiten der Bau verlängert; flankRibSolids).
+ * @param secs  alle Abschnitte bis zum Deckelrand; meet  Ergebnis von meetSections; both: oben und unten gleich
+ * Liegt der Rand der Rundung in einem Bereich, ist der ein Abschnitt (span): eine Naht am Rand läge je nach Horn beliebig nah neben der Kante der
+ * Längsrippe (0,03 mm, gemessen 2026-12-27). Die Richtung N dreht sich darin gleichmäßig von der am Anfang zu der am Ende statt erst ab dem Rand, in der
+ * Ebene der Seiten; die Oberseite liegt ohnehin auf der der Längsrippe.
+ * @returns {{ secs, meet }} unverändert, wenn schon an der ebenen Seite angeglichen (meetSections) oder dort überall Zylinder stehen. Liegt keine
+ *   Längsrippe auf der Rundung und geht es auch hier nicht (Rampe, Ende der Längsrippe), bleibt es bei gleicher Höhe über der Wand
+ */
+function levelEnds(secs, meet, c, map, F, X, o) {
+  const over = F.long.some((L, i) => Math.abs(L.yc(c.tau)) + F.t / 2 > map.cu(0) && !F.bosses.some(b => b.cross === c.id && b.long === i));
+  if (over) return levelOnRounding(secs, meet, c, map, F, X, o);
+  if (meet.level || !F.long.length || F.bosses.some(b => b.cross === c.id)) return { secs, meet };
+  try { return levelOnRounding(secs, meet, c, map, F, X, o); } catch (e) {
+    if (!String(e.message).includes("nicht abgedeckt")) throw e;
+    for (const L of F.long) L.raises = L.raises.filter(r => r.cross !== c.id);
+    return { secs, meet };
+  }
+}
+
+/** Angleichen über den Rand der Rundung hinweg (levelEnds).
+ */
+function levelOnRounding(secs, meet, c, map, F, X, { flat, both, what }) {
+  const { t, Hs } = F, half = t / 2, qs = [-half, 0, half], c0 = map.cu(0), R = map.r + Hs, not = why => { throw new Error(`${what}: gekippt an einer Längsrippe auf der Rundung: ${why} (nicht abgedeckt)`); };
+  const free = F.long.map((L, i) => ({ L, i })).filter(({ i }) => !F.bosses.some(b => b.cross === c.id && b.long === i));
+  if (!both) not("nur oben oder unten");
+  // die Längsrippe steht an der Stelle τ in voller Höhe
+  const stands = (L, tau) => tau > L.a && tau < L.b && L.hOf(tau) >= Hs - 1e-9;
+  // Stelle τ der Außenseite von L auf der Geraden f.P + h · f.N im Grundriss, Höhe h. Gefunden, wenn der letzte Schritt unter STILL bleibt: Newton und die
+  // Einschachtelung sind dann weit genauer. Enger geht es nicht: die Wandnormalen kommen aus Differenzen (onWall) und rauschen um 1e-11 mm. Mit 1e-13
+  // bzw. 1e-12 pendelten beide endlos (6e-12 mm; vier und fünf Rippen, Wand 10, 2026-12-29), der Bau brach ab
+  const STILL = 1e-10;
+  const onLong = (L, f) => {
+    const r = onRow(L, f, 0);
+    if (!L.raises.some(x => x.cross === c.id)) return r;
+    // Mit Zugabe hängt die Außenseite von der Höhe des Punkts ab: von dort aus Newton in τ, die Höhe zieht mit
+    const P = [X.mir * f.P[0], f.P[2]], N = [X.mir * f.N[0], f.N[2]], n2 = N[0] ** 2 + N[1] ** 2, off = (tau, dy) => { const o = L.O(tau, dy); return (o[0] - P[0]) * N[1] - (o[1] - P[1]) * N[0]; };
+    let { tau, h } = r;
+    for (let k = 0; k < 12; k++) {
+      const dy = f.P[1] + h * f.N[1] - L.yc(tau), e = 1e-6, next = tau - off(tau, dy) * 2 * e / (off(tau + e, dy) - off(tau - e, dy)), o = L.O(next, dy), was = L.O(tau, dy), up = ((o[0] - P[0]) * N[0] + (o[1] - P[1]) * N[1]) / n2;
+      const done = Math.abs(up - h) < STILL && Math.hypot(o[0] - was[0], o[1] - was[1]) < STILL;
+      tau = next; h = up;
+      if (!done) continue;
+      // Newton kennt weder Rampen und Enden noch die Schleife einer Faltung: über eine hinweg oder in sie hinein entscheidet onRow
+      if (stands(L, tau) && !L.folds.some(F => [F.t1, F.t2].some(x => r.tau < x !== tau < x))) return { tau, h };
+      break;
+    }
+    // an einer Teilung der Wand knickt off, Newton springt dort hin und her: je Schritt neu eingrenzen (langsamer, überall sicher)
+    for (let k = 0, q = r; k < 60; k++) { const p = onRow(L, f, f.P[1] + q.h * f.N[1] - L.yc(q.tau)); if (Math.abs(p.h - q.h) < STILL) return p; q = p; }
+    return not("Außenseite der Längsrippe nicht gefunden");
+  };
+  const onRow = (L, f, dy) => {
+    const P = [X.mir * f.P[0], f.P[2]], N = [X.mir * f.N[0], f.N[2]], off = tau => { const o = L.O(tau, dy); return (o[0] - P[0]) * N[1] - (o[1] - P[1]) * N[0]; };
+    for (let d = 1e-3; d < 0.5; d *= 2) {
+      const a = c.tau - d, b = c.tau + d;
+      if (off(a) * off(b) > 0) continue;
+      let tau = bisect(off, a, b);
+      // in der Schleife einer Faltung: die Außenkante liegt davor oder dahinter
+      const k = L.folds.find(k => tau > k.t1 && tau < k.t2);
+      if (k) {
+        const [g1, g2] = [off(k.t1), off(k.t2)], out = [[k.t1, g1, -1], [k.t2, g2, 1]].flatMap(([x, g, dir]) => { for (let d = 1e-3; d < 0.1; d *= 2) if (off(x + dir * d) * g <= 0) return [bisect(off, Math.min(x, x + dir * d), Math.max(x, x + dir * d))]; return []; });
+        if (!out.length) not("an deren Faltung");
+        tau = out.reduce((p, q) => Math.abs(q - c.tau) < Math.abs(p - c.tau) ? q : p);
+      }
+      const o = L.O(tau, dy);
+      if (!stands(L, tau)) not("die Längsrippe endet dort");
+      return { tau, h: ((o[0] - P[0]) * N[0] + (o[1] - P[1]) * N[1]) / (N[0] ** 2 + N[1] ** 2) };
+    }
+    return not("Kreuzung nicht gefunden");
+  };
+  // Lage s auf der Außenseite (levelRound) und Fuß dort
+  const footOf = (s, vq) => s <= c0 ? X.foot(s * map.cu(vq) / c0, vq) : X.at(Math.asin(Math.min(1, (s - c0) / R)) / RIGHT, vq);
+  const spots = free.filter(({ L }) => L.f > -1e-9).map(({ L }) => {
+    const ys = qs.map(vq => { let y = Math.max(0, L.yc(c.tau)); for (let k = 0; k < 4; k++) y = Math.max(0, L.yc(onLong(L, footOf(y, vq)).tau)); return y; });
+    // Faltung unter der Querrippe: Höhe der Längsrippe an beiden Seitenflächen, dazwischen gerade (ihre Kante X läuft nicht über die Querrippe)
+    const [a, b] = [-half, half].map(vq => onLong(L, footOf(ys[1], vq)).tau).sort((p, q) => p - q), fold = L.folds.some(k => k.b0 > a && k.a1 < b);
+    const memo = new Map(), endsAt = on => { const key = on.s.toFixed(12); if (!memo.has(key)) memo.set(key, [-half, half].map(q => onLong(L, on.at(q)).h)); return memo.get(key); };
+    return { L, lo: Math.min(...ys), hi: Math.max(...ys), h: !fold ? f => onLong(L, f).h : (f, vq, on) => { const [e0, e1] = endsAt(on); return e0 + (e1 - e0) * (vq + half) / t; } };
+  }).sort((a, b) => a.lo - b.lo);
+  const room = Math.min(...qs.map(map.cu)) - flat, plain = spots.filter(p => p.hi + t <= room), round = spots.filter(p => p.hi + t > room);
+  const m = plain.length ? F.meetAt(c, vq => { const q = map.wall(0, vq); return { P: [q.P[0], q.P[2]], N: [q.N[0], q.N[2]] }; }) : null;
+  if (plain.length && !m) not("Längsrippe auf der ebenen Seite");
+  const sOf = v => c0 + R * Math.sin(v * RIGHT);
+  // Auf der Rundung steigt die Höhenrichtung (Hs · sin θ): eine Teilung t unter der Rippenmitte läge außen dicht an der Unterkante der Längsrippe
+  // (2026-12-28: 0,23 mm). Sie rückt am Fuß so weit nach unten, dass der Abstand außen gilt
+  const lean = s => s > c0 ? Math.max(c0, (s + Hs * c0 / R) / (1 + Hs / R)) : s;
+  // je Längsrippe ein Bereich, auch auf der ebenen Seite: nur so gehört ihre Oberseite an der Kreuzung ihr allein (oberseiten.js). Ohne Platz zum Ausblenden
+  // zwischen zweien einer für beide
+  const flats = [];
+  for (const p of plain) { const last = flats.at(-1); if (last && p.lo - last.hi < 2 * t + half) last.hi = p.hi; else flats.push({ lo: last ? p.lo - t : 0, hi: p.hi }); }
+  const zones = [...flats.map(({ lo, hi }) => ({ lo, hi: hi + t, h: (f, vq) => m.top(vq) })), ...round.map(({ L, lo, hi, h }) => ({ L, lo: Math.max(0, lean(lo - t)), hi: hi + t, h }))];
+  // Grenzen dicht an einer Teilung der Rippe rücken auf sie: sie gehören nicht zur Form (die Rippe ist dort noch bündig, t über deren Kante hinaus),
+  // knapp daneben bliebe ein Streifen (2026-12-28: 0,002 mm neben dem Beginn des steigenden Deckels)
+  const borders = secs.flatMap(sc => [0, 1].map(w => sc.wall ? sc.y(w, 0) : sOf(sc.at(w).v))), snap = s => borders.find(b => Math.abs(b - s) <= 0.3) ?? s;
+  const end = c0 + R * Math.sin(LEVEL_MAX);
+  // Oben umgekehrt: zum Fuß hin rückt die Teilung an die Oberkante der Längsrippe (2026-12-29: bis 0,008 mm). Der Abstand soll am Fuß gelten, soweit
+  // darüber Platz zum Ausblenden bleibt
+  const spread = s => s > c0 ? c0 + (s - c0) * R / map.r : s;
+  zones.forEach((z, i) => { z.hi = Math.max(z.hi, Math.min(spread(z.hi), (zones[i + 1]?.lo ?? end) - t)); });
+  zones.forEach((z, i) => { if (i || z.lo > 0) z.lo = Math.max(0, snap(z.lo)); z.hi = snap(z.hi); });
+  // Die Längsrippe passt sich der Querrippe an (raiseAt): Zugabe als Parabel durch die Oberkante der Querrippe an den Rändern und in der Mitte des Bereichs.
+  // Genau folgen kann sie ihr nicht: an der Mitte des Eckbogens springt deren Krümmung, die Längsrippe bräuchte dort eine Naht, beliebig nah an ihrer
+  // Kante. Auf den Rest (Hundertstel) gleicht sich weiter die Querrippe an
+  const plainAt = (s, vq) => {   // Rippe ohne Angleichen an der Lage s
+    if (s <= c0) { const y = s * map.cu(vq) / c0, sc = secs.find(q => q.wall && y <= q.y(1, vq) + 1e-9) ?? secs.findLast(q => q.wall), f = X.foot(y, vq); return { ...f, h: sc.hy(y, vq) }; }
+    const v = Math.asin(Math.min(1, (s - c0) / R)) / RIGHT, sc = secs.find(q => !q.wall && v <= q.at(1).v + 1e-12), a = sc.at(0).v, b = sc.at(1).v;
+    const w = b - a < 1e-12 ? 0 : Math.abs(sc.at((v - a) / (b - a)).v - v) < 1e-13 ? (v - a) / (b - a) : bisect(x => sc.at(x).v - v, 0, 1);
+    return endFoot(X, sc, w, vq);
+  };
+  const raises = [];
+  for (const { L, lo, hi } of zones) {
+    if (!L) continue;
+    let r = L.raises.find(x => x.cross === c.id);
+    if (!r) {
+      const pts = [lo, (lo + hi) / 2, hi].map(s => {
+        const f = plainAt(s, 0), T = [X.mir * (f.P[0] + f.h * f.N[0]), f.P[2] + f.h * f.N[2]], g = tau => { const { P, N } = L.base(tau); return (T[0] - P[0]) * N[1] - (T[1] - P[1]) * N[0]; };
+        let e = 1e-3; while (e < 0.5 && g(c.tau - e) * g(c.tau + e) > 0) e *= 2;
+        if (g(c.tau - e) * g(c.tau + e) > 0) not("Oberkante der Querrippe an der Längsrippe nicht gefunden");
+        const tau = bisect(g, c.tau - e, c.tau + e), { P, N } = L.base(tau);
+        return { tau, dy: f.P[1] + f.h * f.N[1] - L.yc(tau), g: (T[0] - P[0]) * N[0] + (T[1] - P[1]) * N[1] - Hs };
+      });
+      const [A, B, C] = pts, d1 = (B.g - A.g) / (B.dy - A.dy), d2 = ((C.g - B.g) / (C.dy - B.dy) - d1) / (C.dy - A.dy);
+      r = F.raiseAt(c, L.f, B.tau, dy => A.g + (dy - A.dy) * (d1 + d2 * (dy - B.dy)));
+      if (!r) continue;
+      F.raise(r);
+    }
+    raises.push(r);
+  }
+  const last = zones.at(-1).hi;
+  const steps = [...(zones[0].lo > 0 ? [[Math.max(0, zones[0].lo - 2 * t), zones[0].lo]] : []), ...zones.slice(1).map((z, i) => [zones[i].hi, z.lo]), [last, Math.min(last + 2 * t, end)]];
+  if (steps.some(([a, b]) => b - a < half)) not("kein Platz zum Ausblenden");
+  const first = zones[0].lo > 0 ? 1 : 0;
+  // Unterschied zur Rippe ohne Längsrippen: im Bereich genau der zur Außenseite der Längsrippe, daneben läuft er mit Wert, Steigung und Krümmung vom Rand des
+  // Bereichs auf 0 (Hermite, Grad 5). Bis 2026-12-29 lief die Außenseite der Längsrippe weiter und wurde ausgeblendet: neben ihr entfernt sie sich
+  // vom Bogen der Querrippe, das ergab Beulen bis 1,3 mm
+  const gapAt = (z, s, vq) => { const f = plainAt(s, vq); return z.h(f, vq, { s, at: q => plainAt(s, q) }) - f.h; };
+  const rims = new Map(), rimOf = (z, s, dir, vq) => {   // Wert, Steigung und Krümmung am Rand s, zur Seite dir hin gemessen (dort gilt die Formel daneben)
+    const key = `${s}|${dir}|${vq.toFixed(12)}`;
+    if (!rims.has(key)) {
+      const e = 0.05, g = [0, 1, 2, 3, 4].map(i => gapAt(z, s + dir * i * e, vq));
+      rims.set(key, [g[0], (-25 * g[0] + 48 * g[1] - 36 * g[2] + 16 * g[3] - 3 * g[4]) / (12 * e), (35 * g[0] - 104 * g[1] + 114 * g[2] - 56 * g[3] + 11 * g[4]) / (12 * e * e)]);
+    }
+    return rims.get(key);
+  };
+  const fadeFrom = ([g, d, c], x, W) => { const u = x / W, u3 = u * u * u; return u >= 1 ? 0 : g * (1 - u3 * (10 - 15 * u + 6 * u * u)) + d * W * (u - u3 * (6 - 8 * u + 3 * u * u)) + c * W * W * u * u * (1 - u) ** 3 / 2; };
+  const lift = (s, f, vq, on) => {
+    const i = zones.findIndex(z => s >= z.lo - 1e-12 && s <= z.hi + 1e-12);
+    if (i >= 0) return zones[i].h(f, vq, on);
+    const k = steps.findIndex(([a, b]) => s > a && s < b);
+    if (k < 0) return f.h;
+    const [a, b] = steps[k], before = zones[k - first], after = zones[k - first + 1];
+    return f.h + (before ? fadeFrom(rimOf(before, a, 1, vq), s - a, b - a) : 0) + (after ? fadeFrom(rimOf(after, b, -1, vq), b - s, b - a) : 0);
+  };
+  const cuts = steps.flat().filter(s => s > 0);
+  const out = secs.flatMap(sc => {
+    if (sc.wall) {
+      const g = vq => map.cu(vq) / c0, a = sc.y(0, 0), b = sc.y(1, 0), k = [vq => sc.y(0, vq), ...cuts.filter(y => y > a + 0.3 && y < b - 0.3).map(y => vq => y * g(vq)), vq => sc.y(1, vq)];
+      return k.slice(1).map((to, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (to(vq) - p) * w; }, lift: (y, f, vq) => {
+        // Lage s zwischen den Teilungen des Abschnitts: an ihnen für jede Querlage dieselbe, auch am Ende einer Rampe (fester Abstand zum Rand der Rundung)
+        const from = k[i], u = (y - from(vq)) / (to(vq) - from(vq)), s = from(0) + (to(0) - from(0)) * u;
+        return lift(s, f, vq, { s, at: q => X.foot(from(q) + (to(q) - from(q)) * u, q) });
+      } }));
+    }
+    const s0 = sOf(sc.at(0).v), s1 = sOf(sc.at(1).v), ws = [0, ...cuts.filter(s => s > s0 + 0.3 && s < s1 - 0.3).map(s => bisect(w => sOf(sc.at(w).v) - s, 0, 1)), 1];
+    return ws.slice(1).map((b, i) => ({ ...sc, at: w => sc.at(ws[i] + (b - ws[i]) * w), lift: (v, f, vq) => lift(sOf(v), f, vq, { s: sOf(v), at: q => X.at(v, q) }) }));
+  });
+  // Je Bereich ein Abschnitt; über den Rand der Rundung hinweg mit eigenem Weg (span)
+  zones.forEach((z, i) => {
+    if (z.hi <= c0 + 1e-9) return;
+    const at = (sc, w) => sc.wall ? sc.y(w, 0) : sOf(sc.at(w).v), a = out.findIndex(sc => Math.abs(at(sc, 0) - z.lo) < 1e-6), b = out.findIndex(sc => Math.abs(at(sc, 1) - z.hi) < 1e-6);
+    // ganz auf der Rundung: Teilungen des Umrisses darin (Beginn des Eckbogens) entfallen, die Höhe ist dort die der Längsrippe
+    if (z.lo >= c0 - 1e-9) {
+      if (a < 0 || b <= a) return;
+      const old = out.slice(a, b + 1), v0 = old[0].at(0).v, v1 = old.at(-1).at(1).v;
+      const h = v => { const sc = old.find(o => v <= o.at(1).v) ?? old.at(-1), p = sc.at(0).v, q = sc.at(1).v; return sc.at(Math.min(1, Math.max(0, (v - p) / (q - p)))).h; };
+      out.splice(a, b - a + 1, { ...old[0], at: w => { const v = v0 + (v1 - v0) * w; return { v, h: h(v) }; } });
+      return;
+    }
+    if (a < 0 || b <= a) not(`Bereich ${i} am Rand der Rundung nicht einzeln`);
+    // Weg a des Fußes: bis c0 an der Wand (Höhe, je Querlage auf den eigenen Rand bezogen), dahinter auf der Rundung, am Rand mit gleicher Geschwindigkeit.
+    // Diese hat jede Querlage für sich: der Radius der Rundung ändert sich über die Rippendicke (15,75 bis 16,26 mm), und die Fußlinie läuft dort leicht
+    // zur Seite. Mit dem Radius der Mitte knickten die Rippenseiten am Rand der Rundung um 1,5 %, die Fläche brauchte endlos Stützstellen (2026-12-29)
+    const v1 = out[b].at(1).v, r0 = map.r, A = z.lo, B = c0 + v1 * RIGHT * r0;
+    // Beginn an der Wand: genau die Teilung davor. Liegt der Bereich auf dem Ende einer Rampe (snap), läuft die in festem Abstand zum Rand der Rundung, nicht im
+    // Verhältnis zu ihm: an den Seiten der Rippe blieb sonst ein Spalt von 0,06 mm (2026-12-29)
+    const start1 = out[a], y0 = vq => start1.wall ? start1.y(0, vq) : A * map.cu(vq) / c0;
+    const starts = new Map(), startOf = vq => {   // Höhe und Querlage je mm Weg am Beginn der Rundung
+      const key = vq.toFixed(12);
+      if (!starts.has(key)) {
+        const e = 1e-4, h = 1e-3, [p0, p1, p2] = [0, e, 2 * e].map(v => X.at(v, vq).P), qa = X.at(0, vq + h).P, qb = X.at(0, vq - h).P;
+        const D = p0.map((v, k) => (4 * p1[k] - 3 * v - p2[k]) / (2 * e * r0 * RIGHT)), Q = qa.map((v, k) => (v - qb[k]) / (2 * h));
+        starts.set(key, { y: D[1], q: (D[0] * Q[0] + D[2] * Q[2]) / (Q[0] ** 2 + Q[2] ** 2) });
+      }
+      return starts.get(key);
+    };
+    const fibre = (w, vq) => {
+      const s = A + (B - A) * w, from = y0(vq), g = (map.cu(vq) - from) / (c0 - A), N = X.at(v1 * w, vq).N;
+      if (s > c0) return { ...X.at((s - c0) / (r0 * RIGHT), vq), N };
+      const D = startOf(vq), b = (s - c0) * ((s - A) / (c0 - A)) ** 2;
+      return { ...X.foot(from + (s - A) * g + (D.y - g) * b, vq + D.q * b), N };
+    };
+    out.splice(a, b - a + 1, { span: (w, vq) => { const f = fibre(w, vq); return { ...f, h: z.h(f, vq, { s: w - 10, at: q => fibre(w, q) }) }; }, at: w => ({ v: Math.max(0, (A + (B - A) * w - c0) / (r0 * RIGHT)) }) });
+  });
+  // Abschnitte ganz in einem Bereich liegen oben auf der Längsrippe (flush): der Bau hält dort EPS_FORM ein, auch über einer Grenze der Wand (rough)
+  for (const [i, sc] of out.entries()) {
+    const [a, b] = [0, 1].map(w => sc.span ? null : sc.wall ? sc.y(w, 0) : sOf(sc.at(w).v));
+    if (sc.span || zones.some(z => a > z.lo - 1e-6 && b < z.hi + 1e-6)) out[i] = { ...sc, flush: true };
+  }
+  if (!round.length) return { secs: out, meet: { ...meet, level: true, raises } };   // alle auf der ebenen Seite, nur das Ausblenden reicht auf die Rundung
+  // Abschnitte, deren Seiten die Längsrippen auf der Rundung ganz abschneiden: Anfang außen unter der untersten, Ende in halber Tiefe über der obersten
+  const yAt = (sc, w, lam) => [-half, half].map(vq => { const f = endFoot(X, sc, w, vq); return f.P[1] + (lam ?? f.h) * f.N[1]; });
+  let from = out.length - 1, to = 0;
+  while (from > 0 && Math.max(...yAt(out[from], 0)) > round[0].lo - half - 0.1) from--;
+  while (to < out.length && Math.min(...yAt(out[to], 1, -X.depth / 2)) < round.at(-1).hi + half + 0.1) to++;
+  if (to >= out.length || Math.max(...yAt(out[from], 0)) > round[0].lo - half - 0.1) not("Seiten zu kurz");
+  return { secs: out, meet: { ...meet, level: true, raises, cut: { from, to, on: F.long.flatMap((L, i) => round.some(p => Math.abs(p.L.f - Math.abs(L.f)) < 1e-9) ? [i] : []) } } };
+}
+
+/**
+ * Mehrere Längsrippen (Mitten ys) auf der ebenen Seite: je eine ein eigenes Band, in dem die Querrippe ihre Außenseite hat, dazwischen weich zurück – sonst
+ * gehörte deren Oberseite an der Kreuzung keiner allein (oberseiten.js). Ohne Platz dazwischen ein Band für beide. Außen wie fade (fadeOut).
+ * @returns {{ bands: [lo, hi][], cuts, part(y) }}  für |y|
+ */
+function bandsOf({ a, b, part }, ys, t) {
+  const bands = [];
+  for (const y of ys.filter(y => y > -1e-9).sort((p, q) => p - q)) { const last = bands.at(-1); if (last && y - t - last[1] < t) last[1] = y + t; else bands.push([last ? y - t : 0, y + t]); }
+  bands.at(-1)[1] = a;   // = Mitte der äußersten + t (meetAt)
+  const gaps = bands.slice(1).map(([lo], i) => ({ from: bands[i][1], to: lo, w: Math.min(2 * t, (lo - bands[i][1]) / 2) })), soft = x => x * x * x * (x * (6 * x - 15) + 10);
+  return { bands, cuts: [...new Set([...gaps.flatMap(g => [g.from, g.from + g.w, g.to - g.w, g.to]), a, b])], part: y => {
+    const g = gaps.find(g => Math.abs(y) > g.from && Math.abs(y) < g.to);
+    return g ? soft(Math.max(0, 1 - Math.min(Math.abs(y) - g.from, g.to - Math.abs(y)) / g.w)) : part(y);
+  } };
+}
+
+/** Abschnitte der Seitenwand um rise(y, vq) [mm] höher, anteilig nach part(y) (fadeOut), geteilt an dessen Grenzen. flush: ganz in einem Band. */
+function fadeSections(secs, { a, b, part, bands = [[0, a]], cuts = [a, b] }, rise, Hs) {
   return secs.flatMap(sc => {
     if (!sc.y) return [sc];
     const hy = (y, vq) => { const h = sc.hy(y, vq), k = part(y); return k > 0 ? h * (1 + k * rise(y, vq) / Hs) : h; }, lo = sc.y(0, 0), hi = sc.y(1, 0);
-    const k = [vq => sc.y(0, vq), ...[-b, -a, a, b].filter(y => y > lo + 0.3 && y < hi - 0.3).map(y => () => y), vq => sc.y(1, vq)];
-    return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy }));
+    const k = [vq => sc.y(0, vq), ...cuts.flatMap(y => [-y, y]).sort((p, q) => p - q).filter(y => y > lo + 0.3 && y < hi - 0.3).map(y => () => y), vq => sc.y(1, vq)];
+    return k.slice(1).map((end, i) => ({ ...sc, y: (w, vq) => { const p = k[i](vq); return p + (end(vq) - p) * w; }, hy, ...(bands.some(([p, q]) => [1, -1].some(m => Math.min(m * k[i](0), m * end(0)) > (p > 0 ? p : -q) - 1e-9 && Math.max(m * k[i](0), m * end(0)) < q + 1e-9)) ? { flush: true } : {}) }));
   });
 }
 
@@ -421,13 +654,16 @@ const sidesOnRounding = (d, F) => {
   const half = d.wallRibs.thickness / 2, tauL = d.morph?.r > 0 ? F.sp.mo.tauL : null;
   return F.cross.filter(c => { if (c.ring || tauL === null) return !!c.ring; const a = F.sp.offAt(c.tau), b = F.sp.offAt(tauL); return c.tau < tauL || Math.hypot(a[0] - b[0], a[1] - b[1]) <= half; });
 };
+/** Durchgehende Rippen, die roundEnds an beiden Enden baut: je Rippe ein Ende. */
+const throughRibs = ends => ends.filter((X, i) => X.joined !== undefined && ends.findIndex(Z => Z.joined === X.joined) === i && ends.some(Z => Z.joined === X.joined && Z.side !== X.side));
+
 /** Liegen Deckelrippe und Seitenrippe an derselben Stelle? Eine Deckelrippe mit Zylindern besteht aus mehreren Stücken: jedes für sich fragen. */
 const sameSpot = (rib, c) => rib.rimZ !== undefined && c.z !== undefined && Math.abs(rib.rimZ - c.z) < 1e-6;
 
 /**
  * Seitenrippen auf der Rundung als eigene Körper (rechts); die mit einer Deckelrippe durchgehenden baut roundEnds mit.
  * @returns {{ own: [{ c, depth, secs, foot(sc, w, vq) → { P, N, h } }], skip: Set der Querrippen (id), die der gewöhnliche Bau auslässt,
- *   joined: [{ c, faces, level }] durchgehende; level: an ihren Seitenflächen enden die Längsrippen (meetSections) }}
+ *   joined: [{ c, faces, level, cut, end }] durchgehende; cut: Längsrippen auf der Rundung (levelEnds), end: rechtes Ende mit den gebauten Seiten; level: an ihren Seitenflächen enden die Längsrippen (meetSections) }}
  */
 export function roundSides(d, G, ends = roundEnds(d, G)) {
   const own = [], skip = new Set(), joined = [];
@@ -438,7 +674,7 @@ export function roundSides(d, G, ends = roundEnds(d, G)) {
     skip.add(c.id);
     // rechts und links (Beginn und Ende der Deckelrippe) baut roundEnds sie nur gemeinsam – sonst fehlte sie auf einer Seite
     const through = ends.filter(X => X.joined === c.id), at = new Set(through.map(X => X.side));
-    if (at.size === 2) { joined.push({ ...through[0].meet, level: through.every(X => X.meet.level) }); continue; }
+    if (at.size === 2) { joined.push({ ...through[0].meet, level: through.every(X => X.meet.level), end: through.find(X => X.mir > 0) }); continue; }
     if (at.size) throw new Error(`Seitenrippe ${c.id}: nur auf einer Seite mit der Deckelrippe durchgehend (nicht abgedeckt)`);
     R ??= roundingOf(d, G, F.sp);
     const what = `Seitenrippe ${c.id} auf der Rundung`;
@@ -487,9 +723,10 @@ export function deckSection(G, X) {
 export function endFoot(X, sc, w, vq) {
   if (sc.flat) { const v = sc.flat(vq), f = X.at(v + (1 - v) * w, vq); return { ...f, h: capHeight(f, sc.cap) }; }   // capSections, eben
   if (sc.of) { const a = sc.from(vq), f = endFoot(X, sc.of, a + (sc.to(vq) - a) * w, vq); return { ...f, h: Math.min(f.h, capHeight(f, sc.cap)) }; }   // capSections
-  if (sc.wall) { const y = sc.y(w, vq); return { ...X.foot(y, vq), h: sc.hy(y, vq) }; }
+  if (sc.span) return sc.span(w, vq);   // levelOnRounding
+  if (sc.wall) { const y = sc.y(w, vq), f = { ...X.foot(y, vq), h: sc.hy(y, vq) }; return sc.lift ? { ...f, h: sc.lift(y, f, vq) } : f; }
   if (sc.deck) return sc.deck(w, vq);
-  const { v, h } = sc.at(w), f = X.at(v, vq); return { ...f, h: f.raise ? f.raise(h) : h };
+  const { v, h } = sc.at(w), q = X.at(v, vq), f = { ...q, h: q.raise ? q.raise(h) : h }; return sc.lift ? { ...f, h: sc.lift(v, f, vq) } : f;
 }
 
 /** Höhe über der Fläche, in der die Rippe die Ebene der Bauhöhe erreicht (entlang ihrer Höhenrichtung). */
@@ -508,7 +745,11 @@ const capHeight = (f, cap) => f.N[1] > 1e-9 ? (cap - f.P[1]) / f.N[1] : Infinity
  */
 export function capSections(G, X, cap, half, what) {
   const all = [...X.secs, deckSection(G, X)], qs = [-half, -half / 2, 0, half / 2, half], N = 100, not = why => { throw new Error(`${what}: Bauhöhe ${why} (nicht abgedeckt)`); };
-  const top = (sc, x, vq) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + f.h * f.N[k]); }, over = (sc, x, vq) => top(sc, x, vq)[1] - cap;
+  const top = (sc, x, vq) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + f.h * f.N[k]); };
+  // Rippe am Rand der ausgerundeten Kehle, Bauhöhe bündig mit dem ebenen Deckel: am Stoß liegt eine Seite über der Ebene, die andere genau in ihr (bis auf
+  // Rundung). Beide sind dort angekommen: in der Ebene zählt dann als erreicht (level), sonst wäre es ein Stoß, der nur auf einer Seite eben ist
+  const ends = qs.map(vq => top(all.at(-1), 1, vq)[1] - cap), level = ends.some(x => x > EPS_FORM) && ends.some(x => x <= EPS_FORM) && ends.every(x => x > -1e-9);
+  const over = (sc, x, vq) => top(sc, x, vq)[1] - cap + (level ? 1e-9 : 0);
   // Bündig mit der Oberkante gibt es nichts zu teilen. Über einem Knick steht die Oberseite dabei bis 0,008 mm über der Ebene (Ausrundung der
   // Bezugsfläche, Q2 bei Bauhöhe 60,4): kein eigenes ebenes Stück, ein Splitter; die Form ist auf die Ebene begrenzt (whole), ihre Fläche dort
   // ohnehin nur auf ROUGH_EPS genau. Die Schwelle wählt nur zwischen Teilen und Begrenzen, über die Ebene kommt die Form in keinem Fall
@@ -520,12 +761,14 @@ export function capSections(G, X, cap, half, what) {
     const seen = [];   // Kreuzungen: Abschnitt und Schritt
     let prev = null;
     all.forEach((sc, m) => { for (let i = 0; i <= N; i++) {
-      const f = endFoot(X, sc, i / N, vq), up = f.P[1] + f.h * f.N[1] > cap + eps(m);
+      const f = endFoot(X, sc, i / N, vq), up = f.P[1] + f.h * f.N[1] > (level ? cap - 1e-9 : cap + eps(m));
       if (up && !(capHeight(f, cap) >= MIN_STEP)) not("unter der Fläche");
       if (prev !== null && up !== prev) seen.push([m, i]);
       prev = up;
     } });
-    if (seen.length > 1 || (seen.length && !prev)) not("mehrmals gekreuzt");
+    // am Stoß bündig oder darunter: davor steht nur die Ausrundung der Bezugsfläche über dem Knick heraus, die Form wird begrenzt statt geteilt
+    if (!prev) seen.length = 0;
+    if (seen.length > 1) not("mehrmals gekreuzt");
     const m = seen.length ? seen[0][0] : null;
     if (where === null) where = { m }; else if (where.m !== m) not("an der Grenze zweier Abschnitte");
     if (seen.length && seen[0][1] === 0) not("an der Grenze zweier Abschnitte");
@@ -799,13 +1042,14 @@ export function roundEnds(d, G) {
       const along = { a: s1(0), m: G.tilt ? s1(0) / map.r : 1 };
       const at = (v, vq) => { const q = map.at(v, vq); return { ...q, P: [mir * q.P[0], q.P[1], q.P[2]], N: [mir * q.N[0], q.N[1], q.N[2]] }; };
       const foot = (y, vq) => { const q = map.wall(y, vq); return { P: [mir * q.P[0], y, q.P[2]], N: [mir * q.N[0], q.N[1], q.N[2]] }; };
-      const rimS = Math.max(s1(-half), s1(0), s1(half)), base = { rib, sp, m, side, rough: map.rough, at, s1, sAt, r: map.r };
+      const rimS = Math.max(s1(-half), s1(0), s1(half)), base = { rib, sp, m, side, mir, rough: map.rough, at, s1, sAt, r: map.r };
       if (rib.ring) {   // über die Seiten verbunden: bis zur halben Höhe (unten gespiegelt) bzw., nur oben oder unten, bis kurz vor die andere Kante
         const c = near.find(x => sameSpot(rib, x)), Hs = rib.ring.side, cu = Math.min(map.cu(-half), map.cu(0), map.cu(half));
         if (!c) throw new Error(`${what}: Ring ohne Seitenrippe (nicht abgedeckt)`);
         const R1 = ringSections({ rv: map.r, H: w.height, Hs, r: rib.ring.r, ...along, ...(rib.sharp ? { re: 0 } : {}) }), { joint, roughDeck } = jointOf(d, G, { rib, sp, m, side, s1, from: rimS, what });
         const M = meetSections(R1.wall(map, w.side === "both" ? 0 : END_GAP - cu), c, map, F, R1.high, G.tilt);
-        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, meet: M.meet, secs: [...M.secs, ...R1.secs], joined: c.id, lam: () => w.height, rest: 0, joint });
+        const own = { ...base, depth: Math.min(depth, F.e), foot }, all = [...M.secs, ...R1.secs]
+        mine.push({ ...own, roughDeck, meet: M.meet, secs: all, match: { c, map, flat: R1.high, both: w.side === "both" }, joined: c.id, lam: () => w.height, rest: 0, joint });
         continue;
       }
       const o = { rv: map.r, H: w.height, flush: cr.flush, ...along };
@@ -818,19 +1062,29 @@ export function roundEnds(d, G) {
         const r = w.flank.ramps.cross;
         if (w.side !== "both" || r.start !== r.end) throw new Error(`${what}: durchgehende Rippe oben und unten verschieden (nicht abgedeckt)`);
         const M = meetSections(wallSections(map, hs, 0).map(sc => ({ ...sc, wall: true })), c, map, F, hs[1].rest, G.tilt);
-        const secs = [...M.secs, ...joinedSections(hd, hs[1], map.r)];
-        mine.push({ ...base, roughDeck, depth: Math.min(depth, F.e), foot, meet: M.meet, height: hd, secs, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
+        const own = { ...base, depth: Math.min(depth, F.e), foot }, all = [...M.secs, ...joinedSections(hd, hs[1], map.r)]
+        mine.push({ ...own, roughDeck, meet: M.meet, height: hd, secs: all, match: { c, map, flat: hs[1].rest, both: true }, joined: c.id, lam: hd.deck, rest: hd.rest, joint });
         continue;
       }
       mine.push({ ...base, roughDeck, depth, height: hd, secs: heightSections(hd, { rv: map.r, H: w.height, ramp, flush: cr.flush, depth, ...along }),
         lam: hd.deck, rest: hd.rest, joint });
     }
     if (mine.length === 2 && mine[0].joint + mine[1].joint > m.L - JOINT) throw new Error(`${what}: Enden treffen sich (nicht abgedeckt)`);
-    if (w.cap !== null) for (const X of mine) {
+    for (const X of mine) X.what = what;
+    out.push(...mine);
+  }
+  // Angleichen an die Längsrippen erst, wenn die Lage aller durchgehenden Rippen feststeht: deren Teilungen weichen ihnen aus, und dabei verschiebt sich
+  // ihre Außenseite etwas (0,005 mm; an der Nennlage angeglichen blieb ein Streifen von 0,002 mm, gemessen 2026-12-28)
+  if (G.tilt && out.some(X => X.match)) {
+    const at = flankGeometry(d, throughRibs(out).map(X => X.meet));
+    for (const X of out) if (X.match) { const { c, map, flat, both } = X.match; Object.assign(X, levelEnds(X.secs, X.meet, c, map, at, X, { flat, both, what: X.what })); }
+  }
+  for (const X of out) {
+    const { what } = X;
+    if (w.cap !== null) {
       // senkrecht geht auch der Schnitt (die Ebene streift z. B. die Kante des stumpfen Endes); gekippt verlor er Rippen
       try { X.capped = capSections(G, X, w.cap, half, what); } catch (e) { if (G.tilt) throw e; }
-    } else for (const X of mine) if (X.height) X.lean = rampSeam(X, w.height, half, what);
-    out.push(...mine);
+    } else if (X.height) X.lean = rampSeam(X, w.height, half, what);
   }
   if (!out.every(X => X.capped)) for (const X of out) delete X.capped;   // ein Weg für alle
   return out;

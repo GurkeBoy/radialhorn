@@ -70,7 +70,8 @@ src/
                              Draufsicht ∩ Höhenkörper, Schale und Luftvolumen), kanten.js (gerundete Längskanten des Radialhorns:
                              Kugelbahn und Streifen aus den Formeln – edgePlan –, Flächen, Nähen, Luft abziehen), morph.js (runder Throat des Radialhorns,
                              Luftvolumen: Rundung in den Zeilen – morphPlan, rowPoint –, Streifen, Nähen; genähte scharfe Schale nach Höhenlinien – shellPlan,
-                             buildRadialSewnShell; äußere Rundung am runden Throat – morphTurn), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
+                             buildRadialSewnShell; äußere Rundung am runden Throat – morphTurn), kehle.js (Außenwand am runden Throat: Kehle am
+                             Beginn des steigenden Deckels ausgerundet), schalennaht.js (wo die ungeteilte Wandfläche am Throat endet: abseits der Rippen), oberseiten.js (Oberseite an der Kreuzung gekippter Rippen als eine Fläche), flansch.js (Throat-Flansch, alle Bauformen), lamellen.js (Lamellen: Weg aus
                              den Wandformeln, Grundriss mit Knick und Spitzen), wandrippen.js (Wandrippen auf Deckel/Boden des
                              Radialhorns, senkrecht und gekippt; deckGeometry ohne OpenCascade, withWallRibs), zylinder.js (Zylinder der Wandrippen als Formel), wandrippen-rundung.js (Querrippen
                              auf der gerundeten Außenkante am runden Throat, ohne OpenCascade), enthalten.js (steckt ein Teil ganz im Körper, an Netzen), wandrippen-rampen.js (Rampen der

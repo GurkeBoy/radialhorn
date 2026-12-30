@@ -42,6 +42,39 @@ describe("Seitenlängsrippen auf der Rundung", () => {
     for (const l of G.long) if (l.f === 0) expect(l.back(l.a)).toBe(0);
   });
 
+  it.each([[4, 10], [5, 10], [5, 14]])("%i Rippen, Wand %i, ohne Faltung: die Außenseite steht senkrecht auf der Wand in ihrer Höhe und knickt am Ende der Traktrix nicht", (count, wall) => {
+    const G = flankGeometry(at(count, { wandstaerke: wall, wallRibFlankCrossOn: false })), L = G.long.at(-1), k = G.sp.K - 1;
+    expect(L.folds).toHaveLength(0);
+    // sie steht dort auf der Rundung – sonst prüft der Fall nichts (die alte Zeile entlang N knickte dort, bei vier Rippen um 1°)
+    expect(L.back(k)).toBeLessThan(-0.01);
+    const dir = (F, tau, h) => { const p = F(tau - h), q = F(tau + h); return Math.atan2(q[0] - p[0], q[1] - p[1]); };
+    // Richtungssprung: Richtungen je 0,2 h neben der Grenze, linear auf sie verlängert
+    const turn = F => { const at = sg => { const [a, b] = [1, 2].map(i => dir(F, k + sg * i * 1e-4, 5e-5)); return 2 * a - b; }; return Math.abs(at(1) - at(-1)) * 180 / Math.PI; };
+    expect(turn(L.O)).toBeLessThan(0.02);
+    const old = tau => { const { P, N } = G.frame(tau), h = G.Hs + L.back(tau); return [P[0] + h * N[0], P[1] + h * N[1]]; };
+    expect(turn(old)).toBeGreaterThan(0.1);
+    // Richtung der Zeile gegen den nächsten Punkt der Wand in gleicher Höhe: Abstand der Außenseite von der Wand dort genau Hs (Höhe hier waagerecht gemessen)
+    for (const tau of [0.3, 0.5, 0.7]) {
+      const y = L.yc(tau), O = L.O(tau); let best = Infinity;
+      for (let i = -400; i <= 400; i++) { const x = tau + i * 2e-4, lo = G.sp.mo.at(0, x, 0)[1], hi = G.sp.mo.at(0, x, 1)[1], v = y <= lo ? 0 : Math.asin((y - lo) / (hi - lo)) * 2 / Math.PI, p = G.sp.mo.at(0, x, v); best = Math.min(best, Math.hypot(p[0] - O[0], p[2] - O[1])); }
+      expect(Math.abs(best - G.Hs)).toBeLessThan(2e-3);
+    }
+  });
+
+  it.each([[4, 10], [4, 14]])("%i Rippen, Wand %i, mit Querrippen: an der Kreuzung ohne Faltung liegt deren Außenseite in der Mitte auf der Längsrippe", (count, wall) => {
+    const G = flankGeometry(at(count, { wandstaerke: wall })), L = G.long.at(-1);
+    let tested = 0;
+    for (const c of G.cross) {
+      const lv = c.levels?.find(l => Math.abs(L.yc(c.tau)) >= l.lo && Math.abs(L.yc(c.tau)) <= l.hi);
+      if (!lv) continue;
+      const Q = [0, 1].map(k => c.P[k] + lv.top(0) * c.N[k]);
+      let best = Infinity;
+      for (let i = -2000; i <= 2000; i++) { const p = L.O(c.tau + i * 5e-5); best = Math.min(best, Math.hypot(p[0] - Q[0], p[1] - Q[1])); }
+      expect(best, c.id).toBeLessThan(5e-3); tested++;
+    }
+    expect(tested).toBeGreaterThan(0);
+  });
+
   it("über der Faltung treffen sich die Zeilen in einem Punkt, der Rücksprung ist dort konstant und läuft ohne Sprung an", () => {
     for (const count of [3, 4, 5]) for (const L of flankGeometry(at(count)).long) for (const F of L.folds) {
       const p = L.O(F.t1), q = L.O(F.t2);
@@ -78,8 +111,8 @@ describe("Seitenlängsrippen auf der Rundung", () => {
         // unter dem Rand der Rundung (Zeile v = 0) die ebene Seite: dort beginnt sie bei z = 0 im Punkt der Stelle
         if (Q[1] > G.sp.mo.at(0, L.a, 0)[1]) expect(distToRounding(G.sp.mo, Q)).toBeLessThan(1e-3); else expect(Q[0]).toBeCloseTo(G.frame(L.a).P[0], 6);
         // am Ende der Rampe steht die Zeile wieder gerade entlang N
-        const { P, N } = G.frame(0.5), h = G.Hs + L.back(0.5), T = L.topAt(0.5, G.Hs, dy, foot);
-        expect(Math.hypot(T[0] - P[0] - h * N[0], T[2] - P[1] - h * N[1])).toBeLessThan(1e-9);
+        const O = L.O(0.5), T = L.topAt(0.5, G.Hs, dy, foot);
+        expect(Math.hypot(T[0] - O[0], T[2] - O[1])).toBeLessThan(1e-9);
       }
       // auf der ebenen Seite bleibt die Rampe, wie sie ist
       for (const l of G.long) if (Math.abs(l.f) < 0.4) expect(l.ramp.foot[0]).toBeNull();
@@ -200,7 +233,7 @@ describe("Bohrung der Zylinder", () => {
 describe("Seitenlängsrippe: Ende in der Throat-Ebene", () => {
   const ramp = (shape, length) => ({ wallRibFlankLongRampStartOn: true, wallRibFlankLongRampShape: shape, wallRibFlankLongRampStart: length });
   // Außenkante der Rippe an der Stelle τ in der Höhe h: z
-  const zAt = (G, L, tau, h) => { const { P, N } = G.frame(tau); return P[1] + (h + L.back(tau)) * N[1]; };
+  const zAt = (G, L, tau, h) => { const { P, N } = L.base(tau); return P[1] + h * N[1]; };
   it("stumpf: läuft vor die Ebene weiter und wird dort abgeschnitten, bei jeder Rippenzahl", () => {
     for (const count of [1, 3, 5]) { const G = flankGeometry(at(count)); for (const L of G.long) { expect(zAt(G, L, L.a, G.Hs)).toBeLessThan(-3); expect(L.front).toMatchObject({ tau: L.a, ahead: true }); expect(zAt(G, L, L.tau0, -1)).toBeLessThan(0); } }
   });

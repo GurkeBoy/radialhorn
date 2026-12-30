@@ -20,12 +20,15 @@
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { flareStart } from "../horn-math.js";
+import { outerCrease } from "./kehle.js";
+import { deckStart } from "./schalennaht.js";
 import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { flankRibsCovered, flankGeometry, flankRibSolids } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
+import { joinTops } from "./oberseiten.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { capForm, cornerOf, onRule } from "./rippenseiten.js";
 import { roundEnds, roundSides } from "./wandrippen-rundung.js";
@@ -167,10 +170,13 @@ export function deckGeometry(d) {
     const hRise = wv => { const r = riseAt(wv); return r ? r[0] : -Infinity; };
     const wCrease = kinked ? solveW(wv => hRise(wv) - flatW, z0F - 2 * tW, z0F, "Kehllinie") : null;
     const wCap = hRise(1e4) > capH ? solveW(wv => hRise(wv) - capH, wCrease ?? 0, 1e4, "Begrenzungslinie") : null;
-    const creases = [wCrease, wCap].filter(v => v !== null);
+    // runder Throat: Kehle ausgerundet (kehle.js). die Fläche ist dort glatt und ungeteilt, wenn sie davor beginnt (deckStart); sonst
+    // beginnt sie am Übergang
+    const bend = outerCrease(d), edges = [wCrease, wCap].filter(v => v !== null), creases = bend ? [...(!tilt && deckStart(d) === undefined ? [bend.wq] : []), ...(wCap !== null ? [wCap] : [])] : edges;   // gekippt zählen die Rundungen der Bezugsfläche (fillets)
     const kinds = [...(kinked ? ["throat"] : []), "rise", ...(wCap !== null ? ["cap"] : [])];
     function outerW(wv) {
-      const kind = kinds[creases.filter(c => wv > c).length];
+      if (bend && wv > bend.wq && wv < bend.wb) return bend.at(wv);
+      const kind = kinds[edges.filter(c => wv > c).length];
       if (kind === "throat") return [flatW, 0];
       if (kind === "cap") return [capH, 0];
       const r = riseAt(wv);
@@ -182,7 +188,7 @@ export function deckGeometry(d) {
     // die Krümmung springt – gekippte Rippen drehen sich dort plötzlich anders (turnsIn)
     const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null;
     const turns = d.fillet ? [d.fillet.zT1, ...(fc ? [fc.P(fc.uKnick)[1]] : []), d.fillet.zT2].map(z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m); }) : [];
-    return { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
+    return { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, bend, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
   // EMBED: so tief (lotrecht) reichen die senkrechten Rippen in die Wand; gekippt entsprechend DELTA entlang der Normalen
@@ -191,7 +197,7 @@ export function deckGeometry(d) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
   }
-  const { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, outerW, wOf } = g.outer();
+  const { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, bend, outerW, wOf } = g.outer();
 
 
   // ── Bezugsfläche: Kreisbogen je Knicklinie, tangential an beide Seiten, Radius R = TILT_TURN / Knickwinkel. Das Werkzeug reicht entlang
@@ -200,7 +206,9 @@ export function deckGeometry(d) {
   const DELTA = tW / 2, LAM_LO = -(DELTA + 1), LAM_HI = w.height + 1;
   const riseHM = wv => { const r = riseAt(wv); if (!r) throw new Error(`Wandrippen: Bezugsfläche ohne Profilpunkt zu w = ${wv}`); return r; };
   const fillets = [];
-  if (wCrease !== null) {   // Kehle: Kreis über der Fläche, tangential an die Throat-Ebene h = flatW und an die Aufweitung
+  // ist die Kehle der Außenfläche selbst weit genug ausgerundet, ist sie dort die Bezugsfläche: ohne Krümmungssprung, keine Linie teilt die Rippen
+  const soft = !!bend && bend.R >= LAM_HI + 1;
+  if (!soft && wCrease !== null) {   // Kehle: Kreis über der Fläche, tangential an die Throat-Ebene h = flatW und an die Aufweitung
     const psi = Math.atan(riseHM(wCrease)[1]), R0 = TILT_TURN / psi, R = Math.max(R0, LAM_HI + 1);
     const f = w2 => { const [h, m] = riseHM(w2); return h + R / Math.hypot(1, m) - (flatW + R); };
     const w2 = solveW(f, wCrease, wCrease + 4 * R * psi + 1, "Rundung der Kehle"), [, m2] = riseHM(w2), cw = w2 - R * m2 / Math.hypot(1, m2);
@@ -288,7 +296,7 @@ export function deckGeometry(d) {
     }
     throw new Error("Wandrippen: Höhe über der Bezugsfläche an der Rippenseite nicht gefunden (nicht abgedeckt)");
   };
-  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap });
+  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap, bend });
   return g;
 }
 
@@ -449,14 +457,18 @@ export function withWallRibs(kit, d0, body, deck, air) {
   // Knick flareStart (ohne Verrundung) die Gerade des Throats bis zum Schnitt mit dem Versatz der Aufweitung; oben an der Begrenzung
   // hMouth/2 + t (nach außen gewölbte Ecke C) der Kreisbogen vom Radius H um C, dann eben. Höhenkörper wie die Schale (radial.js). ──
   function layerChain(T, withCap) {
-    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap } = G;
+    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap, bend } = G, Tb = T - tW, soft = !!bend && bend.R > Tb + 1, softFrom = soft ? Math.min(deckStart(d) ?? bend.wq, bend.wq) : 0;
     const ang = z => { const m = dhp(z), l = Math.hypot(1, m); return [m / l, 1 / l]; };   // [sin α, cos α]
     const off = z => { const [sn, cs] = ang(z); return [hp(z) + T * cs, z - T * sn]; };
     const offD = z => { const e = 1e-4, a = off(z - e), b = off(z + e); return [(b[0] - a[0]) / (2 * e), (b[1] - a[1]) / (2 * e)]; };
     const zFront = -(Math.hypot(d.s.xMouth, d.s.zMouth) + d.s.arcR + d.hMouth + tW), zEnd = z1F + 2 * tW + 60;
     const edges = [];
     let zStart = zFront, a0 = [hp(zFront) + T, zFront];
-    if (kinked) {
+    if (soft) {
+      // Kehle der Außenfläche ausgerundet (kehle.js): ebenes Stück ab w0 (deckStart: abseits der Querrippen), Übergang und Aufweitung als ein Zug (fit unten)
+      zStart = bend.zq; a0 = [rT + T, zFront];
+      edges.push(segment(a0, [rT + T, softFrom]));
+    } else if (kinked) {
       // Schnitt Throat-Gerade u = rT + T mit dem Versatz der Aufweitung (zur Versatzseite geknickt: Ecke)
       const lo = z0F + 1e-7, hi = z0F + 4 * T;
       if (!(off(lo)[0] < rT + T && off(hi)[0] > rT + T)) throw new Error(`Wandrippen: Schicht: Kehle bei T ${T} nicht gefunden`);
@@ -467,7 +479,12 @@ export function withWallRibs(kit, d0, body, deck, air) {
     // Ende der Aufweitung: an der Ecke C (Profilpunkt der Begrenzungslinie) oder weit hinter dem Mund
     const zc = withCap && wCap !== null ? bisect(z => z - tW * ang(z)[0] - wCap, z0F + 1e-7, 1e5, 200) : null;
     const zR = zc ?? zEnd, Pk = kinked ? [rT + T, off(zStart)[1]] : off(zStart);
-    const fit = fitForm({ P: off, D: offD }, zStart, zR, EPS_FORM, { p0: Pk });
+    // Zug über den Übergang: u bis ub nach w (der Versatz um Tb entlang der Normalen), dahinter der Profilpunkt z
+    const ub = zStart, ua = ub - (soft ? bend.wb - softFrom : 0), chain = {
+      P: u => { if (u >= ub) return off(u); const w = softFrom + u - ua, [h, m] = w > bend.wq ? bend.at(w) : [bend.P, 0], n = 1 / Math.hypot(1, m); return [h + Tb * n, w - Tb * m * n]; },
+      D: u => u >= ub ? offD(u) : [softFrom + u - ua > bend.wq ? bend.at(softFrom + u - ua)[1] : 0, 1],
+    };
+    const fit = soft ? fitForm(chain, ua, zR, EPS_FORM, { knots: [ua + bend.wq - softFrom, ub] }) : fitForm({ P: off, D: offD }, zStart, zR, EPS_FORM, { p0: Pk });
     log.schichtAnpassung = Math.max(log.schichtAnpassung ?? 0, fit.maxDev);
     edges.push(fit.edge);
     let a1 = off(zR);
@@ -615,7 +632,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
   if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
   // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)
-  let flankBores = [], flankParts = [], holes = [];
+  let flankBores = [], flankParts = [], holes = [], tops = [], flank = null;
   if (w.flank) {
     step("Wandrippen: Seitenrippen");
     const fr = flankRibSolids(kit, d, roundSides(d, G, rounds)), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
@@ -629,10 +646,16 @@ export function withWallRibs(kit, d0, body, deck, air) {
     log.seitenrippen = fr.log;
     flankBores = fr.bores;
     holes = fr.holes;
+    tops = fr.tops; flank = fr.G;
   }
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
   for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
+  if (tops.length) {   // zuletzt, am fertigen Körper: jedes weitere Vereinen könnte die Fläche wieder teilen
+    step("Wandrippen: Oberseiten an Kreuzungen");
+    const r = joinTops(kit, S, body, flank, tops);
+    body = r.body; log.oberseiten = r.log;
+  }
   log.speicher.ende = memMB();
   step("Wandrippen: fertig");
   return { body, ribParts: flankParts, holes, log };

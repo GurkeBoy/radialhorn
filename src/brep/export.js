@@ -21,8 +21,10 @@ import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
+import { deckStart, joinEnd } from "./schalennaht.js";
 import { ringsOnRounding } from "./wandrippen-rundung.js";
 import { meshDefects } from "../mesh-check.js";
+import { bossExits } from "./kehle.js";
 import { step } from "./fortschritt.js";
 import { meshVolume } from "../volume.js";
 
@@ -92,7 +94,7 @@ export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
@@ -130,6 +132,7 @@ export const brepInput = d => ringsOnRounding({
   s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
   // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
   hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,
+  bossExits: d.morph?.r > 0 ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
 });
 
 /**

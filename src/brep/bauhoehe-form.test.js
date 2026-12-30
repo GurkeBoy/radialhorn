@@ -6,6 +6,7 @@ import { describe, it, expect } from "vitest";
 import { DESIGN_DEFAULTS } from "../project.js";
 import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { brepInput, brepUncovered } from "./export.js";
+import { EPS_FORM } from "./formen.js";
 import { deckGeometry } from "./wandrippen.js";
 import { deckSection, endFoot, roundEnds } from "./wandrippen-rundung.js";
 
@@ -22,6 +23,7 @@ describe("Bauhöhe in der Form der Rippenenden", () => {
   // unter FLUSH gekreuzt (auf der Rundung bzw. mit Rampe erst dahinter), 50 unter dem freien Ende, FLUSH bündig, 120 darüber
   for (const [name, p, caps] of [["stumpf", {}, [50, 58, FLUSH, 120]], ["Rampe gerade", RAMPS, [50, 58, FLUSH, 120]], ["Rampe Bogen bündig", { ...RAMPS, wallRibCrossRampFlush: true, wallRibCrossRampShape: "round" }, [50, 58, FLUSH, 120]]])
     it(name, () => {
+      const d0 = design({ ...p, wallRibCapOn: false }), G0 = deckGeometry(d0), free = roundEnds(d0, G0);
       for (const cap of caps) {
         const d = design({ ...p, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2, ends = roundEnds(d, G);
         expect(brepUncovered(d), `Bauhöhe ${cap}`).toEqual([]);
@@ -44,7 +46,9 @@ describe("Bauhöhe in der Form der Rippenenden", () => {
           const flat = secs.filter(sc => sc.flat);
           expect(flat.length).toBeLessThanOrEqual(1);
           if (flat.length) { expect(secs.at(-1)).toBe(flat[0]); before.forEach((v, k) => { const f = X.at(1, vq); expect(v).toBeCloseTo(f.P[k] + (cap - f.P[1]) / f.N[1] * f.N[k], 9); }); }
-          expect(X.capped.flat).toBe(cap < FLUSH);
+          // eben hinter der Kreuzung, wenn die Rippe am Stoß höher wäre (Q2 steht schon auf der ausgerundeten Kehle: etwas über FLUSH)
+          const F = free.find(o => o.rib.id === X.rib.id && o.side === X.side), rim = Math.max(...[-half, 0, half].map(q => top(deckSection(G0, F).deck(1, q))[1]));
+          expect(X.capped.flat).toBe(cap < rim - EPS_FORM);
         }
       }
     });
@@ -70,10 +74,12 @@ describe("Bauhöhe in der Form der Rippenenden", () => {
 // Bauhöhe 55 mit geraden Rampen kreuzte die Rampe 0,05 mm neben dem Deckelrand der Rundung: Kante von 0,07 mm (2026-12-26). Die Naht dort gehört
 // nicht zur Form: sie rückt auf die Kreuzung, die Rampe bleibt, wie eingestellt
 describe("Rampe trifft die Bauhöhe nahe am Deckelrand der Rundung", () => {
-  // Bauhöhe, Rippe, Kreuzung hinter dem Rand; Q2 bei 55,0 / 55,2 (gerade), 59,2 / 59,6 (bündig)
-  for (const [name, p, caps] of [["senkrecht", { wallRibNormal: false }, [55, 55.2]], ["gekippt", {}, [55, 55.2]], ["senkrecht bündig", { wallRibNormal: false, wallRibCrossRampFlush: true }, [59.2, 59.6]]])
-    caps.forEach((cap, beyond) => it(`${name}, Bauhöhe ${cap}`, () => {
-      const d = design({ ...RAMPS, ...p, wallRibLongOn: false, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2;
+  // Bauhöhe knapp unter und über der Rampe von Q2 am Deckelrand: Kreuzung vor bzw. hinter dem Rand. Die Höhe dort kommt aus dem Horn ohne Bauhöhe
+  // (Lage der Rippe und Form der Wand dürfen sich ändern, ohne dass der Fall verloren geht)
+  for (const [name, p, off] of [["senkrecht", { wallRibNormal: false }, 0.1], ["gekippt", {}, 0.1], ["senkrecht bündig", { wallRibNormal: false, wallRibCrossRampFlush: true }, 0.2]])
+    [-off, off].forEach((dh, beyond) => it(`${name}, Bauhöhe ${dh} mm neben der Rampe am Deckelrand`, () => {
+      const q = { ...RAMPS, ...p, wallRibLongOn: false }, free = design({ ...q, wallRibCapOn: false }), X0 = roundEnds(free, deckGeometry(free)).find(X => X.rib.id === "Q2");
+      const cap = top(endFoot(X0, X0.secs.at(-1), 1, 0))[1] + dh, d = design({ ...q, wallRibCap: cap }), G = deckGeometry(d), half = d.wallRibs.thickness / 2;
       expect(brepUncovered(d)).toEqual([]);
       const mine = roundEnds(d, G).filter(X => X.rib.id === "Q2");
       expect(mine).toHaveLength(2);
