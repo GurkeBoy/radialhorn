@@ -476,6 +476,7 @@ export default {
   "export.stepFuse": "STEP: fuse ribs and vanes with horn",
   "export.stepFuseInfo": "The horn, the ribs and the vanes are fused into a single solid in the STEP (OpenCascade, a few seconds). Without the switch they are separate solids that you join in your CAD. If fusing fails, the file is saved with separate solids.",
   "export.fuseFailed": "Ribs not fused, saved as separate solids ({msg})",
+  "export.busy": "An STL or STEP export is already running",
   "export.progress.build": "Building STEP …",
   "export.progress.load": "Loading OpenCascade …",
   "export.progress.read": "Reading STEP …",

@@ -152,6 +152,7 @@ export default function App() {
   } = geo.values;
 
   const conflictText = n => n === 1 ? t("export.conflictOne") : t("export.conflictMany", { n });
+  // Liefert das Ergebnis des Speicherns oder null, wenn es gescheitert ist
   const reportSave = async (run, conflictNote = null) => {
     try {
       const r = await run();
@@ -173,8 +174,10 @@ export default function App() {
         kind: "warn",
         text: `${saved.text} · ${conflictText(n)}${conflictNote === "3d" ? ", " + t("export.conflict3d") : conflictNote === "dxf" ? ", " + t("export.conflictDxf") : ""}`,
       } : saved);
+      return r;
     } catch (err) {
       setNotice({ kind: "error", text: t("save.error", { msg: err?.message ?? String(err) }) });
+      return null;
     }
   };
   const stepProgress = () => {
@@ -182,12 +185,23 @@ export default function App() {
     return ({ phase, done, total }) => setNotice({ kind: "progress", since, progress: phase === "fuse" && total > 0 ? done / total : null,
       text: t("export.progress." + phase, { done, total }) });
   };
-  const saveProject = () => {
+  // STL und STEP rechnen in einem eigenen Worker mit bis zu 4 GB und melden den Fortschritt an derselben Stelle: immer nur einer.
+  // Die Sperre liegt im Ref (gilt sofort), der Zustand sperrt die Knöpfe.
+  const [exporting, setExporting] = useState(false);
+  const exportLock = useRef(false);
+  const exportBody = async run => {
+    if (exportLock.current) return;
+    exportLock.current = true; setExporting(true);
+    try { await reportSave(run, "3d"); } finally { exportLock.current = false; setExporting(false); }
+  };
+  // Gespeichert ist der Stand, der geschrieben wurde, und erst wenn er geschrieben ist (nicht bei Abbruch oder Fehler)
+  const saveProject = async () => {
     setProjectStatus(null);
-    const name = projectFileName(designValues);
-    setProjectName(name);
-    setSavedJson(designJson);
-    reportSave(() => downloadFile(buildProject(designValues, { appVersion: APP_VERSION }), name, "application/json"));
+    const written = designJson;
+    const r = await reportSave(() => downloadFile(buildProject(designValues, { appVersion: APP_VERSION }), projectFileName(designValues), "application/json"));
+    if (r?.status !== "saved" && r?.status !== "downloaded") return;
+    setProjectName(r.name);
+    setSavedJson(written);
   };
   const openProject = async file => {
     try {
@@ -364,11 +378,12 @@ export default function App() {
           stepFuse={stepFuse}
           setStepFuse={set.stepFuse}
           conflictText={conflictText}
+          exporting={exporting}
           onClose={() => setExportOpen(false)}
           onExportDxf={() => { setExportOpen(false); reportSave(() => exportDXF(design), "dxf"); }}
           onExportPdf={() => { setExportOpen(false); reportSave(() => exportPDF(design, { ...ALL_LAYERS, bemassung: pdfDimensions, accent: ACCENTS[accent].light }, lang), "pdf"); }}
-          onExportStl={() => { setExportOpen(false); reportSave(() => exportSTL(design, { onProgress: stepProgress() }), "3d"); }}
-          onExportStep={() => { setExportOpen(false); reportSave(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() }), "3d"); }}
+          onExportStl={() => { setExportOpen(false); exportBody(() => exportSTL(design, { onProgress: stepProgress() })); }}
+          onExportStep={() => { setExportOpen(false); exportBody(() => exportSTEP(design, { fuse: stepFuse, onProgress: stepProgress() })); }}
         />
       )}
 
@@ -1000,7 +1015,7 @@ function IconBtn({ title, onClick, disabled = false, active = false, children })
 
 /* ── EXPORT-POPOVER ──────────────────────────────────────────────────────── */
 
-function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimensions, setPdfDimensions, stepFuse, setStepFuse, conflictText, onClose, onExportDxf, onExportPdf, onExportStl, onExportStep }) {
+function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimensions, setPdfDimensions, stepFuse, setStepFuse, conflictText, exporting, onClose, onExportDxf, onExportPdf, onExportStl, onExportStep }) {
   return (
     <>
       <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 940 }} />
@@ -1022,8 +1037,8 @@ function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimension
         <div style={{ marginTop: 6 }}>
           <Button primary disabled={!s} onClick={onExportDxf}>{t("export.dxf")}</Button>
           <Button disabled={!s} onClick={onExportPdf}>{t("export.pdf")}</Button>
-          <Button disabled={!s} onClick={onExportStl}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
-          <Button disabled={!s} onClick={onExportStep}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
+          <Button disabled={!s || exporting} title={exporting ? t("export.busy") : undefined} onClick={onExportStl}>{wall > 0 ? t(flange ? "export.stlShellFlange" : "export.stlShell", { mm: wall }) : t("export.stlAir")}</Button>
+          <Button disabled={!s || exporting} title={exporting ? t("export.busy") : undefined} onClick={onExportStep}>{wall > 0 ? t(flange ? "export.stepShellFlange" : "export.stepShell", { mm: wall }) : t("export.stepAir")}</Button>
         </div>
       </div>
     </>

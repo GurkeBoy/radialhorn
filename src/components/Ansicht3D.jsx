@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { ACCENTS, COLOR, FONT, FONT_UI, THEME_HEX, UI, useAccent, useTheme } from "../theme.js";
 import { useSize, usePersistentState } from "../hooks.js";
+import { createLatestWorker } from "../latest-worker.js";
 import { CUT_AXES, createSectionCut, cutBounds, cutPlane } from "./section-cut.js";
 
 const SECTION_KEYS = ["traktrix", "klothoide", "linear", "rim", "flansch", "lamellen", "wandrippen"];
@@ -188,27 +189,23 @@ function useMeshWorker(input) {
   const [sections, setSections] = useState(null);
   const state = useRef(null);
   useEffect(() => {
-    const worker = new Worker(new URL("../mesh.worker.js", import.meta.url), { type: "module" });
-    const st = { worker, busy: null, pending: null, wanted: null, timer: 0 };
-    st.send = job => { st.busy = job; worker.postMessage({ input: { ...job.input, quality: job.quality } }); };
-    st.request = job => { if (st.busy) st.pending = job; else st.send(job); };
-    worker.onmessage = ({ data }) => {
-      st.busy = null;
-      if (data.error) console.error("3D-Netz:", data.error);
-      if (st.pending) { const next = st.pending; st.pending = null; st.send(next); }
-      if (st.wanted && data.sections) setSections(data.sections);   // ohne Eingabe (ungültig): verwerfen
-    };
+    const st = { wanted: null, timer: 0, latest: createLatestWorker({
+      create: () => new Worker(new URL("../mesh.worker.js", import.meta.url), { type: "module" }),
+      message: job => ({ input: { ...job.input, quality: job.quality } }),
+      onResult: data => { if (st.wanted) setSections(data.sections); },   // ohne Eingabe (ungültig): verwerfen
+      onError: msg => console.error("3D-Netz:", msg),
+    }) };
     state.current = st;
-    return () => { clearTimeout(st.timer); worker.terminate(); state.current = null; };
+    return () => { clearTimeout(st.timer); st.latest.close(); state.current = null; };
   }, []);
   useEffect(() => {
     const st = state.current;
     if (!st) return;
     st.wanted = input;
     clearTimeout(st.timer);
-    if (!input) { st.pending = null; return; }
-    st.request({ input, quality: "draft" });
-    st.timer = setTimeout(() => st.request({ input, quality: "fine" }), FINE_DELAY);
+    if (!input) { st.latest.skip(); return; }
+    st.latest.request({ input, quality: "draft" });
+    st.timer = setTimeout(() => st.latest.request({ input, quality: "fine" }), FINE_DELAY);
   }, [input]);
   return input ? sections : null;
 }

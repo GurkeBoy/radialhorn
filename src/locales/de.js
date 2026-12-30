@@ -476,6 +476,7 @@ export default {
   "export.stepFuse": "STEP: Rippen und Lamellen mit Horn vereinen",
   "export.stepFuseInfo": "Horn, Rippen und Lamellen werden im STEP zu einem Körper verschmolzen (OpenCascade, ein paar Sekunden). Ohne den Schalter sind es getrennte Körper, die du im CAD vereinst. Klappt das Vereinen nicht, wird die Datei mit getrennten Körpern gespeichert.",
   "export.fuseFailed": "Rippen nicht vereint, getrennte Körper gespeichert ({msg})",
+  "export.busy": "Es läuft schon ein STL- oder STEP-Export",
   "export.progress.build": "STEP wird aufgebaut …",
   "export.progress.load": "OpenCascade wird geladen …",
   "export.progress.read": "STEP wird eingelesen …",
