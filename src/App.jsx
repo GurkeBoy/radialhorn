@@ -4,7 +4,7 @@ import {
   hasThroatSection, throatAngle, CURVES, makeProfile, lengthOffset,
   mouthArea, verticalMouthAngle, frequencyEstimates, maxMouthRound,
 } from "./horn-math.js";
-import { ACCENTS, ACCENT_KEYS, AccentContext, COLOR, FONT, FONT_UI, KPIBAR_HEIGHT, SIDEBAR_WIDTH, TOPBAR_HEIGHT, ThemeContext, UI } from "./theme.js";
+import { ACCENTS, ACCENT_KEYS, AccentContext, COLOR, FONT, FONT_UI, KPIBAR_HEIGHT, SIDEBAR_WIDTH, TOPBAR_HEIGHT, ThemeContext, UI, shadow } from "./theme.js";
 import {
   Button, Card, Group, Note, Slider, Splitter, Toggle, SegmentedButtons, Stat, Warn, FullscreenPanel, Toast,
 } from "./components/ui.jsx";
@@ -805,7 +805,7 @@ export default function App() {
             <div style={{
               position: "absolute", left: 8, right: 8, bottom: KPIBAR_HEIGHT + 6, zIndex: 80,
               background: UI.bg, border: `1px solid ${UI.borderControl}`, borderRadius: 4,
-              boxShadow: "0 -6px 24px rgba(0,0,0,0.18)", padding: "12px 14px", maxHeight: "55vh", overflowY: "auto",
+              boxShadow: shadow(-6, 24, 0.18), padding: "12px 14px", maxHeight: "55vh", overflowY: "auto",
             }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
@@ -945,7 +945,7 @@ function TopBar({ t, projectName, isDirty, onOpen, onSave, history, abSlot, abHa
             <div onClick={() => setAccentOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 940 }} />
             <div role="dialog" aria-label={t("accent.title")} style={{
               position: "absolute", top: 32, right: 120, zIndex: 950, padding: "8px 10px", borderRadius: 4,
-              background: UI.bg, border: `1px solid ${UI.borderControl}`, boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
+              background: UI.bg, border: `1px solid ${UI.borderControl}`, boxShadow: shadow(8, 24, 0.22),
               display: "flex", alignItems: "center", gap: 7,
             }}>
               {ACCENT_KEYS.map(key => {
@@ -993,7 +993,7 @@ function TopBar({ t, projectName, isDirty, onOpen, onSave, history, abSlot, abHa
         }}>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
           <span>{t("card.export")}</span>
-          {hasExportWarn && <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: "#fff" }} />}
+          {hasExportWarn && <span aria-hidden style={{ width: 6, height: 6, borderRadius: "50%", background: UI.accentText }} />}
           <span aria-hidden style={{ fontSize: 9, opacity: 0.85 }}>▾</span>
         </button>
       </div>
@@ -1022,7 +1022,7 @@ function ExportPopover({ t, s, oval, wall, flange, vanes, wallRibs, pdfDimension
       <div role="dialog" aria-label={t("card.export")} style={{
         position: "fixed", top: TOPBAR_HEIGHT + 4, right: 12, width: 290, zIndex: 950,
         background: UI.bg, border: `1px solid ${UI.borderControl}`, borderRadius: 4,
-        boxShadow: "0 10px 30px rgba(0,0,0,0.24)", padding: "12px 14px 8px",
+        boxShadow: shadow(10, 30, 0.24), padding: "12px 14px 8px",
       }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
           <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: "0.12em", color: UI.label, textTransform: "uppercase" }}>{t("card.export")}</span>

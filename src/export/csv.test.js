@@ -1,3 +1,4 @@
+// Frequenzgang als CSV (csv.js)
 import { describe, it, expect } from "vitest";
 import { createHornMath, makeProfile } from "../horn-math.js";
 import { airAt, logFrequencies, areaCurve, simulate, driverSI, PLACEHOLDER_DRIVER } from "../simulation.js";

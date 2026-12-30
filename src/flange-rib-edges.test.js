@@ -115,7 +115,7 @@ describe("verrundete Stützrippen", () => {
     }
     const sampled = hits / N * (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
     expect(Math.abs(sampled / (visible(geo) / 4) - 1)).toBeLessThan(0.05);
-  }, 60000);
+  });
 
   it("verjüngt, mit gerundeter Außenkante und rundem Throat: geschlossen", () => {
     const morph = throatMorph(s, RT, 150);

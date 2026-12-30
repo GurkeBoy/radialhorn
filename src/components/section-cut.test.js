@@ -1,3 +1,4 @@
+// Schnittebenen der 3D-Ansicht (section-cut.js): Lage, Grenzen, was stehen bleibt
 import { describe, it, expect } from "vitest";
 import * as THREE from "three";
 import { createSectionCut, cutBounds, cutPlane, KEEP_ABOVE } from "./section-cut.js";

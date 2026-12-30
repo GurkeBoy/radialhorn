@@ -11,8 +11,9 @@ React + Vite + Tauri App zur Berechnung und Visualisierung von Radialhörnern mi
 | `npm run dev` | Web-Version, http://localhost:1420 |
 | `npm run tauri dev` | Desktop-App (startet Vite selbst, Port 1420 muss frei sein) |
 | `npm test` | Vitest, schnelle Stufe (ohne OpenCascade) |
-| `npm run test:occ` | Vitest, Stufe mit OpenCascade (Vereinen: `step-fuse.test.js`, `fuse-properties.test.js`; STEP aus den Formeln: `brep/rund.test.js`, `brep/quer-*.test.js`, `brep/radial.test.js`, `brep/kanten.test.js`, `brep/vereinen.test.js`, `brep/flansch*.test.js`, `brep/lamellen.test.js` und `-varianten`, `brep/stuetzrippen*.test.js`, `brep/wandrippen-*.test.js`, `brep/stl.test.js`, `brep/morph*.test.js`, `brep/schale-genaeht*.test.js`, `brep/oberseiten.test.js` – schwere Dateien nach Fallgruppen geteilt, damit sie parallel laufen; ≈ 70 min auf 16 Threads); `npm run test:alle` beide Stufen |
-| `npm run lint` | ESLint (inkl. React-Hook-Regeln) |
+| `npm run test:occ` | Vitest, Stufe mit OpenCascade (`OCC_TESTS` in `vite.config.js`; ≈ 70 min auf 16 Threads); `npm run test:alle` beide Stufen |
+| `npm run lint` | ESLint, auch die Regeln dieses Projekts (`eslint.config.js`) |
+| `npm run struktur -- <Teil des Pfads>` | jedes Modul mit seinem Zweck, aus den Kopfzeilen (`--tests`: was welche Testdatei prüft) |
 | `npm run hornresp` | Hornresp-Referenzdokument neu erzeugen → `validation/hornresp/referenz.md`, `modell-*.csv` |
 | `npm run hornresp:import -- <Fall> <Export.txt>` | Hornresp-Export → Referenzdatei `validation/hornresp/hornresp-<Fall>.csv` |
 | `npm run wellenfront` | Empfindlichkeit des Frequenzgangs auf die Wellenfront-Form (Konsolenausgabe) |
@@ -32,7 +33,6 @@ Diese Datei enthält nur, was in jeder Sitzung gilt. Die Einzelheiten stehen in 
 
 | Datei | Inhalt | Lesen bei Arbeit an |
 |---|---|---|
-| `projektstruktur.md` | jede Datei in `src/` und `validation/` mit Aufgabe | Orientierung, neue Module |
 | `architektur.md` | Worker, Stufen-Zwischenspeicher (`geometry.js`), flüssige Regler, 3D-Ansicht, Einstellungsdatei | `App.jsx`, `hooks.js`, Workern, `Ansicht3D.jsx`, `settings.js` |
 | `geometrie.md` | Traktrix, Klothoide, Kreisbogen, L/Lₜ-Grenzen, vertikales Profil, Verrundungen, runder Throat, Mundecken, Querschnitt, Kennwerte | `horn-math.js`, `profiles.js`, `geometry.js` |
 | `bauformen.md` | rund, Radial-Ellipse, oval, rechteckig, Mundabschluss, Mundflansch | `round-mesh.js`, `ellipse-mesh.js`, `oval*.js`, `rim.js`, `mouth-flange.js` |
@@ -42,7 +42,7 @@ Diese Datei enthält nur, was in jeder Sitzung gilt. Die Einzelheiten stehen in 
 | `oberflaeche.md` | Koordinaten, Seitenleiste, Bausteine, Projektdateien, Sprachen | Komponenten, `project.js`, `locales/` |
 | `zeichnungen.md` | Farben, Bemaßungsregeln, Strichstärken, Raumecken-Linie | Draufsicht, Seitenriss, `dim-layout.js`, PDF |
 | `export.md` | DXF, PDF, STL, STEP, Vereinen mit OpenCascade, Speichern | `export/` |
-| `tests.md` | was welche Testdatei prüft, Konventionen | Tests |
+| `tests.md` | Konventionen, festgehaltene Ergebnisse, Fehlersuche (was welche Datei prüft: `npm run struktur`) | Tests |
 | `release.md` | Release, automatische Updates, Beta, Signierung, Open Source, App-Icon | Workflows, `src-tauri/` |
 
 Verworfene Versuche, frühere Stände und Messprotokolle mit Datum: `docs/entscheidungen.md`. Neue Erkenntnisse dorthin bzw. in die passende Architektur-Datei schreiben, nicht hierher.
@@ -63,12 +63,13 @@ docs/         Architektur, Entscheidungen, Bilder
 
 ## Feste Regeln
 
+Was Lint und Tests erzwingen, steht hier nicht: `eslint.config.js`, `src/regeln.test.js`, `src/project.test.js`, `src/i18n.test.js`. Die Meldung sagt, was gilt.
+
 - **Mathematik nur in `horn-math.js`** (bzw. den Geometriemodulen), keine Geometrie in Komponenten; Funktionen rein, kein globaler Zustand.
 - **Invarianten nie brechen:** `solveR0`, `solveHorn`, `zN`, `xN` – die Tests prüfen sie gegen unabhängige Referenzen.
-- `hasTraktrix(s)` statt `s.Lt > 0.5` (Schwelle `LT_MIN`).
-- **Farben/Stile** nur aus `theme.js`, keine hartkodierten Farbwerte in Komponenten. Bausteine der Oberfläche nur aus `components/ui.jsx`, keine Ad-hoc-Stile in `App.jsx`.
-- **Neuer Entwurfswert:** Standard in `DESIGN_DEFAULTS` (`project.js`) mit Standard = bisheriges Verhalten und in `ADDED_LATER`; feste Auswahl in `CHOICES`; ändert er die Geometrie, in `GEOMETRY_KEYS` (`geometry.js`) und in die Abhängigkeiten der betroffenen Stufe (`project.test.js` erzwingt die Entscheidung Geometrie / nicht Geometrie, nicht die richtige Stufe); Regler; beide Wörterbücher.
-- **Keine Texte im Code**, nur Schlüssel (`t("…")`, in Komponenten `useT()`); `de.js` ist die Referenz, `en.js` muss dieselben Schlüssel haben. Nicht übersetzt: DXF-Layernamen, Formelzeichen, Einheiten, diese Datei.
+- **Stile:** Bausteine der Oberfläche aus `components/ui.jsx`, keine Ad-hoc-Stile in `App.jsx`.
+- **Neuer Entwurfswert:** Eintrag in `DESIGN_DEFAULTS` (`project.js`) mit Standard = bisheriges Verhalten; was sonst fehlt, sagt `project.test.js`. Nicht geprüft: die richtige Stufe in `geometry.js`, wenn er die Geometrie ändert.
+- **Nicht übersetzt** (sonst kommt jeder Text aus `locales/`): DXF-Layernamen, Formelzeichen, Einheiten, diese Datei.
 - **Erklärtexte nur hinter dem Info-Knopf (i)**; sichtbar bleiben nur Zustandsmeldungen (`Note`) und Warnungen (`Warn`, ⚠ kommt automatisch).
 - **Bemaßung:** Lagen werden berechnet (`dim-layout.js`), nie in der Komponente platziert; Maßbeschriftungen zeigen die tatsächlich überspannte Strecke. Bei Widerspruch zwischen Beschreibung und Geometrie nachfragen („axiale Projektion oder physische Länge?“) – nie stillschweigend eine korrekte Implementierung ändern. Einzelheiten: `docs/architektur/zeichnungen.md`.
 - **DXF:** Kurven als SPLINE/ARC/LINE, nie POLYLINE (sonst facettierte Körper in NX).
@@ -76,8 +77,6 @@ docs/         Architektur, Entscheidungen, Bilder
 
 ## Tests (Kurzfassung)
 
-- Netzprüfung nur aus `test-helpers.js` (`edgeCheck`, `signedVolume`), keine Kopien.
-- Keine Zeitmessung als Prüfung; Einzel-Timeouts nur über 60 s (global `testTimeout` in `vite.config.js`); schwere Netz-Tests je Fall ein `it`.
+- Schwere Netz-Tests je Fall ein `it`.
 - Festgehaltene Grenzwerte sind Regressionsgrenzen, keine Anforderung – im Kommentar so benennen.
 - Ob ein Test das Richtige prüft: Mutationsprobe (Fehler einbauen, Test muss fehlschlagen).
-- Zwei Stufen (`projects` in `vite.config.js`): Tests, die OpenCascade starten, gehören in `OCC_TESTS` (Stufe "occ"), alle anderen laufen in "schnell". Laufzeiten in `docs/architektur/tests.md`.

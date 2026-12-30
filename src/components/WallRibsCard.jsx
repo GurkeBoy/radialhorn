@@ -1,3 +1,4 @@
+// Karte „Wandrippen“ des Radialhorns: Längs- und Querrippen auf Deckel, Boden und Seitenwänden, Rampen, Zylinder, Kanten.
 import { memo } from "react";
 import { Card, Group, Slider, Toggle, SegmentedButtons, Button, Note, Warn } from "./ui.jsx";
 import { WALL_RIB_SIDES, WALL_RIB_START_MODES, WALL_RIB_END_MODES, WALL_RIB_CROSS_SPANS, NODE_DEFAULT, bossHeightFor } from "../wall-ribs.js";

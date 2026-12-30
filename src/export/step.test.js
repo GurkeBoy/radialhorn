@@ -1,3 +1,4 @@
+// STEP aus dem Netz (step.js): geschlossen, gegenläufige Kanten, Euler-Poincaré je Bauform, Bohrungen und Rand als Zylinder, Normalen nach außen, Referenzen und Zahlenformat
 import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, computeFillet, createHornMath, throatMorph, mouthRounding, maxMorphLength } from "../horn-math.js";
 import { buildBrep, hornPatches, ribPatches, stepFile, hornStep, circleOf } from "./step.js";

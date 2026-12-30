@@ -1,3 +1,4 @@
+// Profilkurven (profiles.js): gemeinsame Eigenschaften und jede Familie gegen ihre Formel
 import { describe, it, expect } from "vitest";
 import { makeCurve, tractrixMinLength, PROFILE_FAMILIES } from "./profiles.js";
 import { createHornMath, entrancePoints, verticalHalfHeight } from "./horn-math.js";

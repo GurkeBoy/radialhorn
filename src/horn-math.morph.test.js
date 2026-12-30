@@ -1,3 +1,4 @@
+// Runder Throat (throatMorph): Bogenlänge entlang der Wand, Eckradius, Länge des Übergangs
 import { describe, it, expect } from "vitest";
 import {
   createHornMath, makeProfile, crossSection, entrancePoints, linearWallPoints,

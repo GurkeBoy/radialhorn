@@ -1,3 +1,4 @@
+// 3D-Löser auf dem rechtwinkligen Gitter: Kanal exakt, mouthLoad, offenes Rohr, frei stehend, Raumecke, rundes Horn gegen die 2D-Rechnung, alle Bauformen
 import { describe, it, expect } from "vitest";
 import { createGeometryEngine } from "../../src/geometry.js";
 import { DESIGN_DEFAULTS } from "../../src/project.js";

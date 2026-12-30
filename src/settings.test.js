@@ -1,3 +1,4 @@
+// Einstellungen (settings.js): Rundlauf, Typprüfung, Zurücksetzen, Datei der Desktop-App
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { readSetting, writeSetting, clearSettings, initSettings, detachSettingsFile } from "./settings.js";
 

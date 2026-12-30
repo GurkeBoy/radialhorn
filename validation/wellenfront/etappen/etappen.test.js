@@ -1,3 +1,4 @@
+// Etappenrechnung der 3D-Referenz: Plan der Läufe, Auswertung, Zusammensetzen der Kurven, gekrümmte Front
 import { describe, it, expect } from "vitest";
 import { ALL_CASES, CHECK_CASES, CORNER_CASES, GRID, JOBS, frequenciesOf, highJob, job, lowJob } from "./plan.js";
 import { LIMITS, compare, crossCheck, mayContinue, merged, usable } from "./auswerten.js";

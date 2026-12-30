@@ -1,3 +1,4 @@
+// 3D-Referenz im Zeitbereich gegen bekannte Lösungen
 import { describe, it, expect } from "vitest";
 import { axisEdges, buildGrid } from "./fdtd.js";
 import { hornImpedance } from "./fdtd-horn.js";

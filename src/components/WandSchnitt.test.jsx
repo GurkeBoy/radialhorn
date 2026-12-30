@@ -1,3 +1,4 @@
+// Wandschnitt der Seitenleiste (WandSchnitt.jsx)
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { WandSchnitt } from "./WandSchnitt.jsx";

@@ -1,3 +1,4 @@
+// Berechnete Wellenfronten in der App (engine.js): Kurve mit Abschluss, Zwischenspeicher, Fehler als Ergebnis, Simulation gegen Handrechnung mit mouthLoad
 import { describe, it, expect } from "vitest";
 import { createGeometryEngine } from "../geometry.js";
 import { DESIGN_DEFAULTS } from "../project.js";

@@ -1,3 +1,4 @@
+// Mundabschluss (rim.js): Außenkante am runden Horn, Radialhorn und den ovalen Formen
 import { describe, it, expect } from "vitest";
 import { rimEnd, rimDelta, RIM_MODES } from "./rim.js";
 import { createHornMath, solveHorn, makeProfile, throatMorph } from "./horn-math.js";

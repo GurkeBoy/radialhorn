@@ -1,3 +1,4 @@
+// B-Spline (bspline.js): Interpolation, Knotenvektor, Fläche durch ein Gitter, Pol
 import { describe, it, expect } from "vitest";
 import { fitBSpline, evalBSpline, fitBSplineSurface, evalBSplineSurface } from "./bspline.js";
 

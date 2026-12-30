@@ -1,3 +1,4 @@
+// Platte als Regelflächen (plate-body.js): geschlossen, wenige Flächen, Volumen wie die ebenen Stücke, verrundete Kanten, Platte entlang einer Kette
 import { describe, it, expect } from "vitest";
 import { plateBody, volumeOf, ruledCuts, gridArea, simplifyPlate, shapeRow, profileTop, chainBody, commonParams } from "./plate-body.js";
 import { buildBrep } from "./export/step.js";

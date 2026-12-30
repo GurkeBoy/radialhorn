@@ -1,6 +1,6 @@
 // Bedienelemente und Rahmen der Seitenleiste und Ansichten (Braun / Technisches Zeichenbrett + RAL 2002).
 import { useEffect, useRef, useState } from "react";
-import { FONT, FONT_UI, UI, COLOR, SIDEBAR_WIDTH, TOPBAR_HEIGHT, KPIBAR_HEIGHT } from "../theme.js";
+import { FONT, FONT_UI, UI, COLOR, SIDEBAR_WIDTH, TOPBAR_HEIGHT, KPIBAR_HEIGHT, shadow } from "../theme.js";
 import { usePersistentState } from "../hooks.js";
 import { useT } from "../i18n.js";
 
@@ -26,7 +26,7 @@ function SwitchPill({ checked, onClick, label }) {
       }}>
       <span style={{
         position: "absolute", top: 2, left: checked ? 14 : 2, width: 12, height: 12,
-        borderRadius: "50%", background: checked ? UI.knob : "#ffffff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left 0.16s",
+        borderRadius: "50%", background: checked ? UI.knob : UI.knobOff, boxShadow: shadow(1, 2, 0.25), transition: "left 0.16s",
       }} />
     </button>
   );
@@ -210,7 +210,7 @@ export function Toast({ notice, onClose }) {
     <div role="status" aria-live="polite" onClick={onClose} style={{
       position: "fixed", bottom: KPIBAR_HEIGHT + 12, left: "50%", transform: "translateX(-50%)", zIndex: 1000,
       maxWidth: "min(560px, calc(100vw - 32px))", padding: "9px 14px", borderRadius: 3, cursor: "pointer",
-      background: UI.card, border: `1px solid ${color}`, color: UI.text, boxShadow: "0 6px 22px rgba(0,0,0,0.22)",
+      background: UI.card, border: `1px solid ${color}`, color: UI.text, boxShadow: shadow(6, 22, 0.22),
       fontFamily: FONT_UI, fontSize: 12, lineHeight: 1.45, overflowWrap: "anywhere",
     }}>
       <span style={{ color, fontWeight: 600 }}>{notice.kind === "ok" ? "✓ " : notice.kind === "error" || notice.kind === "warn" ? "⚠ " : ""}</span>
@@ -231,7 +231,7 @@ export function Prompt({ text, detail, progress, actions = [] }) {
     <div role="alertdialog" aria-live="polite" style={{
       position: "fixed", top: TOPBAR_HEIGHT + 12, left: "50%", transform: "translateX(-50%)", zIndex: 1001,
       width: "min(420px, calc(100vw - 32px))", padding: "12px 16px 8px", borderRadius: 3,
-      background: UI.card, border: `1px solid ${UI.accent}`, color: UI.text, boxShadow: "0 8px 26px rgba(0,0,0,0.28)",
+      background: UI.card, border: `1px solid ${UI.accent}`, color: UI.text, boxShadow: shadow(8, 26, 0.28),
       fontFamily: FONT_UI, fontSize: 12, lineHeight: 1.45, overflowWrap: "anywhere",
     }}>
       <div>{text}</div>
@@ -386,7 +386,7 @@ export function Toggle({ label, checked, onChange, info }) {
       }}>
         <span style={{
           position: "absolute", top: 2, left: checked ? 14 : 2, width: 12, height: 12,
-          borderRadius: "50%", background: checked ? UI.knob : "#ffffff", boxShadow: "0 1px 2px rgba(0,0,0,0.25)", transition: "left 0.16s",
+          borderRadius: "50%", background: checked ? UI.knob : UI.knobOff, boxShadow: shadow(1, 2, 0.25), transition: "left 0.16s",
         }} />
       </span>
       <span style={{ fontSize: 11.5, fontWeight: checked ? 500 : 400, color: checked ? UI.text : UI.label, fontFamily: FONT_UI, userSelect: "none", textAlign: "left" }}>

@@ -1,3 +1,4 @@
+// PDF-Datenblatt (pdf.js): Kennwerte, Maßstab, Layer, englisch, Lamellen, ovale Form
 import { describe, it, expect } from "vitest";
 import { solveHorn, makeProfile, computeFillet } from "../horn-math.js";
 import { buildDatasheet } from "./pdf.js";
