@@ -30,18 +30,19 @@ describe("Dicke gekippter Rippen", () => {
       }
     });
 
-  // Rippenenden auf der Rundung am runden Throat. Gemessen 3,96 bis 4,08 mm (seit die Rundung außen ohne Knick läuft, 2026-12-28; vorher 4,05): der Weg läuft schräg herum, die Höhenrichtung dreht sich um ihn
-  // (Verwindung, wächst mit der Höhe). Bekannter Fehler, nicht Teil der Form: die Seiten bekommen die Höhenrichtung ihrer Zeile statt der gegenüberliegenden Stelle
-  // (docs/entscheidungen.md, 2026-12-30). Die Grenze ist nur dem Messwert nach gesetzt, dichter gemessen sind es bis 4,09 mm. Regressionsgrenze; mit den Seiten bis 2026-12-25 bis 0,3 mm daneben
+  // Rippenenden auf der Rundung am runden Throat. Der Weg läuft schräg herum, die Mittelfläche verwindet sich: In der Höhe h ist ihre Normale um φ gegen
+  // die am Fuß gedreht, und zwei Geraden im Abstand T liegen dort senkrecht zur Fläche T · cos φ auseinander. Dieser Sollwert ist gerechnet, nicht gemessen.
+  // Regressionsgrenze für den Rest: gemessen höchstens 0,0123 mm (Höhe 27 mm). Bis 2026-12-30 standen die Seiten oben bis 0,12 mm daneben (docs/entscheidungen.md)
   const FLUSH = { wallRibCrossRampStartOn: true, wallRibCrossRampEndOn: true, wallRibCrossRampFlush: true };
-  for (const [name, p] of [["stumpf", {}], ["durchgehend", { ...FLUSH, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" }]])
+  for (const [name, p] of [["stumpf", {}], ["durchgehend", { ...FLUSH, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck", wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampFlush: true, wallRibFlankCrossRampShape: "ellipse" }], ["verbunden, Höhe 30", { wallRibConnectOn: true, wallRibHeight: 30 }], ["Wand 10, Höhe 30", { wandstaerke: 10, wallRibHeight: 30 }]])
     it(`auf der Rundung: ${name}`, () => {
       const d = design({ wallRibLongOn: false, wallRibCrossFrom: 30, wallRibCrossTo: 100, morphOn: true, morphLength: 200, ...p }), G = deckGeometry(d), T = d.wallRibs.thickness, ends = roundEnds(d, G);
       expect(ends.length).toBeGreaterThan(0);
-      for (const X of ends) for (const [m, sc] of X.secs.entries()) for (const w of [0.15, 0.5, 0.85]) for (const part of [0, 0.5, 0.9]) {
-        const h = endFoot(X, sc, w, 0).h, at = (x, vq) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + part * h * f.N[k]); };
-        const n = cross(endFoot(X, sc, w, 0).N, sub(at(w + 1e-3, 0), at(w - 1e-3, 0))), t = Math.abs(dot(sub(at(w, T / 2), at(w, -T / 2)), n)) / Math.hypot(...n);
-        expect(Math.abs(t - T), `${X.rib.id} Abschnitt ${m}, Stelle ${w}, Höhe ${part * h}: ${t.toFixed(3)} mm`).toBeLessThan(0.09);
+      for (const X of ends) for (const [m, sc] of X.secs.entries()) for (const w of [0.02, 0.05, 0.15, 0.5, 0.85, 0.95, 0.98]) for (const part of [0, 0.5, 0.9]) {
+        const h = endFoot(X, sc, w, 0).h, at = (x, vq, part) => { const f = endFoot(X, sc, x, vq); return f.P.map((v, k) => v + part * h * f.N[k]); };
+        const n = part => cross(endFoot(X, sc, w, 0).N, sub(at(w + 1e-3, 0, part), at(w - 1e-3, 0, part))), nh = n(part), n0 = n(0), t = Math.abs(dot(sub(at(w, T / 2, part), at(w, -T / 2, part)), nh)) / Math.hypot(...nh);
+        const soll = T * Math.abs(dot(nh, n0)) / Math.hypot(...nh) / Math.hypot(...n0);
+        expect(Math.abs(t - soll), `${X.rib.id} Abschnitt ${m}, Stelle ${w}, Höhe ${part * h}: ${t.toFixed(4)} statt ${soll.toFixed(4)} mm`).toBeLessThan(0.015);
       }
     });
 

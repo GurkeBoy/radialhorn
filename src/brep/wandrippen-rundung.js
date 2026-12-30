@@ -153,7 +153,7 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }
   } : tilted();
   /**
    * Gekippt: Rahmen der Rippenmitte wie auf dem Deckel (rippenseiten.js). Höhenrichtung N von der Normalen der Seitenwand zu der des Deckels,
-   * cos θ · N0 + sin θ · N1, wie die Ansicht (rib-corner.js, cornerStations); Querrichtung B ebenso. Der Fuß der Querlage vq liegt auf derselben Zeile
+   * cos θ · N0 + sin θ · N1 wie die Ansicht (rib-corner.js, cornerStations), quer zur Rippe an beiden Rändern sanft (turn); Querrichtung B ebenso. Der Fuß der Querlage vq liegt auf derselben Zeile
    * der Rundung, vq neben der Mitte entlang B gemessen: beide Seiten genau die Dicke auseinander. (Bis 2026-12-25 Seitenlinien im Grundriss versetzt: am
    * Fuß 3,8 bis 4,3 statt 4 mm; mit der Normalen jedes Punkts falteten sich die Enden.) Am Deckelrand (b = 1) gilt für jede Querlage der
    * Rahmen des Deckels an ihrer Stelle des Wegs.
@@ -181,15 +181,21 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }
       });
       return T;
     };
-    const across = v => { const N = unit(N0.map((x, k) => Math.cos(v * RIGHT) * x + Math.sin(v * RIGHT) * N1[k])), B = unit(cross(N, along(v))); return { N, B }; };
+    // Läuft die Rippe schräg um die Rundung, dreht sich N dabei auch quer zu ihr. Auf der Seitenwand und auf dem Deckel tut es das nicht: Mit der reinen
+    // Kreisformel begann und endete diese Drehung am Rand schlagartig – ein Knick der Seitenflächen an der Naht und, weil beide Seiten den Rand an
+    // verschiedenen Stellen des Wegs kreuzen, oben bis 0,1 mm zu dicke Rippen (gemessen 2026-12-30). turn nimmt sie an beiden Rändern auf 0 zurück.
+    const circle = v => { const c = Math.cos(v * RIGHT), n = Math.sin(v * RIGHT); return unit(N0.map((x, k) => c * x + n * N1[k])); };
+    const rate = v => { const c = Math.cos(v * RIGHT), n = Math.sin(v * RIGHT); return RIGHT * dot(N0.map((x, k) => c * N1[k] - n * x), unit(cross(circle(v), along(v)))) / Math.hypot(...N0.map((x, k) => c * x + n * N1[k])); };
+    const rate0 = rate(0), rate1 = rate(1), turn = v => v * (1 - v) * (v * rate1 - (1 - v) * rate0);
+    const across = v => { const C = unit(cross(circle(v), along(v))), N = unit(circle(v).map((x, k) => x + turn(v) * C[k])); return { N, B: unit(cross(N, along(v))), C }; };
     const sgn = dot(across(0).B, plus) < 0 ? -1 : 1, off = deck ? rim(0).f.B.map((x, k) => x - sgn * across(1).B[k]) : [0, 0, 0];
     const rows = new Map(), axes = v => {   // je Zeile einmal: gilt für alle Querlagen
       const key = v.toFixed(13);
-      if (!rows.has(key)) { const { N, B } = across(v), b = v * v * (3 - 2 * v); rows.set(key, { N, B: unit(B.map((x, k) => sgn * x + b * off[k])) }); }
+      if (!rows.has(key)) { const { N, B, C } = across(v), b = v * v * (3 - 2 * v); rows.set(key, { N, C, B: unit(B.map((x, k) => sgn * x + b * off[k])) }); }
       return rows.get(key);
     };
     const footOn = (v, vq) => {
-      const q0 = raw(v, 0), b = v * v * (3 - 2 * v), { N, B } = axes(v), M = mid(v), one = rim(vq);
+      const q0 = raw(v, 0), b = v * v * (3 - 2 * v), { N, B, C } = axes(v), M = mid(v), one = rim(vq);
       const dP = seam(vq).dP, posOf = tau => { const th = v * RIGHT, r = A(tau, 1)[1] - A(tau, 0)[1], p = A(tau, v), c = A(tau, 0), h = R.surf(c[0], c[2])[0]; return [p[0] + b * dP[0], h - r * (1 - Math.sin(th)) + b * dP[1], p[2] + b * dP[2]]; };
       const want = vq + b * (deck ? dot(one.P.map((x, k) => x - mid(1)[k]), axes(1).B) - vq : 0);
       let tau = raw(v, vq).tau, P = null;
@@ -201,7 +207,10 @@ export function cornerMap(R, { plan, out, tEnd, scale, half, what, deck = null }
         if (!(Math.abs(gc) < 1e-7)) throw new Error(`${what}: Seite bei v ${v.toFixed(3)}, quer ${vq.toFixed(2)} nicht gefunden`);
         tau = c; P = posOf(tau);
       } else P = M;
-      const own = deck ? one.N : N1, Nq = b === 0 ? N : unit(N.map((x, k) => x + b * (own[k] - N1[k])));
+      // Die Seite liegt auf ihrer Zeile um s längs des Wegs neben der Mitte (s als Anteil von v; along: DV · Ableitung): Es gilt die Richtung der
+      // Mitte gegenüber, bei v + s. Am Rand gilt die der Zeile (Naht zum Nachbarn); dort dreht sich N nicht quer zur Rippe, die Dicke bleibt
+      const T = along(v), s = vq === 0 ? 0 : DV * dot(P.map((x, k) => x - M[k]), T) / dot(T, T) * (1 - (1 - 2 * v) ** 4), Ns = s === 0 ? N : unit(circle(v + s).map((x, k) => x + turn(v + s) * C[k]));
+      const own = deck ? one.N : N1, Nq = b === 0 ? N : unit(Ns.map((x, k) => x + b * (own[k] - N1[k])));
       // Höhe über der Fläche entlang N; am Deckelrand wie dort als Abstand von der Bezugsfläche gemessen
       const raise = !deck || b === 0 || vq === 0 ? h => h : h => h + b * (deck.onLine(one.f, vq, h).mu - deck.onLine(one.f, vq, 0).mu - h);
       return { ...q0, tau, r: q0.r, P, N: Nq, raise };
