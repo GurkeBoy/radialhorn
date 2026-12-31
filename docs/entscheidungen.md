@@ -19,6 +19,13 @@ Datum und Commit: erster Commit, mit dem der Text in CLAUDE.md kam (`git log -S`
 
 ## architektur (`docs/architektur/architektur.md`)
 
+- **Runder Throat mit Verrundung im Seitenriss: Zeilen ab Beginn der Deckelsteigung als Höhenlinien** (2026-12-30, `rowBlend` in `morph.js`): Bisher nahm der Export hier immer das Netz („Deckel im Eingang nicht eben“). Die Verrundung hebt den Deckel schon vor der Naht (w = zT1), die Zeilen der Eckrundung waren aber erst ab der Naht Kreise um den Fokus.
+  - Jetzt beginnen diese Kreise am Wandpunkt mit w = zT1; davor wächst die Krümmung wie bisher von 0 am Throat mit gleichem Wert und gleicher Ableitung hinein. Außen (`morphTurn`) war es schon so. Ohne Verrundung ändert sich nichts.
+  - Abstand der inneren Rundung zum Netz bei vier Entwürfen höchstens 0,39 mm; ohne Verrundung sind es 0,44 mm. Das Netz mischt die Zeilen im Eingang nach seinem Gitter.
+  - Planung an 1600 Zufallsentwürfen (Standard ± 30 %, Kreisbogen): Luftvolumen 94 %, scharfe Schale 38 %. Der Rest der Schale scheitert an „Höhenkoordinate wächst nicht entlang der Wand“ und „Höhenlinie reicht hinter den Fokus“.
+  - Gebaut: acht ausgewählte (auch mit Throat-Flansch und Wandrippen) und 43 zufällige Hörner, alle bestehen die Formelprüfung nach dem Zurücklesen.
+  - Offen: Deckel, der schon hinter dem Fokus steigt; Klothoiden-Verrundung; gerundete Längskanten mit Verrundung im Seitenriss.
+
 - **Senkrechte Rampen: Stoßkante vorgeben statt schneiden** (2026-12-30, `cutAtJoints` in `wandrippen-rampen.js`): Die Oberkante der Stirnfläche, an die eine Rampe stößt, war eine Schnittkurve von OpenCascade, auf der gekrümmten Oberseite nur angenähert (Kantentoleranz 1,2 bis 1,6·10⁻⁴ mm, 1,7 bis 4,2·10⁻⁵ mm neben der Formel, erlaubt 1·10⁻⁵).
   - Folge: Bei rundem Throat fielen sieben von acht Lagen der Querrippe (z 98 bis 120) auf das Netz zurück. Jetzt bestehen alle acht die Formelprüfung am zurückgelesenen STEP.
   - Die Kante wird aus der Formel berechnet, auf die angepasste Fläche geschoben und dem Schnitt mitgegeben (`BRepAlgoAPI_Splitter`); OpenCascade übernimmt Kanten, die schon auf beiden Flächen liegen. Sie endet genau an den Ecken des Grundrisses. Verworfen: die Grenze `EPS_FORM` lockern; eine Kante, die 0,5 mm über die Rippe hinausragt (am Ring scheiterte der Schnitt an einem von vier gleichen Enden).

@@ -7,10 +7,11 @@
  * auf Höhe H − r, am Deckel bei ℓ = r entlang der Zeile. Die Zeilen:
  *   - gerader Bereich: Wellenfront-Bogen um den Fokus (Radius ρ) – Querschnitt genau der der Simulation, A − (4 − π)·r²;
  *   - Eingang (Traktrix, Übergangsbogen): Kreis mit Mittelpunkt auf der Achse durch P, Krümmung κ(s) = a·s + b·s² von 0 am Throat (die
- *     Gerade z = 0: die Rundung ist dort der Treiberkreis in der Treiberebene) bis 1/ρ an der Naht, dort mit derselben Ableitung wie die
- *     Bögen dahinter (κ = 1/ρ, dρ/ds = 1) – ohne Knick über die Naht. Das Netz mischt hier zwischen Throat-Linie und Naht nach dem Gitter.
+ *     Gerade z = 0: die Rundung ist dort der Treiberkreis in der Treiberebene) bis 1/ρ am Wandpunkt q, an dem der Deckel zu steigen beginnt,
+ *     dort mit derselben Ableitung wie die Bögen dahinter – ohne Knick (rowBlend). q ist die Naht; mit Verrundung im Seitenriss steigt der
+ *     Deckel schon davor, ab dort sind die Zeilen auch im Eingang Bögen um den Fokus. Das Netz mischt zwischen Throat-Linie und Naht.
  * Die Rundung schließt ohne Knick an: an der Wand senkrecht (Zeilen sind senkrechte Zylinder), am Deckel waagerecht entlang einer Höhenlinie –
- * im geraden Bereich hängt die Deckelhöhe nur vom Abstand zum Fokus ab, im Eingang muss der Deckel eben sein (geprüft, sonst nicht abgedeckt).
+ * ab q hängt die Deckelhöhe nur vom Abstand zum Fokus ab, davor ist der Deckel eben (geprüft).
  *
  * Körper aus Flächen wie kanten.js: je Abschnitt der Wand drei Streifen mit gemeinsamem Gitter (Seite von h = 0 bis zur Berührlinie, Rundung,
  * Deckel von q bis zur Mittelebene x = 0); hinter dem Übergang (r = 0) nur Seite und Deckel, die Rundung endet in einem Punkt. Am Throat
@@ -25,7 +26,7 @@
  * innere Kanten (joinV, joinU in flaeche.js; Ende: schalennaht.js), die ebene Seite dahinter eine Ebene: neben einer Rippe bleibt kein Streifen.
  *
  * Nicht abgedeckt (wirft, der Export nimmt das Netz): ohne Traktrix (Linse), ohne gerade Wand, Wand nicht radial, Mundverrundung, Wand,
- * Klothoiden-Verrundung im Seitenriss (außer in der scharfen Schale, shellPlan), Deckel im Eingang nicht eben, Radius größer als die halbe Breite oder Höhe.
+ * Klothoiden-Verrundung im Seitenriss (außer in der scharfen Schale, shellPlan), Deckel steigt schon hinter dem Fokus, Radius größer als die halbe Breite oder Höhe.
  */
 import { outerCrease, cornerStays } from "./kehle.js";
 import { hasTraktrix, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
@@ -72,6 +73,16 @@ export function rowPoint(P, kappa, l) {
 export const rowToAxis = (P, kappa) => { const u = kappa * P[0]; return u === 0 ? P[0] : P[0] * Math.asin(u) / u; };
 
 /**
+ * Krümmung der Zeilen vor dem Wandpunkt q, an dem der Deckel zu steigen beginnt: κ(s) = a·s + b·s², 0 am Throat (s = 0), in q Wert und Ableitung
+ * wie bei den Kreisen um den Fokus dahinter (κ = 1/ρ, dκ/ds = −(W − F)·D/(|D|·ρ³)).
+ * @param W  Wandpunkt q [x, z];  D  Tangente dort;  sq  Bogenlänge dort
+ */
+function rowBlend(W, D, sq, zF) {
+  const rho = Math.hypot(W[0], W[1] - zF), dk = -(W[0] * D[0] + (W[1] - zF) * D[1]) / (Math.hypot(...D) * rho ** 3);
+  return { ka: 2 / (rho * sq) - dk, kb: (dk * sq - 1 / rho) / sq ** 2 };
+}
+
+/**
  * Formelteil (ohne OpenCascade): Wand, Zeilen, Radius, Abschnitte und Streifen F(w, v) je Abschnitt. Prüft, was er annimmt.
  * @param d  brepInput(exportDesign(…)): Radialhorn mit Rechteckquerschnitt, morph.r > 0
  */
@@ -105,9 +116,16 @@ export function morphPlan(d, opts = {}) {
   pieces.push({ name: "gerade", P: u => [T0[0] + len * u * dir[0], T0[1] + len * u * dir[1]], D: () => [len * dir[0], len * dir[1]], sOf: u => sSeam + (sMouth - sSeam) * u, rho: u => rhoS + len * u });
   const kStraight = pieces.length - 1;
 
-  // ── Zeilen: Krümmung über s; im Eingang a·s + b·s², an der Naht 1/ρs mit Ableitung −1/ρs² ──
-  const kb = -(1 / rhoS ** 2 + 1 / (rhoS * sSeam)) / sSeam, ka = 2 / (rhoS * sSeam) + 1 / rhoS ** 2;
-  const kappaOf = (k, u) => k === kStraight ? 1 / pieces[k].rho(u) : (sv => ka * sv + kb * sv * sv)(pieces[k].sOf(u));
+  // ── Zeilen: ab dem Wandpunkt q, an dem der Deckel zu steigen beginnt, seine Höhenlinien (Kreise um den Fokus); davor Krümmung a·s + b·s² mit
+  // gleichem Wert und gleicher Ableitung in q (rowBlend). q ist die Naht, mit Verrundung im Seitenriss die Stelle w = zT1 davor im Eingang ──
+  const focal = P => 1 / Math.hypot(P[0], P[1] - zF);
+  const wallCut = (k, w) => { const g = u => wOf(...pieces[k].P(u)) - w; return g(0) < 0 && g(1) > 0 ? bisect(g, 0, 1, `Wandpunkt bei w ${w}`) : null; };
+  let rise = { k: kStraight, u: 0 };
+  if (d.fillet) for (let k = 0; k < kStraight; k++) { const u = wallCut(k, flatEnd); if (u !== null) { rise = { k, u }; break; } }
+  const W = pieces[rise.k].P(rise.u), sRise = pieces[rise.k].sOf(rise.u);
+  if (!sharp && !(W[1] > zF)) throw new Error("Morph: Deckel steigt schon hinter dem Fokus (nicht abgedeckt)");
+  const { ka, kb } = rowBlend(W, pieces[rise.k].D(rise.u), sRise, zF);
+  const kappaOf = (k, u) => k > rise.k || k === rise.k && u >= rise.u ? focal(pieces[k].P(u)) : (sv => ka * sv + kb * sv * sv)(pieces[k].sOf(u));
 
   /** Zeile am Wandpunkt (Stück k, Parameter u): P, κ, r, H, Länge bis zur Achse. */
   const cache = new Map();
@@ -134,7 +152,7 @@ export function morphPlan(d, opts = {}) {
     if (p.sOf(0) < L && L < p.sOf(1)) cuts.push(bisect(u => p.sOf(u) - L, 0, 1, "Ende des Übergangs"));
     if (k === kStraight) {
       for (const w of [flatEnd, ...(d.fillet ? [d.fillet.zT1, d.fillet.zT2] : [])]) { const u = (w - zF - rhoS) / len; if (u > 1e-12 && u < 1 - 1e-12) cuts.push(u); }
-    }
+    } else if (d.fillet) cuts.push(...[d.fillet.zT1, d.fillet.zT2].map(w => wallCut(k, w)).filter(u => u !== null));
     const cs = [...new Set(cuts)].sort((x, y) => x - y);
     for (let i = 0; i + 1 < cs.length; i++) sections.push({ k, u0: cs[i], u1: cs[i + 1] });
   });
@@ -142,20 +160,17 @@ export function morphPlan(d, opts = {}) {
   const rounded = sc => gk(sc, 0.5).r > 0;
   const anyRounded = sections.some(rounded);
 
-  // ── Annahmen prüfen: Deckel im Eingang eben, Radius in Breite und Höhe ──
+  // ── Annahmen prüfen: Deckel entlang der Zeile gleich hoch, Radius in Breite und Höhe ──
   for (const sc of sections) for (let i = 0; i <= 40; i++) {
     const rw = gk(sc, i / 40);
     if (rw.lAx < rw.r - 1e-12) throw new Error(`Morph: Eckradius ${rw.r.toFixed(3)} größer als die halbe Breite (${rw.lAx.toFixed(3)} entlang der Zeile)`);
     if (rw.H < rw.r - 1e-12) throw new Error(`Morph: Eckradius ${rw.r.toFixed(3)} größer als die halbe Höhe ${rw.H.toFixed(3)}`);
-    // mit Rundung der ganze Eingang: der Deckel steigt sonst hinter dem Übergang über den Knick des Seitenprofils, die Abschnitte sind dort
-    // nicht geteilt (gemessen 2026-12-15, Verrundung im Seitenriss: Deckel 1,3·10⁻³ mm neben der Formel). Scharf (r = 0) wird über morphPlan
-    // nichts exportiert; die genähte Schale (shellPlan) teilt selbst an den Höhenlinien. Geprüft wird die Höhe des Deckels gegen die
-    // Baugenauigkeit, nicht die Lage: das Ende des Übergangsbogens liegt um den Rest des Lösers (2·10⁻⁹ … 1,3·10⁻⁸ mm bei Klothoide 60 … 300)
-    // hinter flareStart, der Deckel dort 3·10⁻⁹ mm höher (gemessen 2026-12-23; bis dahin fielen diese Entwürfe auf das Netz zurück).
+    // mit Rundung: der Deckel ist entlang der ganzen Zeile gleich hoch (vor q eben, dahinter ist die Zeile eine Höhenlinie), sonst schlösse die
+    // Rundung an q nicht waagerecht an. Geprüft wird die Höhe gegen die Baugenauigkeit, nicht die Lage: das Ende des Übergangsbogens liegt um den
+    // Rest des Lösers (2·10⁻⁹ … 1,3·10⁻⁸ mm bei Klothoide 60 … 300) hinter flareStart, der Deckel dort 3·10⁻⁹ mm höher (gemessen 2026-12-23)
     if (sc.k !== kStraight && anyRounded) for (let j = 0; j <= 20; j++) {
-      const [x, z] = rowPoint(rw.P, rw.kappa, rw.lAx * j / 20);
-      const up = wOf(x, z) > flatEnd ? hp(wOf(x, z)) - d.rt : 0;
-      if (up > EPS_FORM) throw new Error(`Morph: Deckel im Eingang nicht eben (${up.toExponential(1)} mm über dem flachen Teil)`);
+      const [x, z] = rowPoint(rw.P, rw.kappa, rw.lAx * j / 20), off = Math.abs(deck(wOf(x, z)) - rw.H);
+      if (off > EPS_FORM) throw new Error(`Morph: Deckel entlang der Zeile nicht gleich hoch (${off.toExponential(1)} mm)`);
     }
   }
 
@@ -186,8 +201,7 @@ export function morphPlan(d, opts = {}) {
  * @returns {{ rOf(s), turn(X, W, s, v) }}
  */
 export function morphTurn(p, morph, q) {
-  const { zF, L } = p, rho = Math.hypot(q.W[0], q.W[1] - zF), n = Math.hypot(...q.D);
-  const k1 = 1 / rho, dk = -(q.W[0] * q.D[0] + (q.W[1] - zF) * q.D[1]) / (n * rho ** 3), kb = (dk * q.s - k1) / q.s ** 2, ka = 2 * k1 / q.s - dk;
+  const { zF, L } = p, { ka, kb } = rowBlend(q.W, q.D, q.s, zF);
   if (!(q.W[1] > zF)) throw new Error("Morph: Schale: Außendeckel steigt schon hinter dem Fokus (nicht abgedeckt)");
   // Übergang bis zum Mund: über die Mundkante hinaus (Stirn, kanten.js) gerade verlängert, sonst knickte der Radius dort in der Fläche
   const full = morph.length >= morph.max, rOf = sv => full && sv > L ? morph.r * (1 - sv / L) : cornerRadius(sv, morph);

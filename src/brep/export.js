@@ -49,8 +49,8 @@ export function brepUncovered(d) {
 
 /**
  * Runder Throat aus den Formeln (morph.js): Radialhorn, nur der Übergang am Throat – Luftvolumen, Schale scharf (shellPlan) und mit gerundeten
- * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
- * Eingang nicht eben, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
+ * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel
+ * steigt schon hinter dem Fokus, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
   if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
