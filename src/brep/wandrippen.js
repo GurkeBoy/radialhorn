@@ -457,7 +457,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   // Knick flareStart (ohne Verrundung) die Gerade des Throats bis zum Schnitt mit dem Versatz der Aufweitung; oben an der Begrenzung
   // hMouth/2 + t (nach außen gewölbte Ecke C) der Kreisbogen vom Radius H um C, dann eben. Höhenkörper wie die Schale (radial.js). ──
   function layerChain(T, withCap) {
-    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap, bend } = G, Tb = T - tW, soft = !!bend && bend.R > Tb + 1, softFrom = soft ? Math.min(deckStart(d) ?? bend.wq, bend.wq) : 0;
+    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap, bend } = G, Tb = T - tW, soft = !!bend && bend.R > Tb + 1, softFrom = soft ? Math.min(deckStart(d)?.w ?? bend.wq, bend.wq) : 0;
     const ang = z => { const m = dhp(z), l = Math.hypot(1, m); return [m / l, 1 / l]; };   // [sin α, cos α]
     const off = z => { const [sn, cs] = ang(z); return [hp(z) + T * cs, z - T * sn]; };
     const offD = z => { const e = 1e-4, a = off(z - e), b = off(z + e); return [(b[0] - a[0]) / (2 * e), (b[1] - a[1]) / (2 * e)]; };

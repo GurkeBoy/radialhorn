@@ -202,7 +202,7 @@ export function buildRadial(kit, d, opts = {}) {
     const Lb = z1 - kx.zq;
     const off = z => { const q = kx.side.par(z); return [q.h + t * q.n, z - t * q.m * q.n]; }, n1 = 1 / len, end = [h1 + t * n1, z1 - t * slope * n1];
     // ein Zug: ebenes Stück ab w0 (deckStart, schalennaht.js), Übergang, Aufweitung – die Fläche darüber ist dort nicht geteilt; u nach Länge in z
-    const w0 = Math.min(opts.deckStart ?? kx.wq, kx.wq), ua = kx.wq - w0, ub = ua + kx.wb - kx.wq, uc = ub + Lb;
+    const w0 = Math.min(opts.deckStart?.w ?? kx.wq, kx.wq), ua = kx.wq - w0, ub = ua + kx.wb - kx.wq, uc = ub + Lb;
     const form = {
       P: u => u <= ua ? [kx.P, w0 + u] : u < ub ? [kx.at(w0 + u)[0], w0 + u] : u >= uc ? end : off(kx.zq + u - ub),
       D: u => { if (u <= ua) return [0, 1]; if (u < ub) return [kx.at(w0 + u)[1], 1]; const m = kx.side.par(kx.zq + u - ub).m; return [m, 1]; },

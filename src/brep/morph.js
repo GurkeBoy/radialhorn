@@ -30,7 +30,7 @@
  */
 import { outerCrease, cornerStays } from "./kehle.js";
 import { hasTraktrix, flareStart, cornerRadius, makeProfile } from "../horn-math.js";
-import { entrancePieces, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
+import { entrancePieces, wallFold, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
 import { sideProfile, buildRadial, filletClothoidForm } from "./radial.js";
 import { createSurfaces } from "./flaeche.js";
 import { vanePlanFaces } from "./lamellen.js";
@@ -224,12 +224,12 @@ export function morphInner(p, k, u, v) {
 
 /**
  * Flächennormale der Außenrundung nach außen aus at(k, u, v) (Differenzen); wirft, wo sie sich faltet (die Normale zeigt dann nicht mehr in den
- * Quadranten zwischen Seiten- und Deckelnormale).
+ * Quadranten zwischen Seiten- und Deckelnormale). at.wall(k, u): Richtung der Wand dort, wenn der Parameter außen anders läuft als innen (Innenkante).
  */
 export function outerNormal(p, at, k, u, v) {
   const h = 1e-5, a = at(k, u + h, v), b = at(k, u - h, v), v1 = Math.min(1, v + h), v0 = Math.max(0, v - h), c = at(k, u, v1), d = at(k, u, v0);
   const A = a.map((x, m) => x - b[m]), C = c.map((x, m) => x - d[m]), n = [A[1] * C[2] - A[2] * C[1], A[2] * C[0] - A[0] * C[2], A[0] * C[1] - A[1] * C[0]], l = Math.hypot(...n);
-  const D = p.pieces[k].D(u), dl = Math.hypot(...D), th = v * Math.PI / 2, m = [Math.cos(th) * D[1] / dl, Math.sin(th), -Math.cos(th) * D[0] / dl];
+  const D = at.wall ? at.wall(k, u) : p.pieces[k].D(u), dl = Math.hypot(...D), th = v * Math.PI / 2, m = [Math.cos(th) * D[1] / dl, Math.sin(th), -Math.cos(th) * D[0] / dl];
   const N = n.map(x => -x / l);
   if (!(N[0] * m[0] + N[1] * m[1] + N[2] * m[2] > 0.5)) throw new Error("Morph: Schale: Rundung außen faltet sich");
   return N;
@@ -363,16 +363,22 @@ export function shellPlan(d, opts = {}) {
   const innerW = [flatEnd, ...(fc ? [zKn] : []), ...(fillet ? [fillet.zT2] : []), z1];
   // Der steigende Deckel ist mit dem Übergang der Kehle eine Fläche; sie darf schon davor auf dem ebenen Stück beginnen (deckStart, schalennaht.js): ihr Rand liegt dann
   // abseits der Querrippen statt an dessen Beginn
-  const wDeck = crease && opts.deckStart < wFlatOut ? opts.deckStart : wFlatOut;
-  const outerW = [...(wDeck < wFlatOut ? [wDeck] : []), wFlatOut, ...(crease ? [crease.wb] : []), ...(fc ? [zKn - t * Math.sin(fc.thetaKnick)] : []), ...(fillet ? [fillet.zT2 - t * sinEnd] : []), nImg(z1, slope1), wCap].filter(w => w >= wDeck && w <= wCap);
+  const outerW = [wFlatOut, ...(crease ? [crease.wb] : []), ...(fc ? [zKn - t * Math.sin(fc.thetaKnick)] : []), ...(fillet ? [fillet.zT2 - t * sinEnd] : []), nImg(z1, slope1), wCap].filter(w => w >= wFlatOut && w <= wCap);
 
-  const smooth = crease ? [wDeck, crease.wq, crease.wb] : [];
+  const smooth = crease ? [crease.wq, crease.wb] : [];
 
   // ── Wand und Parallele über τ = Stück + u; Punkt bei der Höhenkoordinate w (w wächst entlang beider, geprüft – ρ allein nicht: am
   // Throat läuft die Wand auf den Fokus zu) ──
   const at = tau => { const k = Math.min(K - 1, Math.max(0, Math.floor(tau))); return [k, tau - k]; };
   const wallAt = tau => { const [k, u] = at(tau); return pieces[k].P(u); };
-  const offAt = tau => { const [k, u] = at(tau), P = pieces[k].P(u), D = pieces[k].D(u), n = Math.hypot(D[0], D[1]); return [P[0] + t * D[1] / n, P[1] - t * D[0] / n]; };
+  // Wand dicker als der Krümmungsradius am Ende der Traktrix (wallFold): die Parallele ohne ihre Schlaufe. Ihr Parameter σ läuft wie τ, übersprungen ist
+  // das Stück zwischen den beiden Fußpunkten τa und τb der Innenkante; sie liegt bei σ = K − 1
+  const fold = p.sharp ? null : wallFold(pieces.slice(0, -1), p.dir, t);
+  if (fold && d.wallRibs) throw new Error("Schale genäht: Wandrippen an einer Außenwand mit Innenkante nicht abgedeckt");
+  if (fold && !(fold.foot < p.len)) throw new Error("Schale genäht: Innenkante der Außenwand liegt hinter dem Mund (nicht abgedeckt)");
+  const tauA = fold ? K - 2 + fold.ua : K - 1, tauB = fold ? K - 1 + fold.foot / p.len : K - 1;
+  const footOf = sg => !fold || sg <= K - 2 ? sg : sg < K - 1 ? K - 2 + (sg - K + 2) * fold.ua : tauB + (sg - K + 1) * (K - tauB);
+  const offAt = sg => { const [k, u] = at(footOf(sg)), P = pieces[k].P(u), D = pieces[k].D(u), n = Math.hypot(D[0], D[1]); return [P[0] + t * D[1] / n, P[1] - t * D[0] / n]; };
   // Richtung der Wand (Innenwand und Parallele haben dieselbe Tangente), aus der Ableitung der Formel
   const tanAt = tau => { const [k, u] = at(tau), D = pieces[k].D(u), n = Math.hypot(D[0], D[1]); return [D[0] / n, D[1] / n]; };
   // Krümmung der Innenwand in Richtung der Außennormalen N = (D₁, −D₀)/|D| (> 0: Mittelpunkt außen, von außen gesehen hohl), aus der zweiten
@@ -381,31 +387,37 @@ export function shellPlan(d, opts = {}) {
   const curvAt = (tau, kk) => { const [k0] = at(tau), k = kk ?? k0, u = tau - k, pc = pieces[k]; if (!pc.D2) return 0; const D = pc.D(u), D2 = pc.D2(u), n = Math.hypot(D[0], D[1]); return (D2[0] * D[1] - D2[1] * D[0]) / (n * n * n); };
   const rhoOf = X => Math.hypot(X[0], X[1] - zF);
   const tauQ0 = bisect(tau => offAt(tau)[1], 0, K, "Parallele bei z = 0");
-  const wAt = X => p.wOf(X[0], X[1]);
-  for (const [f, a] of [[wallAt, 0], [offAt, tauQ0]]) for (let i = 0; i < 400; i++) {
+  // Höhenkoordinate außen am runden Throat: überall der Abstand vom Fokus, auch wo die dicke Wand hinter ihn reicht (dort liegt nur Wand, keine Luft).
+  // Mit z + |x| knickten die Höhenlinien in der Ebene des Fokus, und die Rundung dreht um den Fokus. Vor dem Fokus sind beide Regeln gleich. Der
+  // Abstand wächst ab dem Punkt tauN der Parallele, der dem Fokus am nächsten liegt; davor ist der Deckel eben
+  const away = tau => { const X = offAt(tau), D = tanAt(footOf(tau)); return X[0] * D[0] + (X[1] - zF) * D[1]; };
+  const tauN = p.sharp || away(tauQ0) >= 0 ? tauQ0 : bisect(away, tauQ0, K, "Außenwand am nächsten am Fokus");
+  const wIn = X => p.wOf(X[0], X[1]), wOut = p.sharp ? wIn : X => zF + rhoOf(X), wBy = f => f === offAt ? wOut : wIn;
+  for (const [f, a] of [[wallAt, 0], [offAt, tauN]]) for (let i = 0; i < 400; i++) {
     const ta = a + (K - a) * i / 400, tb = a + (K - a) * (i + 1) / 400;
-    if (!(wAt(f(tb)) > wAt(f(ta)))) throw new Error("Schale genäht: Höhenkoordinate wächst nicht entlang der Wand");
+    if (!(wBy(f)(f(tb)) > wBy(f)(f(ta)))) throw new Error("Schale genäht: Höhenkoordinate wächst nicht entlang der Wand");
   }
   // am Mund (w = zApex) endet die Wand genau dort: der Endpunkt gilt ohne Suche (Rundung des Abstands)
-  const tauAt = (f, a, rho) => { const g = tau => wAt(f(tau)) - (zF + rho); return Math.abs(g(K)) <= 1e-9 * (1 + rho) ? K : bisect(g, a, K, `Punkt bei ρ ${rho}`); };
+  const tauAt = (f, a, rho) => { const wAt = wBy(f), g = tau => wAt(f(tau)) - (zF + rho); return Math.abs(g(K)) <= 1e-9 * (1 + rho) ? K : bisect(g, a, K, `Punkt bei ρ ${rho}`); };
 
   // Abschnitte in ρ: Höhenlinien und Stückgrenzen (Wand: ρ der Stückenden; Parallele: deren Bild)
   const cutsOf = (ws, f, a) => {
-    const rs = ws.map(w => w - zF), r0 = rs[0], r1 = rs.at(-1);
+    const wAt = wBy(f), rs = ws.map(w => w - zF), r0 = rs[0], r1 = rs.at(-1);
     for (let k = 1; k < K; k++) { const r = wAt(f(k)) - zF; if (r > r0 + 1e-9 && r < r1 - 1e-9) rs.push(r); }
     // wo die Wand die Höhe des Fokus kreuzt, ändert die Höhenlinie ihre Form (dahinter Bogen + Strecke)
-    if (f(a)[1] < zF) { const r = f(bisect(tau => f(tau)[1] - zF, a, K, "Wand auf Höhe des Fokus"))[0]; if (r > r0 + 1e-9 && r < r1 - 1e-9) rs.push(r); }
+    if (wAt === wIn && f(a)[1] < zF) { const r = f(bisect(tau => f(tau)[1] - zF, a, K, "Wand auf Höhe des Fokus"))[0]; if (r > r0 + 1e-9 && r < r1 - 1e-9) rs.push(r); }
     const us = [...new Set(rs)].sort((x, y) => x - y);
     if (wAt(f(a)) - zF > r0) throw new Error("Schale genäht: steigender Deckel beginnt vor dem Throat");
     return us.slice(0, -1).map((r, i) => [r, us[i + 1]]);
   };
-  const inSecs = cutsOf(innerW, wallAt, 0), outSecs = cutsOf(outerW, offAt, tauQ0);
+  const inSecs = cutsOf(innerW, wallAt, 0), outSecs = cutsOf(outerW, offAt, tauN);
   // Höhenlinie ρ: vor dem Fokus der Bogen von der Achse (φ = 0) bis zum Punkt X der Wand bzw. Parallele; liegt X hinter dem Fokus, der Bogen bis
   // φ = 90° und von dort die Strecke z + |x| = zFocus + ρ bis X (Knick der Höhenregel in der Ebene z = zFocus: Flächengrenze)
   const isBehind = (rho, f, a) => f(tauAt(f, a, rho))[1] < zF - 1e-9;
   const arcPt = (rho, X, v) => { const phi = v * (X[1] < zF ? Math.PI / 2 : Math.atan2(X[0], X[1] - zF)); return [rho * Math.sin(phi), zF + rho * Math.cos(phi)]; };
-  if (!p.sharp) for (const [secs, f, a] of [[inSecs, wallAt, 0], [outSecs.filter(([r0]) => r0 >= wFlatOut - zF - 1e-9), offAt, tauQ0]]) for (const [r0] of secs) {
-    const X = f(tauAt(f, a, r0));
+  if (!p.sharp && d.wallRibs && offAt(tauAt(offAt, tauN, wFlatOut - zF))[1] < zF - 1e-9) throw new Error("Schale genäht: Wandrippen, wo die Außenwand schon hinter dem Fokus steigt, nicht abgedeckt");
+  if (!p.sharp) for (const [r0] of inSecs) {
+    const X = wallAt(tauAt(wallAt, 0, r0));
     if (X[1] < zF - 1e-9) throw new Error(`Schale genäht: Höhenlinie ρ ${r0.toFixed(3)} reicht hinter den Fokus (mit rundem Throat nicht abgedeckt)`);
   }
   const behindOf = (secs, f, a) => secs.map(([r0]) => isBehind(r0, f, a));
@@ -434,21 +446,28 @@ export function shellPlan(d, opts = {}) {
     const sAt = tau => { const [k, u] = at(tau); return pieces[k].sOf(u); }, tauL = p.L >= sAt(K) ? K : bisect(tau => sAt(tau) - p.L, 0, K, "Ende des Übergangs");
     // Beginn und Ende des steigenden Deckels als Stelle der Wand; außen dahinter die Begrenzung (eben)
     const snap = tau => Math.abs(tau - Math.round(tau)) <= 1e-9 ? Math.round(tau) : tau;
-    const inFlat = snap(tauAt(wallAt, 0, inSecs[0][0])), outFlat = snap(tauAt(offAt, tauQ0, outSecs[0][0])), outCap = tauAt(offAt, tauQ0, wCap - zF);
+    const inFlat = snap(tauAt(wallAt, 0, inSecs[0][0])), riseOut = snap(tauAt(offAt, tauN, outSecs[0][0])), early = crease && opts.deckStart?.tau < riseOut, outFlat = early ? opts.deckStart.tau : riseOut, outCap = tauAt(offAt, tauN, wCap - zF);
     // Stelle der Innenwand, deren Radius und Mittelpunkt außen gelten. Bei gleichem τ knickte die Rundung außen am Ende der Traktrix (bis 17°,
     // Wand 20 mm; 2026-12-28): die Parallele ist dort um t·Δα kürzer oder länger als die Wand, ds/dS springt mit deren Krümmung. Deshalb s über der
     // Bogenlänge S der Parallele als ein Hermite-Stück vom Throat bis zur Geraden, dort mit Steigung 1 (dahinter sind beide Längen gleich).
     // dα/ds am Throat aus der Formel der Wand (für die Steigung ds/dS dort)
     const curvIn = tau => { const h = 1e-6; return (angle(tau + h) - angle(tau)) / (sAt(tau + h) - sAt(tau)); };
-    const angle = tau => { const D = tanAt(tau); return Math.atan2(D[0], D[1]); }, SAt = tau => sAt(tau) - t * (angle(tau) - angle(0));
-    const s1 = sAt(K - 1), S1 = SAt(K - 1), m0 = 1 / (1 - t * curvIn(0)), even = opts.even !== false && tauL > K - 1;
-    const innerAt = remember(tau => { const x = SAt(tau) / S1, y = x * x * (3 - 2 * x) * s1 + S1 * (x * (1 - x) ** 2 * m0 - x * x * (1 - x)); return y <= 0 ? 0 : y >= s1 ? K - 1 : bisect(q => sAt(q) - y, 0, K - 1, "Stelle der Innenwand zur Außenrundung"); });   // an den Enden rundet y
-    const innerTau = tau => !even || tau >= K - 1 || tau <= 0 ? tau : innerAt(tau);
+    const angle = tau => { const D = tanAt(tau); return Math.atan2(D[0], D[1]); }, SRaw = tau => sAt(tau) - t * (angle(tau) - angle(0));
+    // mit Innenkante: Bogenlänge ohne die Schlaufe, hinter der Kante wieder gleich lang wie innen
+    const SAt = sg => !fold || sg < K - 1 ? SRaw(footOf(sg)) : SRaw(tauA) + sAt(footOf(sg)) - sAt(tauB);
+    // Mit Innenkante läuft s bis zu ihr auf den Fußpunkt τb der Geraden: Radius und Mittelpunkt der Rundung sind an der Kante dieselben, sie läuft
+    // als Linie durch die Rundung
+    const s1 = sAt(tauB), S1 = SAt(K - 1), m0 = 1 / (1 - t * curvIn(0)), even = !!fold || opts.even !== false && tauL > K - 1;
+    if (fold && !(Math.max(1, m0) <= 3 * s1 / S1)) throw new Error("Morph: Schale: Stelle der Innenwand wächst nicht bis zur Innenkante (nicht abgedeckt)");
+    const innerAt = remember(tau => { const x = SAt(tau) / S1, y = x * x * (3 - 2 * x) * s1 + S1 * (x * (1 - x) ** 2 * m0 - x * x * (1 - x)); return y <= 0 ? 0 : y >= s1 ? tauB : bisect(q => sAt(q) - y, 0, tauB, "Stelle der Innenwand zur Außenrundung"); });   // an den Enden rundet y
+    const innerTau = tau => tau >= K - 1 ? footOf(tau) : !even || tau <= 0 ? tau : innerAt(tau);
+    // Ende des Übergangs auf der Außenwand
+    const endOut = !fold ? tauL : tauL >= tauB ? K - 1 + (tauL - tauB) / (K - tauB) : bisect(sg => innerTau(sg) - tauL, 0, K - 1, "Ende des Übergangs außen");
     // die Drehung der Rundung beginnt am steigenden Stück selbst, gleich wo die Fläche des Deckels beginnt
-    const qi = innerTau(snap(tauAt(offAt, tauQ0, wFlatOut - zF))), [kq, uq] = at(qi), T = morphTurn(p, d.morph, { s: sAt(qi), W: wallAt(qi), D: pieces[kq].D(uq) });
-    const cutsAt = (a, ws, f, a0) => [...new Set([a, ...Array.from({ length: K - 1 }, (_, k) => k + 1), tauL, ...ws.map(w => snap(tauAt(f, a0, w - zF))), K])].sort((x, y) => x - y).filter((x, i, arr) => i === 0 || x - arr[i - 1] > 1e-9);
+    const qi = innerTau(snap(tauAt(offAt, tauN, wFlatOut - zF))), [kq, uq] = at(qi), T = morphTurn(p, d.morph, { s: sAt(qi), W: wallAt(qi), D: pieces[kq].D(uq) });
+    const cutsAt = (a, ws, f, a0, tl, more = []) => [...new Set([a, ...Array.from({ length: K - 1 }, (_, k) => k + 1), tl, ...more, ...ws.map(w => snap(tauAt(f, a0, w - zF))), K])].sort((x, y) => x - y).filter((x, i, arr) => i === 0 || x - arr[i - 1] > 1e-9);
     // Höhe außen je Bereich: an den Grenzen stimmen flach, steigend und begrenzt überein
-    const hAt = (tau, part) => part === "flach" ? rt + t : part === "begrenzt" ? cap : hOut(wAt(offAt(tau)));
+    const hAt = (tau, part) => part === "flach" ? rt + t : part === "begrenzt" ? cap : hOut(wOut(offAt(tau)));
     const outAt = (tau, v, part) => { const X = offAt(tau), q = innerTau(tau); return T.turn([X[0], hAt(tau, part), X[1]], wallAt(q), sAt(q), v); };
     const inAt = (tau, v) => { const [k, u] = at(tau); return morphInner(p, k, u, v); };
     // außen beginnt jede Linie θ in z = 0 (die Parallele schneidet die Throat-Ebene erst hinter dem Wandanfang)
@@ -456,8 +475,8 @@ export function shellPlan(d, opts = {}) {
     // join: { end, ratio }: bis τ = end sind Seite und Rundung je Abschnitt eine Fläche (joinV); w läuft dort nach der Bogenlänge der Parallele (am
     // Ende der Traktrix ohne Sprung, die Stückgrenze teilt nicht), v der Seite so, dass die Ableitung am Rand der Rundung auf deren passt
     // Im ersten Abschnitt beginnt jede Linie v woanders (first): w läuft so, dass die Geschwindigkeit am Ende trotzdem für alle v gleich ist (joinU)
-    const roundSide = (cuts, partOf, F, first, join = null) => {
-      const secs = cuts.slice(0, -1).map((a, i) => ({ a, b: cuts[i + 1], part: partOf((a + cuts[i + 1]) / 2), rounded: a < tauL - 1e-9, joined: !!join && a < join.end - 1e-9 }));
+    const roundSide = (cuts, partOf, F, first, tl, join = null) => {
+      const secs = cuts.slice(0, -1).map((a, i) => ({ a, b: cuts[i + 1], part: partOf((a + cuts[i + 1]) / 2), rounded: a < tl - 1e-9, joined: !!join && a < join.end - 1e-9 }));
       const U = (sc, i, w, v) => {
         const a = i === 0 && first ? first(v, sc.b) : sc.a;
         if (!sc.joined || w === 0 || w === 1) return w === 1 ? sc.b : a + (sc.b - a) * w;
@@ -472,7 +491,7 @@ export function shellPlan(d, opts = {}) {
           secs.map((sc, i) => (w, v) => { const q = F(U(sc, i, w, 0), 0, sc.part); return [q[0], v * q[1], q[2]]; }),   // Seite
           secs.map((sc, i) => (w, v) => F(U(sc, i, w, v), v, sc.part)),                                                  // Rundung
           // Deckel von der Achse zur Rundung: Bogen um den Fokus (Höhenlinie); in den ebenen Bereichen Platzhalter (eine Ebene, buildRadialSewnShell)
-          secs.map((sc, i) => (w, v) => { const q = F(U(sc, i, w, 1), 1, sc.part); if (sc.part !== "steigend") return [q[0] - v, q[1], q[2]]; const [x, z] = arcPt(Math.hypot(q[0], q[2] - zF), [q[0], q[2]], v); return [x, q[1], z]; }),
+          secs.map((sc, i) => (w, v) => { const q = F(U(sc, i, w, 1), 1, sc.part); if (sc.part !== "steigend") return [q[0] - v, q[1], q[2]]; const rho = Math.hypot(q[0], q[2] - zF), phi = v * Math.atan2(q[0], q[2] - zF); return [rho * Math.sin(phi), q[1], zF + rho * Math.cos(phi)]; }),
         ],
       };
     };
@@ -516,11 +535,11 @@ export function shellPlan(d, opts = {}) {
       return [along(side), along(round), along(deck, i => i > 0 && secs[i].part === "steigend" && secs[i - 1].part === "steigend")];
     };
     const mid = (a, b) => tau => tau < a ? "flach" : tau > b ? "begrenzt" : "steigend";
-    inner = { h: rt, round: roundSide(cutsAt(0, innerW, wallAt, 0), mid(inFlat, K), inAt, null) };
+    inner = { h: rt, round: roundSide(cutsAt(0, innerW, wallAt, 0, tauL), mid(inFlat, K), inAt, null, tauL) };
     const partOut = mid(outFlat, outCap);
-    const outCuts = cutsAt(0, outerW, offAt, tauQ0);
+    const outCuts = cutsAt(0, outerW, offAt, tauN, endOut, early ? [outFlat] : []);
     let join = null;
-    if (even && opts.join !== false && !cornerStays(d)) {
+    if (even && !fold && opts.join !== false && !cornerStays(d)) {
       const end = opts.joinEnd ?? tauAtS((S1 + SAt(tauL)) / 2);
       // Steigung der Seite am Rand der Rundung höchstens ihre Höhe: dann wächst die Höhe über v überall
       let ratio = Infinity;
@@ -528,11 +547,11 @@ export function shellPlan(d, opts = {}) {
       join = { end, ratio };
     }
     const own = join ? [...outCuts.filter(x => !(Number.isInteger(x) && x > 0 && x < join.end)), join.end].sort((x, y) => x - y) : outCuts;
-    outer = { h: rt + t, round: roundSide(own, partOut, outAt, start, join) };
+    outer = { h: rt + t, round: roundSide(own, partOut, outAt, start, endOut, join) };
     if (!(outer.round.secs[0].b > tauQ0)) throw new Error("Morph: Schale: erster Abschnitt endet vor der Throat-Ebene");
     // Grenzen für die Rippen: die Enden der ausgerundeten Kehle zählen nicht, dort ist die Wand glatt
-    const bounds = cutsAt(0, outerW.filter(w => !smooth.includes(w)), offAt, tauQ0);
-    mo = { p, tauL, sections: bounds.slice(0, -1).map((a, i) => ({ a, b: bounds[i + 1] })).filter(sc => sc.a < tauL - 1e-9).map(({ a, b }) => { const k = Math.min(K - 1, Math.floor((a + b) / 2)); return { k, u0: a - k, u1: b - k }; }), at: (k, u, v) => outAt(k + u, v, partOut(k + u)) };
+    const bounds = cutsAt(0, outerW.filter(w => !smooth.includes(w)), offAt, tauN, endOut);
+    mo = { p, tauL: endOut, sections: bounds.slice(0, -1).map((a, i) => ({ a, b: bounds[i + 1] })).filter(sc => sc.a < endOut - 1e-9).map(({ a, b }) => { const k = Math.min(K - 1, Math.floor((a + b) / 2)); return { k, u0: a - k, u1: b - k }; }), at: Object.assign((k, u, v) => outAt(k + u, v, partOut(k + u)), fold && { wall: (k, u) => tanAt(footOf(k + u)) }) };
     // Annahmen: keine Faltung, der Deckelrand bleibt auf seiner Seite der Mittelebene
     for (const sc of mo.sections) for (let i = 1; i < 20; i++) for (let j = 0; j <= 8; j++) {
       const u = sc.u0 + (sc.u1 - sc.u0) * i / 20, q = mo.at(sc.k, u, j / 8);
@@ -545,10 +564,10 @@ export function shellPlan(d, opts = {}) {
   // Mund: Stirn senkrecht zur Wand (rim.js „wall“) – E = M + t·n, die Parallele endet dort; der begrenzte Deckel liegt auf der geraden Parallele
   const M = pieces[kStraight].P(1), E = offAt(K), Er = mouthEdgeOuter(s, M, offAt(kStraight), t);
   if (Math.hypot(Er[0] - E[0], Er[1] - E[1]) > 1e-9) throw new Error("Schale genäht: Mundabschluss nicht senkrecht zur Wand nicht abgedeckt");
-  const rCap = wCap - zF, Ocap = offAt(tauAt(offAt, tauQ0, rCap));
+  const rCap = wCap - zF, Ocap = offAt(tauAt(offAt, tauN, rCap));
   if (rCap < rhoOf(offAt(kStraight))) throw new Error("Schale genäht: Deckelbegrenzung beginnt vor der geraden Wand (nicht abgedeckt)");
   if (Math.abs(rhoOf(M) - arcR) > 1e-9 * arcR) throw new Error("Schale genäht: Mundkante nicht auf dem Mundbogen");
-  return { crease, inner, outer, mo, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, K, wOf: p.wOf, dir: p.dir, w: { innen: innerW, aussen: outerW, knicke: outerW.filter(w => !smooth.includes(w)) } };
+  return { crease, fold, inner, outer, mo, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, tauN, K, wOf: p.wOf, wOut, dir: p.dir, w: { innen: innerW, aussen: outerW, knicke: outerW.filter(w => !smooth.includes(w)) } };
 }
 
 /**

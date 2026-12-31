@@ -67,6 +67,29 @@ export function entrancePieces(s, rt) {
 }
 
 /**
+ * Außenwand (Draufsicht) an einer Wand, die dicker ist als der Krümmungsradius am Ende der Traktrix: die Parallele läuft dort in eine Schlaufe.
+ * Außenwand ist die Hüllkurve der Kreise vom Radius t (contourRight im Netz): Parallele der Traktrix bis zum Schnitt X mit der Parallele der
+ * geraden Wand, ab dort diese; in X bleibt eine Innenkante. Der Abstand d(u) der Parallele von der Parallele der Geraden fällt ab dem Throat bis zur
+ * Spitze der Schlaufe (Krümmungsradius = t) und steigt danach bis 0 an der Naht: d = 0 liegt genau einmal davor.
+ * @param pieces  entrancePieces
+ * @param dir     Richtung der geraden Wand [sin α, cos α]
+ * @returns {{ ua, foot, X }} | null (keine Schlaufe): ua Stelle auf der Traktrix, foot Fußpunkt von X auf der geraden Wand als Abstand ab der
+ *   Naht [mm]
+ */
+export function wallFold(pieces, dir, t) {
+  const p = pieces.at(-1);
+  if (p?.name !== "traktrix") return null;
+  const radius = u => { const D = p.D(u), Q = p.D2(u), n = Math.hypot(D[0], D[1]); return n * n * n / (Q[0] * D[1] - Q[1] * D[0]); };
+  if (!(radius(1) < t)) return null;
+  const root = (g, a, b) => { for (let i = 0; i < 100; i++) { const m = (a + b) / 2; if (g(m) > 0) a = m; else b = m; } return (a + b) / 2; };
+  const T = p.P(1), off = u => { const [x, z] = p.P(u), D = p.D(u), n = Math.hypot(D[0], D[1]); return [x + t * D[1] / n, z - t * D[0] / n]; };
+  const d = u => { const [x, z] = off(u); return (x - T[0]) * dir[1] - (z - T[1]) * dir[0] - t; };
+  if (!(radius(0) > t && d(0) > 0)) throw new Error("Wandstärke: die Parallele der Traktrix liegt ganz hinter der Parallele der Geraden (nicht abgedeckt)");
+  const ua = root(d, 0, root(u => radius(u) - t, 0, 1)), X = off(ua);
+  return { ua, X, foot: (X[0] - T[0]) * dir[0] + (X[1] - T[1]) * dir[1] };
+}
+
+/**
  * Schwelle der App (innerWall), ob es eine gerade Wand gibt. Befund (Prototyp): solveHorn liefert bei Lₜ = L nicht Ls = 0, sondern
  * 1,8e-7 mm – beim Umbau von solveHorn beheben, dann hier s.Ls > 0.
  */

@@ -10,7 +10,7 @@ import { shellPlan } from "./morph.js";
 import { deckGeometry } from "./wandrippen.js";
 import { flankGeometry } from "./seitenrippen.js";
 
-/** Bereiche, die Querrippen und ihre Zylinder belegen, im Maß zF + ρ (ρ Abstand vom Fokus; vor ihm ist das die Höhenkoordinate w). */
+/** Bereiche, die Querrippen und ihre Zylinder belegen, im Maß zF + ρ (ρ Abstand vom Fokus): die Höhenkoordinate der Außenseite (shellPlan, wOut). */
 function taken(d, sp, F) {
   const w = d.wallRibs, half = w.thickness / 2, G = w.ribs.length ? deckGeometry(d) : null, out = [], wAt = (x, z) => sp.zF + Math.hypot(x, z - sp.zF);
   const rows = (P, N, r) => [-r, r].map(e => wAt(P[0] + e * N[0], P[1] + e * N[1]));
@@ -36,7 +36,8 @@ function middle(ranges, lo, hi) {
 
 const starts = new WeakMap();
 /**
- * Beginn der steigenden Deckelfläche als Höhenkoordinate w an der Außenwand; undefined: am Übergang der Kehle (keine Rippen, keine Kehle, kurze Rundung, kein Platz).
+ * Beginn der steigenden Deckelfläche: Stelle tau der Außenwand (shellPlan) und w = z + |x| bzw. Abstand vom Fokus dort, der Beginn des ebenen Stücks im
+ * Seitenprofil (radial.js, wandrippen.js). Die Stelle, nicht w: vor dem fokusnächsten Punkt der Außenwand gehören zu einem w zwei Stellen. undefined: am Übergang der Kehle (keine Rippen, keine Kehle, kurze Rundung, kein Platz).
  * Ihr Rand läuft auf dem Deckel als Bogen um den Fokus durch den Deckelrand der Rundung.
  */
 export function deckStart(d) {
@@ -52,19 +53,21 @@ function findStart(d) {
   if (!crease || !(mo.tauL > K - 1)) return undefined;
   const find = (g, a, b) => { for (let i = 0; i < 80; i++) { const m = (a + b) / 2; if (g(m) < 0) a = m; else b = m; } return (a + b) / 2; };
   const rim = tau => { const k = Math.min(K - 1, Math.floor(tau)); return mo.at(k, tau - k, 1); }, line = tau => { const q = rim(tau); return zF + Math.hypot(q[0], q[2] - zF); };
-  const hi = find(tau => sp.wOf(...sp.offAt(tau)) - crease.wq, sp.tauQ0, K);
+  const hi = find(tau => sp.wOut(sp.offAt(tau)) - crease.wq, sp.tauN, K);
   // so weit nach vorn, wie die Bögen auf dem Deckel einander nicht kreuzen und die Rundung hinter der Throat-Ebene liegt
   let lo = hi;
   for (let i = 1; i <= 200; i++) { const tau = hi - (hi - sp.tauQ0) * i / 200; if (!(line(tau) < line(lo) - 1e-6) || rim(tau)[2] < 2 || sp.offAt(tau)[1] < 2) break; lo = tau; }
   if (lo === hi) return undefined;
   const goal = middle(taken(d, sp, d.wallRibs.flank ? flankGeometry(d) : null), line(lo), line(hi));
-  return goal === undefined ? undefined : sp.wOf(...sp.offAt(find(tau => line(tau) - goal, lo, hi)));
+  if (goal === undefined) return undefined;
+  const tau = find(x => line(x) - goal, lo, hi);
+  return { tau, w: sp.wOf(...sp.offAt(tau)) };
 }
 
 /** Ende der gemeinsamen Fläche als Stelle τ der Wand; undefined: ohne Wandrippen (morph.js nimmt die Mitte). */
 export function joinEnd(d) {
   if (!d.wallRibs || !(d.morph?.r > 0) || !(d.wall > 0) || d.edgeR > 0) return undefined;
-  const sp = shellPlan(d), { K, mo } = sp, wOf = tau => sp.wOf(...sp.offAt(tau));
+  const sp = shellPlan(d), { K, mo } = sp, wOut = tau => sp.wOut(sp.offAt(tau));
   if (!(mo.tauL > K - 1)) return undefined;
   const F = d.wallRibs.flank ? flankGeometry(d) : null, kMax = mo.sections.at(-1).k, edge = tau => { const k = Math.min(kMax, Math.floor(tau)); return mo.at(k, tau - k, 0)[1]; };
   // letzte Stelle, an der eine Kante einer Längsrippe den Rand der Rundung kreuzt
@@ -74,9 +77,9 @@ export function joinEnd(d) {
     const g = tau => edge(tau) - Math.abs(L.yc(Math.max(tau, L.a)) + e);
     if ((g(at(i)) < 0) !== (g(at(i + 1)) < 0)) first = Math.max(first, at(i + 1));
   }
-  const goal = middle(taken(d, sp, F), wOf(first), wOf(mo.tauL));
+  const goal = middle(taken(d, sp, F), wOut(first), wOut(mo.tauL));
   if (goal === undefined) return undefined;
   let l = first, h = mo.tauL;
-  for (let i = 0; i < 80; i++) { const m = (l + h) / 2; if (wOf(m) < goal) l = m; else h = m; }
+  for (let i = 0; i < 80; i++) { const m = (l + h) / 2; if (wOut(m) < goal) l = m; else h = m; }
   return (l + h) / 2;
 }

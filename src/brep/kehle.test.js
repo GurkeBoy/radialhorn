@@ -24,7 +24,7 @@ const kinkAt = (mo, tau, v) => {
   const [a, b] = [sub(P, at(tau - h, v)), sub(at(tau + h, v), P)].map(D => { const n = cross(dv, D), l = Math.hypot(...n); return n.map(x => x / l); });
   return Math.asin(Math.min(1, Math.hypot(...cross(a, b)))) * 180 / Math.PI;
 };
-const tauOf = (sp, w) => { let lo = sp.tauQ0, hi = sp.K; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (sp.wOf(...sp.offAt(m)) < w) lo = m; else hi = m; } return (lo + hi) / 2; };
+const tauOf = (sp, w) => { let lo = sp.tauN, hi = sp.K; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (sp.wOut(sp.offAt(m)) < w) lo = m; else hi = m; } return (lo + hi) / 2; };
 
 describe("Kehle außen am runden Throat", () => {
   for (const wall of [5, 20]) it(`Wand ${wall}: füllt die Ecke höchstens FILL_MAX dick, trägt nirgends ab, ohne Knick und ohne Sprung der Krümmung`, () => {
@@ -87,7 +87,7 @@ const ribs = (wandstaerke, count, z, p) => design({ wandstaerke, wallRibsOn: tru
 
 describe("Beginn der steigenden Deckelfläche", () => {
   for (const [wall, z] of [[5, 30], [10, 30], [10, 42], [20, 34]]) it(`Wand ${wall}, Querrippen ab z ${z}: auf dem ebenen Stück, nicht unter einer Querrippe`, () => {
-    const d = ribs(wall, 3, z), w0 = deckStart(d), sp = shellPlan(d, { deckStart: w0, joinEnd: joinEnd(d) }), whole = shellPlan(d), kx = sp.crease, G = deckGeometry(d);
+    const d = ribs(wall, 3, z), w0 = deckStart(d).w, sp = shellPlan(d, { deckStart: deckStart(d), joinEnd: joinEnd(d) }), whole = shellPlan(d), kx = sp.crease, G = deckGeometry(d);
     expect(w0).toBeLessThan(kx.wq - 1);
     // Rand der Fläche: erste Zeile des Deckelstreifens, ein Bogen um den Fokus auf der Höhe des ebenen Deckels
     const { secs, Fs } = sp.outer.round, i = secs.findIndex(sc => sc.part === "steigend"), row = Array.from({ length: 201 }, (_, k) => Fs[2][i](0, k / 200));
