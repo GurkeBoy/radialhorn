@@ -13,10 +13,10 @@ import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
-import { hasClothoid } from "../horn-math.js";
+import { hasRounding, hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
-import { formCheck } from "./pruefung.js";
+import { checkParts, formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
@@ -42,18 +42,17 @@ export function brepUncovered(d) {
   if (d.wallRibs && !wallRibsCovered(d)) why.push("ribs");   // wandrippen.js: Deckel/Boden scharfkantig, ohne Rampen, ohne gerundete Kanten
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
-  if (d.morph?.mouth) why.push("mouthRound");
-  if (d.morph?.r > 0 && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
+  if (hasRounding(d.morph) && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
   return why;
 }
 
 /**
  * Runder Throat aus den Formeln (morph.js): Radialhorn, nur der Übergang am Throat – Luftvolumen, Schale scharf (shellPlan) und mit gerundeten
- * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel im
- * Eingang nicht eben, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
+ * Kanten (kanten.js), auch mit Throat-Flansch, Stützrippen und Lamellen; Wandrippen nach wallRibsCovered. Was die Pläne darüber hinaus nicht abdecken (ohne Traktrix, Deckel
+ * steigt schon hinter dem Fokus, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
-  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
+  if (!d.s || d.s.round || d.s.oval || d.s.ellipse) return false;
   try { if (!(d.wall > 0)) morphPlan(d); else if (d.edgeR > 0) edgePlan(d); else shellPlan(d); return true; } catch { return false; }
 }
 
@@ -94,7 +93,7 @@ export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : hasRounding(d.morph) && !(d.wall > 0) ? buildRadialMorph(kit, d) : hasRounding(d.morph) || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
@@ -132,16 +131,16 @@ export const brepInput = d => ringsOnRounding({
   s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
   // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
   hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,
-  bossExits: d.morph?.r > 0 ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
+  bossExits: hasRounding(d.morph) ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
 });
 
 /**
  * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
- * die Prüfung in einer frischen Instanz (checkStep).
+ * die Prüfung in frischen Instanzen (checkStep).
+ * @param b  fertiger Körper (buildBody), wenn er schon gebaut ist (Tests)
  * @returns {{ step, r, parts: { plain?, shell?, ribParts, holes? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
  */
-export function buildStep(kit, d, fileName) {
-  const b = buildBody(kit, d);
+export function buildStep(kit, d, fileName, b = buildBody(kit, d)) {
   step("Bau: Bericht und STEP schreiben");
   const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
@@ -154,23 +153,37 @@ export function buildStep(kit, d, fileName) {
  * Prüfung am zurückgelesenen STEP (in einer anderen Instanz als der Bau: der wasm-Speicher einer Instanz wächst nur, Bau und Prüfung der
  * gekippten Wandrippen brauchen zusammen über 4 GB, gemessen 2026-12-14): gültig, ein Körper, Volumen wie gebaut bis auf die
  * Fehlerschätzungen, Formelprüfung (formCheck) am zurückgelesenen Körper – geprüft wird die Datei, die der Nutzer bekommt.
+ * Je Abschnitt (checkParts) eine frische Instanz: jeder Schnitt der Strahlen mit dem Horn hält einige hundert MB fest, auch wenn alles freigegeben ist;
+ * am Stück endete die Prüfung bei dicker Wand mit gekippten Rippen bei 4,28 GB, der Grenze einer Instanz (gemessen 2026-12-31).
+ * @param openKit  () => Promise<kit>, je Aufruf eine neue Instanz
  * @param built  Ergebnis von buildStep
  * @returns {{ r, over }}  formCheck
  */
-export function checkStep(kit, d, built, dense = false) {
+export async function checkStep(openKit, d, built, dense = false) {
+  const all = { r: {}, over: [] };
+  for (const part of checkParts(d)) {
+    const fc = checkPart(await openKit(), d, built, dense, part);
+    Object.assign(all.r, fc.r);
+    all.over.push(...fc.over);
+    if (dense && all.over.length) break;
+  }
+  return all;
+}
+
+function checkPart(kit, d, built, dense, part) {
   step("Prüfung: STEP zurücklesen");
   const back = kit.readStep(built.step), rb = kit.report(back);
   if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
     throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);
   const read = text => text && kit.fromCad(kit.readStep(text));
   const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribParts: built.parts.ribParts.map(read), holes: built.parts.holes, ribs: built.ribs };
-  const fc = formCheck(kit, d, b, dense);
-  if (dense && fc.over.length) return fc;
+  const fc = formCheck(kit, d, b, dense, part);
+  if (part !== "schale" || (dense && fc.over.length)) return fc;
   return { ...fc, r: { ...fc.r, splitter: kit.slivers(b.body) } };
 }
 
 /**
- * @param openOC      () => Promise<OpenCascade-Instanz> (replicad-opencascadejs); mit Wandrippen zweimal aufgerufen (Bau, Prüfung)
+ * @param openOC      () => Promise<OpenCascade-Instanz> (replicad-opencascadejs); mit Wandrippen viermal aufgerufen (Bau, Abschnitte der Prüfung)
  * @param d           brepInput(exportDesign(…))
  * @param fileName    Dateiname für den STEP-Kopf
  * @param onProgress  optional ({ phase: "brep" | "check" })
@@ -183,7 +196,7 @@ export async function brepStep(openOC, d, fileName, onProgress = () => {}) {
     onProgress({ phase: "brep", done: 0, total: 0 });
     const built = buildStep(createKit(await openOC()), d, fileName);
     onProgress({ phase: "check", done: 0, total: 0 });
-    const fc = checkStep(createKit(await openOC()), d, built);
+    const fc = await checkStep(async () => createKit(await openOC()), d, built);
     if (fc.over.length) throw new Error(`Formelprüfung: ${fc.over.join(", ")}`);
     return { step: built.step, volume: built.r.volume, faces: built.r.faces };
   }

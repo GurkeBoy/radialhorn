@@ -42,7 +42,7 @@ Versions before 1.5 have no updater: install 1.5 once by hand.
   thickness, width, corner radius, screw holes and optional countersinks. The wall can also end square to the wall or at
   an angle.
 - **Vertical profile:** linear, exponential or hypex flare; optional fillet at the transition throat → flare; optional
-  rounded mouth corners, with the corner radius growing evenly from the throat to the mouth.
+  rounded mouth corners, with the corner radius growing from the throat to the mouth.
 - **Room corner:** limits the horn width to the 45° diagonal of a room corner, optionally including wall thickness.
 - **Views:** top view and side view (or the horizontal and vertical profile) with dimensions, zoom (mouse wheel), pan (drag) and fullscreen; cross-section
   area A(z) as a chart.

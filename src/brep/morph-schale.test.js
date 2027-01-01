@@ -14,11 +14,11 @@ describe("runder Throat, Schale", () => {
     ["Übergangsbogen (Klothoide) im Eingang", { clothoidOn: true }],
     ["kurzer Übergang 20 mm", { morphLength: 20 }],
     ["lange Traktrix", { Lt: 250 }],
+    ["Verrundung im Seitenriss (Deckel steigt schon im Eingang)", { filletOn: true }],
   ]);
 
-  it("nicht abgedeckt: Verrundung im Seitenriss, ohne Traktrix", () => {
-    for (const p of [{ filletOn: true }, { Lt: 0 }])
-      expect(brepUncovered(design(p)), JSON.stringify(p)).toContain("morph");
+  it("nicht abgedeckt: ohne Traktrix", () => {
+    expect(brepUncovered(design({ Lt: 0 }))).toContain("morph");
   });
 
   it("Gegenprobe: Übergang + 0,1 mm fällt innen und außen auf, der scharfe Körper trifft die Rundung nicht", async () => {

@@ -29,10 +29,12 @@
  *   Kante am Selbstschnitt X der Parallele (Entscheidung des Nutzers 2026-12-17); dazwischen laufen die Zeilen als Fächer nach X, ein Körper.
  *   Höhe bis zur Teilung der Wand dort konstant, dahinter wieder f·Y (L.yc): der Fächer ist ein Prisma über seinem Grundriss (2026-12-20),
  *   die Rippe schwenkt hinter der Teilung weich auf f·Y, ohne Knick (settle, 2026-12-28).
+ *   An einer Innenkante der Außenwand (dicke Wand, wallFold) springt die Normale: dort immer gefaltet (F.edge, 2026-12-31).
  * Nicht abgedeckt (flankRibsCovered): Kopf- und Kehlradien, Zylinder niedriger als die Rippen; Rampe, Zylinder oder Rippenende über einer
  * Faltung bzw. ihrem Angleichbereich.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z).
  */
+import { hasRounding } from "../horn-math.js";
 import { cumulative, cylinderFoot, rampShape } from "../plate-body.js";
 import { MIN_HEIGHT } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
@@ -49,6 +51,8 @@ const EMBED_MAX = 3, EMBED_FRACTION = 0.4;   // wie wall-ribs.js
 const LONG_EMBED = 1.5;
 // Rampe der Längsrippe auf der Rundung: so weit hinter ihrem Anfang kommt sie aus der Wand [mm]
 const FOOT_GAP = 0.3;
+// Faltung nur an der Innenkante der Außenwand: sie beginnt so knapp davor (Stelle τ), damit die Richtung dort noch die von links ist
+const EDGE = 1e-9;
 
 const bisect = (f, lo, hi, n = 100) => { const s = f(lo) < 0; for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; (f(m) < 0) === s ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
 
@@ -88,10 +92,13 @@ export function flankGeometry(d, through = []) {
   const frame = tau => {
     // Richtung der Parallele = Richtung der Innenwand, aus der Ableitung der Formel (bis 2026-12-17 zentrale Differenz mit 1e-6: das
     // Rauschen der Wandformel um 1e-9 gab in N bis 2,5e-5 rad, die Außenfläche bei Hs = 10 lag bis 2,6e-4 mm daneben)
-    const P = sp.offAt(tau), T = sp.tanAt(tau);
+    const P = sp.offAt(tau), T = sp.tanAt(sp.footOf(tau));
     return { P, T, N: [T[1], -T[0]] };
   };
-  const Y = tau => sp.hOut(sp.wOf(...sp.wallAt(tau)));
+  // Stelle der Außenwand → Höhenkoordinate über ihrem Fußpunkt auf der Innenwand (footOf: an einer Innenkante der Außenwand springt er)
+  const wAt = tau => sp.wDeck(...sp.wallAt(sp.footOf(tau))), Y = tau => sp.hOut(wAt(tau));
+  // Stelle, an der wAt den Wert wv erreicht; fällt sie in den Sprung, ist es die Stückgrenze selbst
+  const reach = wv => { const g = tau => wAt(tau) - wv; if (!(g(0) < 0 && g(sp.K) > 0)) return null; const x = bisect(g, 0, sp.K), k = Math.round(x); return sp.fold && Math.abs(x - k) < 1e-9 ? k : x; };
   // Stelle auf der Kontur des Netzes (Lauflänge s, shellPlanOutline) → τ der Parallele (nächster Punkt)
   const cum = cumulative(fl.outline);
   const pointAt = s => {
@@ -112,7 +119,7 @@ export function flankGeometry(d, through = []) {
   const tauAtS = s => s <= 1e-9 ? tauStart : s >= cum.at(-1) - 1e-9 ? sp.K : tauOf(pointAt(s));
   // Abschnitte: Stückgrenzen der Wand, Knicke von Y (Höhenlinien der Außenseite am Innenwandpunkt)
   const knicks = [...Array.from({ length: sp.K - 1 }, (_, k) => k + 1),
-    ...sp.w.knicke.map(wv => { const g = tau => sp.wOf(...sp.wallAt(tau)) - wv; return g(0) < 0 && g(sp.K) > 0 ? bisect(g, 0, sp.K) : null; }).filter(x => x !== null)];
+    ...sp.w.knicke.map(reach).filter(x => x !== null)];
   const cutsIn = (a, b) => [...new Set(knicks.filter(x => x > a + 1e-9 && x < b - 1e-9))].sort((x, y) => x - y);
 
   const long = !fl.long ? [] : fl.long.fractions.map(f => {
@@ -123,18 +130,19 @@ export function flankGeometry(d, through = []) {
   });
   // Runder Throat: über der ebenen Seite weicht die Wand in der Rundung zurück. Die Rippe folgt ihr (Entscheidung des Nutzers 2026-12-27, wie die
   // Ansicht): jede Zeile bleibt waagerecht, ihre Höhe zählt von der Wand in ihrer Mitte
-  const mo = d.morph?.r > 0 ? sp.mo : null;
+  const mo = hasRounding(d.morph) ? sp.mo : null;
   // Krümmungsradius der Außenwand (hohl)
-  const rho = (tau, k) => { const c = sp.curvAt(tau, k); return c > 0 ? 1 / c - d.wall : Infinity; };
+  const rho = (tau, k) => { const c = sp.curvAt(sp.footOf(tau), k); return c > 0 ? 1 / c - d.wall : Infinity; };
   const perMm = tau => 1e-3 / Math.hypot(...[0, 1].map(k => frame(tau + 1e-3).P[k] - frame(tau).P[k]));
   // Beginn der ausgerundeten Kehle des Deckels (kehle.js) auf der Wand: ab dort steigt die Höhe, ohne Knick und ohne Teilung der Wand
-  const rise = sp.crease ? (g => g(0) < 0 && g(sp.K) > 0 ? bisect(g, 0, sp.K) : null)(tau => sp.wOf(...sp.wallAt(tau)) - sp.crease.wq) : null;
+  const rise = sp.crease ? reach(sp.crease.wq) : null;
   for (const L of long) {
     // Ende der Traktrix ohne Faltung (dünne Wand): die Höhe knickt kurz vor der Seitenwand (Deckel und Seite sind je für sich parallel versetzt), die
     // Rippe hatte dazwischen einen Streifen von 0,1 bis 0,3 mm (2026-12-27). Davor ist die Höhe konstant; die Rippe behält sie bis zur Teilung der
     // Wand und schwenkt dahinter über sechs Rippendicken weich auf ihre Bahn (settle), ohne Krümmungssprung am Ende, also ohne weitere Teilung
     L.level = Y;
     for (let k = 1; k < sp.K; k++) {
+      if (sp.fold && k === sp.K - 1) continue;   // Innenkante der Außenwand: dort immer gefaltet (unten), die Höhe regelt die Faltung
       const y = [...L.cuts, ...(rise !== null ? [rise] : [])].find(x => x > k - 1 && x < k && Math.abs(Y(x) - Y((k - 1 + x) / 2)) < 1e-9);
       if (y === undefined || k > L.b - 1e-9 || Math.min(rho(k - 1e-9), rho(k + 1e-9)) < Hs + retreat(mo, frame, k, Math.abs(L.f) * Y(k))) continue;
       const Y0 = Y(y), W = Math.min(6 * t * perMm(k), L.b - k), up = settle(Y, k, W, Y0);
@@ -173,7 +181,7 @@ export function flankGeometry(d, through = []) {
   const cross = fl.cross.map(c => {
     const tau = tauAtS(c.s), { P, N, T } = frame(tau), Yc = Y(tau);
     const foot = [];
-    for (const a of [-t / 2, t / 2]) for (const dd of [0, -e]) foot.push(sp.hOut(sp.wOf(P[0] + a * T[0] + dd * N[0], P[1] + a * T[1] + dd * N[1])));
+    for (const a of [-t / 2, t / 2]) for (const dd of [0, -e]) foot.push(sp.hOut(sp.wDeck(P[0] + a * T[0] + dd * N[0], P[1] + a * T[1] + dd * N[1])));
     const yTop = Math.min(Yc, ...foot) - END_GAP, Ro = Math.min(fl.corner ?? 0, Hs);
     return { id: c.id, z: c.z, tau, P, N, T, Y: Yc, yTop, Ro, cy: Yc - Ro, ring: !!c.ring };
   });
@@ -323,7 +331,10 @@ export function flankGeometry(d, through = []) {
         if (!a0 && a1) start = bisect(g, xs[j - 1], xs[j]);
         if (a0 && !a1) { L.folds.push({ tc: start, te: bisect(g, xs[j - 1], xs[j]) }); start = null; }
       }
-      if (start !== null) L.folds.push({ tc: start, te: p1 });
+      // an einer Innenkante der Außenwand (wallFold) springt ihre Richtung: dort ist jede Rippe gefaltet, auch wo der Bogen davor weit genug ist
+      const edge = !!sp.fold && p1 === sp.K - 1 && p1 < L.b;
+      if (edge && start === null) start = p1 - EDGE;
+      if (start !== null) L.folds.push({ tc: start, te: p1, edge });
     }
     // Rücksprung auf der Rundung: über der Faltung konstant (back), sonst zöge er die Schleife auseinander (bis 0,03 mm lang, gemessen 2026-12-27) –
     // sie liefe in sich zurück, ohne sich zu schneiden. Mit kleinerer Außenhöhe beginnt die Faltung später oder entfällt
@@ -332,6 +343,7 @@ export function flankGeometry(d, through = []) {
       const back = rawBack((F.tc + F.te) / 2), g = tau => rho(tau) - Hs - back;
       if (back === 0) return { ...F, back };
       const n = 400, xs = Array.from({ length: n + 1 }, (_, i) => F.tc + (F.te - F.tc) * Math.min(1 - 1e-12, i / n)), i0 = xs.findIndex(x => g(x) < 0), i1 = xs.findLastIndex(x => g(x) < 0);
+      if (F.edge) return { ...F, tc: i0 < 0 ? F.te - EDGE : i0 ? bisect(g, xs[i0 - 1], xs[i0]) : F.tc, back };
       return i0 < 0 ? null : { tc: i0 ? bisect(g, xs[i0 - 1], xs[i0]) : F.tc, te: i1 < n ? bisect(g, xs[i1], xs[i1 + 1]) : F.te, back };
     }).filter(Boolean);
     for (const F of L.folds) {
@@ -696,10 +708,12 @@ export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joine
     const top = topRuns(G, L, secList.filter(s => s.full && !s.fan).map(s => s.u), round.joined);
     tops.push(...top.runs); (log.oberseitenGetrennt ??= []).push(...top.getrennt);
     // Einbettung: an einer Faltung auf das Ende der Linie ℓ gezogen (F.low), vor ihr ab τ1, hinter ihr bis b0 ausklingend
+    // An einer Innenkante der Außenwand springt die Normale bei te: der Fächer davor nimmt die von links (EDGE)
+    const endOf = F => F.edge ? F.te - EDGE : F.te;
     const inner = (tau, dy, side = 0) => {
-      const p = at(tau, -eL, dy), F = L.folds.find(F => side < 0 ? tau >= F.t1 - 1e-12 && tau <= F.te + 1e-12 : tau >= F.t2 - 1e-12 && tau < F.b0);
+      const F = L.folds.find(F => side < 0 ? tau >= F.t1 - 1e-12 && tau <= F.te + 1e-12 : tau >= F.t2 - 1e-12 && tau < F.b0), p = at(F && side < 0 ? Math.min(tau, endOf(F)) : tau, -eL, dy);
       if (!F) { const g = L.drift?.(tau, dy) ?? 0, { T } = frame(tau); return g ? [p[0] + g * T[0], p[1], p[2] + g * T[1]] : p; }
-      const q = at(side < 0 ? F.te : F.t2, -eL, dy), low = F.low(dy), k = side < 0 ? (tau - F.t1) / (F.te - F.t1) : F.rest(tau);
+      const q = at(side < 0 ? endOf(F) : F.t2, -eL, dy), low = F.low(dy), k = side < 0 ? (tau - F.t1) / (F.te - F.t1) : F.rest(tau);
       return [p[0] + k * (low[0] - q[0]), p[1], p[2] + k * (low[1] - q[2])];
     };
     const mix = (p, q, v) => p.map((x, k) => x + (q[k] - x) * v);

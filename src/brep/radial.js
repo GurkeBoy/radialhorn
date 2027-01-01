@@ -70,7 +70,7 @@ export function filletClothoidForm(d) {
  * @returns {{ body, log, air, deck? }}  deck mit Wand: Bausteine für die Wandrippen (wandrippen.js)
  */
 export function buildRadial(kit, d, opts = {}) {
-  const { oc, pnt, segment, polygon, cut, common, fuse, faceOfAny, offsetSmooth, fitForm } = kit;
+  const { oc, segment, polygon, cut, common, fuse, faceOfAny, offsetSmooth, fitForm } = kit;
   const { s, rt, hMouth, fillet } = d, t = d.wall > 0 ? d.wall : 0, hp = sideProfile(d);
   const log = { versatz: [] };
   const zF = s.zFocus, arcR = s.arcR, M = [s.xMouth, s.zMouth];
@@ -106,8 +106,7 @@ export function buildRadial(kit, d, opts = {}) {
   const planAir = faceOfAny([segment([-rt, -size], [rt, -size]), segment([rt, -size], [rt, 0]), ...wall, ext, segment(Mx, [Mx[0], zFar]),
     segment([Mx[0], zFar], [-Mx[0], zFar]), segment([-Mx[0], zFar], [-Mx[0], Mx[1]]), ...[...wall, ext].map(mir), segment([-rt, 0], [-rt, -size])]);
   // Draufsicht bis zum Mundbogen (Stirn der Schale; Mundfläche des Luftvolumens)
-  const apex = [0, zF + arcR];
-  const arc = new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(pnt(M[0], M[1]), pnt(apex[0], apex[1]), pnt(-M[0], M[1])).Value()).Edge();
+  const arc = kit.mouthArc(zF, arcR, 0, -Math.atan2(M[0], M[1] - zF), Math.atan2(M[0], M[1] - zF));
   const planToArc = faceOfAny([segment([-rt, 0], [rt, 0]), ...wall, arc, ...wall.map(mir)]);
 
   // ── Seitenprofil (u = halbe Höhe, z): flach bis zum Beginn der Aufweitung bzw. der Verrundung, dann B-Spline, verlängert. Mit
@@ -150,12 +149,18 @@ export function buildRadial(kit, d, opts = {}) {
 
   // ── Höhenkörper: vor dem Fokus gedreht, dahinter schräg ausgezogen ──
   const Lx = 2 * size;
-  const heightBody = sides => unify(sides.map(side => {
+  // runder Throat: Grenze der beiden Regeln nach shellPlan (zTurn)
+  const zTurn = opts.zTurn ?? zF;
+  // Steigt der Deckel schon hinter dem Fokus (zTurn < zF), ist er hinter zTurn über dem ganzen Grundriss eben (Höhe hFlat): dort ein Quader, seitlich
+  // xTurn breit, bevor der gedrehte Teil steigt. Der schräge Auszug lief an der Grenze tangential aus der gedrehten Fläche heraus, das Vereinen lieferte
+  // damit still einen ungültigen Körper (2026-12-31, Mundecken R 40, Wand 25/140° und 26/147°).
+  const heightBody = (sides, hFlat) => unify(sides.map(side => {
     const front = common(side, box(-B, -B, zF, B, B, B));
-    // gedreht, dann auf z ≥ zFocus beschnitten: die volle Umdrehung reicht sonst auch hinter den Fokus, wo die Regel (z − zFocus) + |x| gilt
-    let hb = common(new oc.BRepPrimAPI_MakeRevol(front, new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), 2 * Math.PI, false).Shape(), box(-B, -B, zF, B, B, B));
-    if (zF > 0) {   // hinter dem Fokus liegt nur dann ein Teil des Horns (z ≥ 0)
-      const right = common(prism(side, [Lx, 0, -Lx]), box(0, -B, -B, B, B, zF));
+    // gedreht, dann auf z ≥ zTurn beschnitten: die volle Umdrehung reicht sonst auch dahinter, wo die Regel (z − zFocus) + |x| gilt
+    let hb = common(new oc.BRepPrimAPI_MakeRevol(front, new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), 2 * Math.PI, false).Shape(), box(-B, -B, zTurn, B, B, B));
+    if (opts.xTurn) hb = fuse(hb, box(-opts.xTurn, -hFlat, -Lx, opts.xTurn, hFlat, zTurn));
+    else if (zF > 0) {   // hinter dem Fokus liegt nur dann ein Teil des Horns (z ≥ 0)
+      const right = common(prism(side, [Lx, 0, -Lx]), box(0, -B, -B, B, B, zTurn));
       hb = fuse(fuse(hb, right), mirrorX(right));
     }
     return hb;
@@ -184,7 +189,9 @@ export function buildRadial(kit, d, opts = {}) {
   // Wandfläche, und das Vereinen lieferte bei Klothoide 150 still das Volumen 0 (gemessen 2026-12-12; ein Viertel der Schale fehlte, der
   // Körper war trotzdem gültig).
   const [S0, S1] = [wallOut.start, wallOut.end];
-  const insideOuter = faceOfAny([...wallOut.edges, segment(S1, mx(S1)), ...wallOut.edges.map(mir), segment(mx(S0), [-S0[0], -size]),
+  // geschlossen wie planAir hinter dem Scheitel des Mundbogens: bei weiter Öffnung endet die Verlängerung der Wand davor (bis 2026-12-31 fehlte dort das
+  // Stück des Deckels um die Achse, ab etwa 146°: Rippen endeten bis 25 mm vor dem Mund)
+  const S2 = [S1[0], zFar], insideOuter = faceOfAny([...wallOut.edges, segment(S1, S2), segment(S2, mx(S2)), segment(mx(S2), mx(S1)), ...wallOut.edges.map(mir), segment(mx(S0), [-S0[0], -size]),
     segment([-S0[0], -size], [S0[0], -size]), segment([S0[0], -size], S0)]);
   const far = (P, side) => [P[0] + side * B * dir[0], P[1] + B * dir[1]];
   const pastArc = faceOfAny([arc, segment(mx(M), far(mx(M), -1)), segment(far(mx(M), -1), far(M, 1)), segment(far(M, 1), M)]);
@@ -202,7 +209,7 @@ export function buildRadial(kit, d, opts = {}) {
     const Lb = z1 - kx.zq;
     const off = z => { const q = kx.side.par(z); return [q.h + t * q.n, z - t * q.m * q.n]; }, n1 = 1 / len, end = [h1 + t * n1, z1 - t * slope * n1];
     // ein Zug: ebenes Stück ab w0 (deckStart, schalennaht.js), Übergang, Aufweitung – die Fläche darüber ist dort nicht geteilt; u nach Länge in z
-    const w0 = Math.min(opts.deckStart ?? kx.wq, kx.wq), ua = kx.wq - w0, ub = ua + kx.wb - kx.wq, uc = ub + Lb;
+    const w0 = Math.min(opts.deckStart?.w ?? kx.wq, kx.wq), ua = kx.wq - w0, ub = ua + kx.wb - kx.wq, uc = ub + Lb;
     const form = {
       P: u => u <= ua ? [kx.P, w0 + u] : u < ub ? [kx.at(w0 + u)[0], w0 + u] : u >= uc ? end : off(kx.zq + u - ub),
       D: u => { if (u <= ua) return [0, 1]; if (u < ub) return [kx.at(w0 + u)[1], 1]; const m = kx.side.par(kx.zq + u - ub).m; return [m, 1]; },
@@ -216,8 +223,8 @@ export function buildRadial(kit, d, opts = {}) {
   // deck: für die Wandrippen (wandrippen.js) – Draufsicht außen, Höhenkörper außen und Höhenkörper zu einem Zug im Seitenriss (u, z) von a0
   // nach a1 (rechte Hälfte, gespiegelt geschlossen)
   const deck = {
-    plan: planFace, outerHeight: () => heightBody(sideOuter),
-    heightOf: (edges, a0, a1) => heightBody([toSide(faceOfAny([segment([-a0[0], a0[1]], a0), ...edges, segment(a1, [-a1[0], a1[1]]), ...edges.map(mir)]))]),
+    plan: planFace, outerHeight: () => heightBody(sideOuter, e0[0]),
+    heightOf: (edges, a0, a1) => heightBody([toSide(faceOfAny([segment([-a0[0], a0[1]], a0), ...edges, segment(a1, [-a1[0], a1[1]]), ...edges.map(mir)]))], a0[0]),
   };
   if (opts.deckOnly) return { log, deck };
   const outer = common(common(planOuter, heightBody(sideOuter)), box(-B, -(hMouth / 2 + t), 0, B, hMouth / 2 + t, B));

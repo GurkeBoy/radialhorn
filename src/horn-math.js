@@ -894,21 +894,47 @@ export function cornerRadius(sWall, morph) {
  * (am Mund nur 95 % davon; sampled: Stützstellen der Wand, aufsteigend in s). Die Enden liegen am Rand der Fläche
  * (Throat, offener Mund): ein Knick im Radius ist dort nicht zu sehen.
  */
-function mouthCornerRadius(sWall, { R, S, from, sampled }) {
-  const u = Math.min(1, Math.max(0, sWall / S)), r = from + (R - from) * u, cap = 1 - (1 - MOUTH_CAP) * u;
-  // Obergrenzen: Anteil der halben Höhe und des Zeilenradius (Abstand zum Fokus), aber nie unter dem Radius am Throat
-  // (am Treiberkreis ist r = h erlaubt)
-  const limit = (hv, rho) => Math.min(r, Math.max(cap * hv, Math.min(from, hv)), Math.max(MOUTH_RHO * rho, from));
-  const { s: ss, h, rho } = sampled;
-  if (sWall <= ss[0]) return limit(h[0], rho[0]);
-  if (sWall >= ss[ss.length - 1]) return limit(h[h.length - 1], rho[rho.length - 1]);
-  let lo = 0, hi = ss.length - 1;
-  while (hi - lo > 1) { const mid = (lo + hi) >> 1; ss[mid] <= sWall ? (lo = mid) : (hi = mid); }
-  const f = (sWall - ss[lo]) / (ss[hi] - ss[lo]);
-  return limit(h[lo] + (h[hi] - h[lo]) * f, rho[lo] + (rho[hi] - rho[lo]) * f);
+function mouthCornerRadius(sWall, { R, S, from, bend }) {
+  const u = Math.min(1, Math.max(0, sWall / S));
+  return u >= 1 ? R : from + (R - from) * bendShare(u, bend);
+}
+/**
+ * Anteil 0 … 1 des Anstiegs, v = (u − u0)/(1 − u0). flat (vorher gleich bleibender Radius): v²/(v + k·(1 − v)), beginnt ohne Knick; sonst (Radius 0
+ * am Throat) v/(1 + k·(1 − v)), beginnt mit einer Steigung – ohne sie lägen die Ränder der Rundung am Throat aufeinander. k = 0 ist die Gerade.
+ */
+const bendShare = (u, { u0, k, flat }) => { const v = Math.max(0, (u - u0) / (1 - u0)); return v === 0 ? 0 : flat ? v * v / (v + k * (1 - v)) : v / (1 + k * (1 - v)); };
+/**
+ * Verlauf des Eckradius unter den Obergrenzen lim (an den Stellen us, 0 … 1): die Gerade, wo sie passt; sonst bis u0 (so weit lassen die Grenzen
+ * nur den Throatradius zu) gleich bleibend, danach mit der kleinsten Biegung k, die alle Grenzen einhält, mindestens u0/(1 − u0) (Biegung so
+ * lang wie das gleich bleibende Stück, ohne eines die Gerade).
+ */
+export function mouthBend(us, lim, R, from) {
+  const EPS = 1e-9, n = us.length - 1, D = R - from;
+  if (us.every((u, i) => i === n || from + D * u <= lim[i] + EPS)) return { u0: 0, k: 0, flat: false };
+  const flat = from > 0;
+  let u0 = 0;
+  if (flat) for (let i = 0; i < n && lim[i] <= from + EPS; i++) u0 = us[i + 1];   // erste Stelle, an der die Grenze darüber liegt
+  let k = u0 / (1 - u0);
+  for (let i = 0; i < n; i++) {
+    const v = (us[i] - u0) / (1 - u0), share = (lim[i] - from) / D;
+    if (v > 0 && v < 1) k = Math.max(k, (flat ? v * v / share - v : v / share - 1) / (1 - v));   // share an dieser Stelle gerade erreicht
+  }
+  if (!(k < 1e6)) throw new Error("Eckradius: kein Verlauf unter den Obergrenzen");
+  return { u0, k, flat };
 }
 
-const MOUTH_SAMPLES = 160;
+/**
+ * Die drei Größen, deren kleinste der Eckradius mit Mundverrundung ist: gleichmäßige Rampe, Anteil der halben Höhe hv und des Zeilenradius rho
+ * (Abstand zum Fokus) an der Stelle – die Obergrenzen nie unter dem Radius am Throat (am Treiberkreis ist r = h erlaubt).
+ */
+export function mouthRadiusLimits(sWall, { R, S, from }, hv, rho) {
+  const u = Math.min(1, Math.max(0, sWall / S)), cap = 1 - (1 - MOUTH_CAP) * u;
+  return [from + (R - from) * u, Math.max(cap * hv, Math.min(from, hv)), Math.max(MOUTH_RHO * rho, from)];
+}
+/** Rundet das Übergang-Objekt überhaupt Längskanten (Throat oder Mund)? */
+export const hasRounding = morph => !!morph && (morph.r > 0 || !!morph.mouth);
+
+const MOUTH_SAMPLES = 640;
 const MOUTH_CAP = 0.95;   // Eckradius am Mund höchstens dieser Anteil der halben Höhe (sonst schrumpft die gerade Wand auf nichts)
 
 const MOUTH_RHO = 0.25;   // Eckradius höchstens dieser Anteil des Zeilenradius (Abstand zum Fokus): die Ecke wird in der Zeile, einem Kreisbogen um den Fokus, gerundet – bei größerem Radius im Verhältnis zum Bogen weicht die Wandstärke an der Rundung merklich ab
@@ -933,7 +959,8 @@ export function mouthRounding(s, profile, morph, R) {
     ss.push(p.sWall); h.push(p.hWall); rho.push(Math.hypot(p.xWall, zWall - s.zFocus));
   }
   const base = morph ?? { r: 0, length: 0, limited: false, max: S };
-  return { ...base, length: S, mouth: { R: used, S, from: base.r, sampled: { s: ss, h, rho } } };
+  const lim = ss.map((sv, i) => Math.min(...mouthRadiusLimits(sv, { R: used, S, from: base.r }, h[i], rho[i]).slice(1)));
+  return { ...base, length: S, mouth: { R: used, S, from: base.r, bend: mouthBend(ss.map(sv => Math.min(1, sv / S)), lim, used, base.r) } };
 }
 
 /** Wandpunkt z, an dem der Übergang endet (Bogenlänge = morph.length; Bisektion). */

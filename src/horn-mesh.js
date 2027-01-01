@@ -1461,14 +1461,15 @@ export function buildShellGeometry(s, rt, profile, fillet, t, flange = null, edg
   const endFace = (name, sign, loop) => customRim
     ? { name, section: "rim", oriented: true, triangles: planarInPlane(loop.filter((p, i) => Math.hypot(p[0] - loop[(i + 1) % loop.length][0], p[1] - loop[(i + 1) % loop.length][1], p[2] - loop[(i + 1) % loop.length][2]) > 1e-9), rimAngle, sign) }   // gleiche Nachbarpunkte (eingeschrumpfte Eckstreifen) entfallen
     : { name, section: "rim", outward: dir(sign), triangles: fan(loop) };
-  // Mundverrundung: Deckel und Boden laufen samt Rundungen als Streifen bis zur Wand (innen und außen gleich viele
-  // Punkte, eingeschrumpfte Eckstreifen entfallen); die Stirnflächen der Seitenwände sind dann Vierecke
+  // Mundverrundung: Deckel und Boden laufen samt Rundungen als Streifen bis zur Wand; die Stirnflächen der Seitenwände sind dann Vierecke. Außen liegt
+  // zwischen Deckel und Rundung der Eckstreifen (breit, solange der Außenradius kleiner als die Wand ist): innen gehört dazu der eine Punkt q
   const rim = morph?.mouth ? (() => {
-    const squeeze = path => path.filter((p, i) => i === 0 || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) > 1e-9);
     const { topL, topR, botL, botR } = air.mouthArcs;
-    const inner = { top: mouthPath(topL, am.top, topR), bottom: mouthPath(botL, am.bottom, botR) };
-    const outerPath = { top: squeeze(mouthPath(om.cornerTopL, om.top, om.cornerTopR)), bottom: squeeze(mouthPath(om.cornerBottomL, om.bottom, om.cornerBottomR)) };
-    return { inner, outer: outerPath };
+    const pad = (arc, corner) => [...Array(corner.length - arc.length).fill(arc[0]), ...arc];
+    return {
+      inner: { top: mouthPath(pad(topL, om.cornerTopL), am.top, pad(topR, om.cornerTopR)), bottom: mouthPath(pad(botL, om.cornerBottomL), am.bottom, pad(botR, om.cornerBottomR)) },
+      outer: { top: mouthPath(om.cornerTopL, om.top, om.cornerTopR), bottom: mouthPath(om.cornerBottomL, om.bottom, om.cornerBottomR) },
+    };
   })() : null;
   const ends = rim && [0, -1].map(k => {
     const at = (path, i) => path[i < 0 ? path.length + i : i];

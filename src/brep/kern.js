@@ -152,6 +152,11 @@ export function createKit(oc) {
    * STEP mit dem vollen Kreis als Erzeugender; schneidet die Drehachse ihn, ist die Fläche zurückgelesen ungültig (Prototyp: Bedingung 3;
    * gemessen 2026-12-11 an der Mundkappe des kurzen Luftkörpers: zurückgelesen 0,38 statt 1,78 Mio. mm³).
    */
+  /**
+   * Mundbogen um die Fokusachse in der Höhe h, vom Winkel a bis b (von der Hornachse nach +x). Achse genau +Y, nicht aus drei Punkten gerechnet: Rand der Schale und
+   * Rippenenden liegen so auf demselben Zylinder.
+   */
+  const mouthArc = (zF, R, h, a, b) => new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Circ(new oc.gp_Ax2(new oc.gp_Pnt(0, h, zF), new oc.gp_Dir(0, 1, 0), new oc.gp_Dir(0, 0, 1)), R), a, b).Edge();
   const arcEdge = (a, m, b) => new oc.BRepBuilderAPI_MakeEdge(oc.GeomConvert.CurveToBSplineCurve(
     new oc.GC_MakeArcOfCircle(pnt(...a), pnt(...m), pnt(...b)).Value(), "Convert_TgtThetaOver2")).Edge();
 
@@ -529,7 +534,7 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, missing, parts, revolve,
+    oc, P, pnt, segment, arcEdge, mouthArc, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, missing, parts, revolve,
     volumeOf, sameVolume, areaOf, slivers, report, meshTriangles, distToFaces, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };

@@ -14,6 +14,7 @@
 //   Außenfläche (senkrecht im Raum). Ringe bestehen aus Stücken (an Zylindern bzw. vier Vierteln), die stumpf aneinanderstoßen.
 // - Zylinder an Kreuzungen: Achse entlang der Wandnormalen; die Rippen enden in ihm wie auf dem Deckel (Kehle voll bis hinein).
 import { plateBody, volumeOf, cylinderBody, cylinderArea, rampShape, ROOT_DIP, rootFit, profileTop } from "./plate-body.js";
+import { LIST_ITEM_BOUNDS } from "./bounds.js";
 import { mapFaces, simplifyMapped, embedded } from "./flank-ribs.js";
 
 export const MANTLE_RING_MODES = ["wave", "plane"];
@@ -221,11 +222,16 @@ const MAX_LONG = 24;
 export function checkMantleLong(value) {
   if (!Array.isArray(value)) return { value: [], invalid: true };
   let invalid = value.length > MAX_LONG;
-  const num = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : (invalid = true, d));
+  const num = (v, d, [lo, hi]) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : (invalid = true, d));
   const out = value.slice(0, MAX_LONG).flatMap(r => {
     if (!r || typeof r !== "object" || Array.isArray(r)) { invalid = true; return []; }
     const mirror = MANTLE_MIRRORS.includes(r.mirror) ? r.mirror : (invalid = true, MANTLE_LONG_DEFAULT.mirror);
-    return [{ angle: num(r.angle, MANTLE_LONG_DEFAULT.angle), from: num(r.from, MANTLE_LONG_DEFAULT.from), to: num(r.to, MANTLE_LONG_DEFAULT.to), mirror }];
+    return [{
+      angle: num(r.angle, MANTLE_LONG_DEFAULT.angle, LIST_ITEM_BOUNDS.mantleAngle),
+      from: num(r.from, MANTLE_LONG_DEFAULT.from, LIST_ITEM_BOUNDS.mantleZ),
+      to: num(r.to, MANTLE_LONG_DEFAULT.to, LIST_ITEM_BOUNDS.mantleZ),
+      mirror,
+    }];
   });
   return { value: out, invalid };
 }

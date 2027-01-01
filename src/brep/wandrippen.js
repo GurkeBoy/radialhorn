@@ -19,13 +19,13 @@
  * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
-import { flareStart } from "../horn-math.js";
+import { hasRounding, flareStart } from "../horn-math.js";
 import { outerCrease } from "./kehle.js";
 import { deckStart } from "./schalennaht.js";
 import { ribCurve } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
 import { filletClothoidForm, sideProfile } from "./radial.js";
-import { createSurfaces } from "./flaeche.js";
+import { createSurfaces, freeing } from "./flaeche.js";
 import { flankRibsCovered, flankGeometry, flankRibSolids } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { joinTops } from "./oberseiten.js";
@@ -53,7 +53,7 @@ export function wallRibsCovered(d) {
   const ramps = ["long", "cross"].filter(k => w.ramps[k].start > 0 || w.ramps[k].end > 0);
   if (ramps.length && ramps.some(k => w.ramps[k].through) && w.bosses.length) return false;
   if (["long", "cross"].some(k => w.edges[k].head > 0 || w.edges[k].root > 0)) return false;   // Stufe 3: Kopf, Kehle
-  if (d.morph?.r > 0) return roundThroatCovered(d);
+  if (hasRounding(d.morph)) return roundThroatCovered(d);
   if (!w.ribs.some(r => r.sharp)) return true;
   try { const G = deckGeometry(d), e = ribsAtBosses(d, G); roundSides(e, G, roundEnds(e, G)); return true; } catch { return false; }   // Ringe an der scharfen Kante
 }
@@ -183,12 +183,13 @@ export function deckGeometry(d) {
       if (!r) throw new Error(`Wandrippen: Außenfläche ohne Profilpunkt zu w = ${wv}`);
       return r;
     }
-    const wOf = (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x));
+    // runder Throat: Regel und Grenze der Schale (shellPlan)
+    const { zTurn, wDeck: wOf } = hasRounding(d.morph) ? shellPlan(d) : { zTurn: zFoc, wDeck: (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x)) };
     // Grenzen der Verrundung im Seitenriss (und der Knick der Krümmung in der Klothoide), auf die Außenfläche versetzt wie in morph.js: glatt, aber
     // die Krümmung springt – gekippte Rippen drehen sich dort plötzlich anders (turnsIn)
     const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null;
     const turns = d.fillet ? [d.fillet.zT1, ...(fc ? [fc.P(fc.uKnick)[1]] : []), d.fillet.zT2].map(z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m); }) : [];
-    return { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, bend, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
+    return { turns, tW, zFoc, zTurn, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, bend, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
   // EMBED: so tief (lotrecht) reichen die senkrechten Rippen in die Wand; gekippt entsprechend DELTA entlang der Normalen
@@ -197,7 +198,7 @@ export function deckGeometry(d) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
   }
-  const { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, bend, outerW, wOf } = g.outer();
+  const { turns, tW, zFoc, zTurn, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, bend, outerW, wOf } = g.outer();
 
 
   // ── Bezugsfläche: Kreisbogen je Knicklinie, tangential an beide Seiten, Radius R = TILT_TURN / Knickwinkel. Das Werkzeug reicht entlang
@@ -231,9 +232,8 @@ export function deckGeometry(d) {
   }
   /** Bezugsfläche über (x, z): [h, ∂h/∂x, ∂h/∂z]. */
   function refSurf(x, z) {
-    const behind = z >= zFoc, rr = behind ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x);
-    const [h, m] = refW(zFoc + rr);
-    return behind ? [h, rr > 0 ? m * x / rr : 0, rr > 0 ? m * (z - zFoc) / rr : m] : [h, m * Math.sign(x), m];
+    const round = z >= zTurn, wv = wOf(x, z), rr = wv - zFoc, [h, m] = refW(wv);
+    return round ? [h, rr > 0 ? m * x / rr : 0, rr > 0 ? m * (z - zFoc) / rr : m] : [h, m * Math.sign(x), m];
   }
   const normalAt = (x, z) => { const [h, hx, hz] = refSurf(x, z); return { h, N: unit3([-hx, 1, -hz]), hx, hz }; };
   /** Quer zur Rippe in der Tangentialebene (nach +n wie der Versatz im Grundriss). */
@@ -296,8 +296,61 @@ export function deckGeometry(d) {
     }
     throw new Error("Wandrippen: Höhe über der Bezugsfläche an der Rippenseite nicht gefunden (nicht abgedeckt)");
   };
-  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap, bend });
+  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, zTurn, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap, bend });
   return g;
+}
+
+/**
+ * Mundfläche ohne Nähte: Rand der Schale und Enden der Rippen liegen auf demselben Zylinder (Mundbogen), das Vereinen lässt ihre Grenzen als Kanten stehen. An
+ * der Ecke eines Rippenendes trafen sich so vier Kanten statt drei, NX konnte sie nicht gemeinsam verrunden (Befund 2026-12-31). Zusammenhängende Teilflächen
+ * werden durch eine Fläche ersetzt, die Randkanten bleiben dieselben, der Körper bleibt ohne Nähen geschlossen (wie joinTops, oberseiten.js).
+ * ShapeUpgrade_UnifySameDomain ließ hier 28 bis 46 von 116 Nähten stehen.
+ */
+function oneMouth(kit, S, body, s) {
+  const { oc, parts } = kit, edgesOf = f => parts(f, "TopAbs_EDGE").map(e => oc.TopoDS.Edge(e));
+  if (parts(body, "TopAbs_SHELL").length !== 1) throw new Error("Wandrippen: Körper mit mehreren Schalen");
+  const onMouth = f => freeing(tmp => {
+    const a = tmp(new oc.BRepAdaptor_Surface(f, true));
+    if (a.GetType() !== "GeomAbs_Cylinder") return false;
+    const c = tmp(a.Cylinder()), axis = tmp(c.Axis()), p = tmp(axis.Location()), n = tmp(axis.Direction());
+    return Math.abs(c.Radius() - s.arcR) < 1e-6 && Math.abs(Math.abs(n.Y()) - 1) < 1e-9 && Math.hypot(p.X(), p.Z() - s.zFocus) < 1e-6;
+  });
+  const faces = parts(body, "TopAbs_FACE").map(f => oc.TopoDS.Face(f)), rest = faces.map((f, i) => i).filter(i => onMouth(faces[i])).map(i => ({ i, edges: edgesOf(faces[i]) }));
+  const gone = new Set(), made = [];
+  while (rest.length) {
+    const group = [rest.shift()];
+    for (let k = 0; k < group.length; k++) for (let j = rest.length - 1; j >= 0; j--) if (rest[j].edges.some(e => group[k].edges.some(o => o.IsSame(e)))) group.push(...rest.splice(j, 1));
+    if (group.length < 2) continue;
+    const all = group.flatMap(g => g.edges), rim = all.filter((e, i) => !all.some((o, j) => j !== i && o.IsSame(e)));
+    let face = S.onMouth(s.zFocus, s.arcR, rim);
+    // dieselben Kanten, derselbe Flächeninhalt: sonst fehlt eine Teilfläche oder der Rand ist verkehrt herum
+    const own = edgesOf(face), twin = own.find(e => e.IsSame(rim[0])), area = kit.areaOf(face), before = group.reduce((a, g) => a + kit.areaOf(faces[g.i]), 0);
+    if (own.length !== rim.length || !own.every(e => rim.some(r => r.IsSame(e))) || Math.abs(area / before - 1) > 1e-5) throw new Error(`Wandrippen: Mundfläche nicht als eine Fläche (${group.length} Teile, ${own.length} statt ${rim.length} Kanten, ${area.toFixed(3)} statt ${before.toFixed(3)} mm²)`);
+    if (!twin.IsEqual(rim[0])) face = oc.TopoDS.Face(face.Reversed());
+    group.forEach(g => gone.add(g.i));
+    made.push(face);
+  }
+  if (!made.length) return body;
+  const b = new oc.TopoDS_Builder(), shell = new oc.TopoDS_Shell();
+  b.MakeShell(shell);
+  for (const f of [...faces.filter((_, i) => !gone.has(i)), ...made]) b.Add(shell, f);
+  const solid = new oc.BRepBuilderAPI_MakeSolid(shell).Solid();
+  return kit.volumeOf(solid) < 0 ? oc.TopoDS.Solid(solid.Reversed()) : solid;
+}
+
+/** Throat-Ebene z = 0 ohne Nähte: Stirn der Schale und Enden der Rippen. Nur Kanten zwischen zwei Flächen dieser Ebene fallen weg, alle anderen sind gesperrt. */
+function oneThroat(kit, body) {
+  const { oc, parts } = kit;
+  const inPlane = f => new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), true).GetType() === "GeomAbs_Plane" && parts(f, "TopAbs_VERTEX").every(v => Math.abs(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)).Z()) < 1e-6);
+  const seams = shape => { const es = parts(shape, "TopAbs_FACE").filter(inPlane).flatMap(f => parts(f, "TopAbs_EDGE")); return es.filter((e, i) => es.some((o, j) => j !== i && o.IsSame(e))); };
+  const inner = seams(body);
+  if (!inner.length) return body;
+  const u = new oc.ShapeUpgrade_UnifySameDomain(body, false, true, false);
+  for (const e of parts(body, "TopAbs_EDGE")) if (!inner.some(o => o.IsSame(e))) u.KeepShape(e);
+  u.Build();
+  const out = u.Shape(), left = seams(out).length;
+  if (left) throw new Error(`Wandrippen: ${left} von ${inner.length} Nähten in der Throat-Ebene bleiben`);
+  return out;
 }
 
 /**
@@ -438,7 +491,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
     if (deck.ribTop && !ramped) ribs = cut(common(deck.ribTop(H), upright(unify(plan))), deck.ribTop(-G.EMBED));
     plan = unify(common(plan, planOuter));
     // steht neben den Enden auf der Rundung noch eine Rippe auf ihr (Längsrippe am Throat bei dünner Wand): Körper, der ihr folgt
-    const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && d.morph?.r > 0 && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
+    const ends = new Set(rounds.map(X => X.rib)), over = rounds.length > 0 && hasRounding(d.morph) && w.ribs.some(r => !ends.has(r) && onRounding(d, G, roundingTouched(shellPlan(d)))(r));
     const top = ribs ? null : over ? cut(deck.ribTop(H), deck.ribTop(-G.EMBED)) : cut(moveY(deck.outerHeight(), H), moveY(deck.outerHeight(), -G.EMBED));
     if (ramped) {   // Rampen: wandrippen-rampen.js
       const r = withDeckRamps(kit, S, d, G, { top, rounds, box, plan, planOuter, upright, rimEnds: rib => rib.rim ?? [false, false], rimExt: RIM_EXT, footOf: rib => footOf.get(rib), unify });
@@ -457,7 +510,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   // Knick flareStart (ohne Verrundung) die Gerade des Throats bis zum Schnitt mit dem Versatz der Aufweitung; oben an der Begrenzung
   // hMouth/2 + t (nach außen gewölbte Ecke C) der Kreisbogen vom Radius H um C, dann eben. Höhenkörper wie die Schale (radial.js). ──
   function layerChain(T, withCap) {
-    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap, bend } = G, Tb = T - tW, soft = !!bend && bend.R > Tb + 1, softFrom = soft ? Math.min(deckStart(d) ?? bend.wq, bend.wq) : 0;
+    const { hp, dhp, kinked, z0F, z1F, rT, tW, capH, wCap, bend } = G, Tb = T - tW, soft = !!bend && bend.R > Tb + 1, softFrom = soft ? Math.min(deckStart(d)?.w ?? bend.wq, bend.wq) : 0;
     const ang = z => { const m = dhp(z), l = Math.hypot(1, m); return [m / l, 1 / l]; };   // [sin α, cos α]
     const off = z => { const [sn, cs] = ang(z); return [hp(z) + T * cs, z - T * sn]; };
     const offD = z => { const e = 1e-4, a = off(z - e), b = off(z + e); return [(b[0] - a[0]) / (2 * e), (b[1] - a[1]) / (2 * e)]; };
@@ -651,6 +704,7 @@ export function withWallRibs(kit, d0, body, deck, air) {
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
   for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
+  body = oneMouth(kit, S, oneThroat(kit, body), d.s);
   if (tops.length) {   // zuletzt, am fertigen Körper: jedes weitere Vereinen könnte die Fläche wieder teilen
     step("Wandrippen: Oberseiten an Kreuzungen");
     const r = joinTops(kit, S, body, flank, tops);

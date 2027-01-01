@@ -20,12 +20,12 @@
  * Nicht abgedeckt (wirft, der Export nimmt dann das Netz): Stirn unter einem Winkel, Wand am Mund nicht radial, Mundbogen nicht um den
  * Fokus, Wand ohne Traktrix am Throat, Deckel hinter dem Fokus nicht flach (dicke Wände), Fußpunkt auf dem steigenden Prisma.
  */
-import { hasTraktrix, makeProfile } from "../horn-math.js";
+import { hasRounding, hasTraktrix, makeProfile } from "../horn-math.js";
 import { rimDelta } from "../rim.js";
 import { entrancePieces, LS_APP, EPS_FORM } from "./formen.js";
 import { sideProfile, buildRadial } from "./radial.js";
-import { buildRadialSewnShell, shellPlan, morphPlan, morphTurn, outerNormal } from "./morph.js";
-import { createSurfaces } from "./flaeche.js";
+import { buildRadialSewnShell, shellPlan, morphPlan, morphTurn, mouthPlan, outerNormal } from "./morph.js";
+import { createSurfaces, mouthRoundGrid } from "./flaeche.js";
 import { innerSide, kehleArc, kehleRounding } from "../edge-limit.js";
 
 function bisect(g, lo, hi, what) {
@@ -153,17 +153,22 @@ export function edgePlan(d) {
   // runder Throat: die Rundung der Rollkugel wird je Zeile gedreht und gesenkt (morph.js, morphTurn); q: dort verlässt der Fußpunkt T den
   // flachen Deckel (kx.m0). Bogenlänge und Wandpunkt je Stück; die Gerade läuft hier über den Mund hinaus
   let mo = null;
-  if (d.morph?.r > 0) {
+  if (hasRounding(d.morph)) {
     if (!kx) throw new Error("Kanten: runder Throat mit Verrundung im Seitenriss nicht abgedeckt");
     const p = morphPlan(d, { shell: true }), kG = pieces.length - 1, perLen = (p.pieces[kG].sOf(1) - p.sSeam) / p.len;
     const sOf = (k, u) => k < kG ? p.pieces[k].sOf(u) : p.sSeam + perLen * len * u;
     const kq = pieces.findIndex((_, k) => { const b = ball(k, 1); return b.front && b.m > kx.m0; });
     const uq = bisect(u => { const b = ball(kq, u); return b.front ? b.m - kx.m0 : -1; }, 0, 1, "Beginn der Kehle an der Bahn");
-    mo = { p, sOf, ...morphTurn(p, d.morph, { s: sOf(kq, uq), W: pieces[kq].P(uq), D: pieces[kq].D(uq) }) };
+    mo = { p, sOf, r: (k, u) => k < kG ? p.rAt(k, u) : p.rAt(p.kStraight, u * len / p.len), ...morphTurn(p, { s: sOf(kq, uq), W: pieces[kq].P(uq), D: pieces[kq].D(uq) }) };
     // Ende des Übergangs als Abschnittsgrenze (bis zum Mund: keine, der Radius läuft dort gerade durch 0)
-    mo.cut = k => { if (d.morph.length >= d.morph.max) return null; const a = sOf(k, 0), b = sOf(k, 1); return p.L > a + 1e-9 && p.L < b - 1e-9 ? bisect(u => sOf(k, u) - p.L, 0, 1, "Ende des Übergangs") : null; };
+    mo.cuts = k => {
+      const out = p.law.filter(([kl]) => kl === k).map(([, u]) => k < kG ? u : u * p.len / len);
+      if (d.morph.length >= d.morph.max) return out;
+      const a = sOf(k, 0), b = sOf(k, 1);
+      return p.L > a + 1e-9 && p.L < b - 1e-9 ? [...out, bisect(u => sOf(k, u) - p.L, 0, 1, "Ende des Übergangs")] : out;
+    };
   }
-  const turned = (b, X, v) => mo ? mo.turn(X, pieces[b.k].P(b.u), mo.sOf(b.k, b.u), v) : X;
+  const turned = (b, X, v) => mo ? mo.turn(X, pieces[b.k].P(b.u), mo.sOf(b.k, b.u), v, mo.r(b.k, b.u)) : X;
   const at = (b, sLen, N) => [0, 1, 2].map(i => b.C[i] + sLen * N[i]);
 
   // ── Abschnitte: Bruchstellen der Bahn aus der Konstruktion, in der Meridiankoordinate m des Mittelpunkts: Krümmungssprünge des Seiten-
@@ -182,8 +187,7 @@ export function edgePlan(d) {
       for (let j = 0; j < 50; j++) { const m = (lo + hi) / 2; ((ball(k, m).m < mb) === (b0.m < mb)) ? (lo = m) : (hi = m); }
       cuts.push((lo + hi) / 2);
     }
-    const uL = mo?.cut(k) ?? null;
-    if (uL !== null) cuts.push(uL);
+    cuts.push(...(mo?.cuts(k) ?? []));
     cuts.push(1);
     cuts.sort((x, y) => x - y);
     for (let i = 0; i + 1 < cuts.length; i++) sections.push({ k, u0: cuts[i], u1: cuts[i + 1] });
@@ -240,7 +244,8 @@ export function edgePlan(d) {
   const endCap = th => bis01(u => filletPt(gk(secs[last], u), th)[1] - hcap, "Rundung erreicht die Kappe");
   // θ_c: dort erreicht die Rundung Γ genau in der Kappenhöhe
   const thc = bisect(th => filletPt(gk(secs[last], endGamma(th)), th)[1] - hcap, 1e-9, 1 - 1e-9, "θ_c");
-  { const p = filletPt(gk(secs[last], endGamma(thc)), thc); if (!((p[0] - M[0]) * nW[0] + (p[2] - M[1]) * nW[1] > 0)) throw new Error("Kanten: Rundung trifft Γ jenseits von M"); }
+  const mouth = mo?.p.mouth ? mouthPlan({ zF, arcR: s.arcR, M, dir }) : null;   // gerundete Mundecken: die Rundung darf auf dem Mundbogen enden
+  if (!mouth) { const p = filletPt(gk(secs[last], endGamma(thc)), thc); if (!((p[0] - M[0]) * nW[0] + (p[2] - M[1]) * nW[1] > 0)) throw new Error("Kanten: Rundung trifft Γ jenseits von M"); }
   const startZ0 = F => bis01(u => F(gk(secs[0], u))[2], "Throat z = 0");
   const strips = [
     { F: (b, v) => { const q = filletPt(b, 0); return [q[0], v * q[1], q[2]]; }, end: () => locM },   // Seite
@@ -295,7 +300,7 @@ export function edgePlan(d) {
   let moOut = null;
   if (mo) {
     const kG = pieces.length - 1, toU = (k, u) => k < kG ? u : u * mo.p.len / len, atM = (k, u, v) => filletPt(ball(k, toU(k, u)), v);
-    const sections = secs.filter(sc => mo.rOf(mo.sOf(sc.k, (sc.u0 + sc.u1) / 2)) > 0).map(sc => ({ k: sc.k, u0: Math.max(0, sc.k < kG ? sc.u0 : sc.u0 * len / mo.p.len), u1: Math.min(1, sc.k < kG ? sc.u1 : sc.u1 * len / mo.p.len) })).filter(sc => sc.u1 > sc.u0);
+    const sections = secs.filter(sc => mo.r(sc.k, (sc.u0 + sc.u1) / 2) > 0).map(sc => ({ k: sc.k, u0: Math.max(0, sc.k < kG ? sc.u0 : sc.u0 * len / mo.p.len), u1: Math.min(1, sc.k < kG ? sc.u1 : sc.u1 * len / mo.p.len) })).filter(sc => sc.u1 > sc.u0);
     moOut = { p: mo.p, sections, at: atM };
     for (const sc of sections) for (let i = 1; i < 20; i++) for (let j = 0; j <= 8; j++) {
       const u = sc.u0 + (sc.u1 - sc.u0) * i / 20, q = atM(sc.k, u, j / 8);
@@ -304,9 +309,12 @@ export function edgePlan(d) {
       outerNormal(mo.p, atM, sc.k, u, j / 8);
     }
   }
+  const rimOuter = mouth && (v => { const q = filletPt(gk(secs[last], endGamma(v * thc)), v * thc); return [mouth.l([q[0], q[2]]), v === 1 ? hcap : q[1]]; });
+  let rimBend = null;
+  if (rimOuter && rimOuter(1)[0] > 0) { rimBend = bisect(v => rimOuter(v)[0], 0, 1, "Übergang von der Stirn zum Mundbogen"); for (const F of Fs[1]) F.vb = rimBend; }
   return {
-    Fs, secs, last, gk, uOf, iFlat, wFlat, hFlat: P0, M, Emd, hcap, apexZ, zF, arcR: s.arcR, sideInLast: locM > 0, kx, glatt,
-    tStart: filletPt(gk(secs[0], uOf(0, 2, 0, 1)), 1), mo: moOut, inMorph: b => !!mo && mo.rOf(mo.sOf(b.k, b.u)) !== 0,
+    rimPlan: mouth, rimBend, rimGrid: rimBend ? mouthRoundGrid(s.arcR, mo.r(kG, uM) + r) : null, rimOuter, Fs, secs, last, gk, uOf, iFlat, wFlat, hFlat: P0, M, Emd, hcap, apexZ, zF, arcR: s.arcR, sideInLast: locM > 0, kx, glatt,
+    tStart: filletPt(gk(secs[0], uOf(0, 2, 0, 1)), 1), mo: moOut, inMorph: b => !!mo && mo.r(b.k, b.u) !== 0,
   };
 }
 
@@ -317,7 +325,7 @@ export function edgePlan(d) {
 export function buildRadialEdges(kit, d) {
   const { oc } = kit, S = createSurfaces(kit), p = edgePlan(d), { secs, last, zF } = p;
   const grid = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1], vgrid = [0, 0.25, 0.5, 0.75, 1];
-  const fit = S.fitPatches(p.Fs, secs.map(() => grid), p.Fs.map(() => vgrid), EPS_FORM);
+  const vb = p.rimBend, fit = S.fitPatches(p.Fs, secs.map(() => grid), p.Fs.map((_, k) => k === 1 && vb ? [...[...vgrid.filter(v => v < vb), ...p.rimGrid.filter(v => v > vb)].filter(v => Math.abs(v - vb) > 1e-3 || v === 0 || v === 1), vb].sort((x, y) => x - y) : vgrid), EPS_FORM);
   const [SS, RL, RH, DK] = fit.surfaces;
   const sh = sf => sf.get ? sf.get() : sf;
   const isoU = (sf, u) => new oc.BRepBuilderAPI_MakeEdge(sh(sf).UIso(u)).Edge(), isoV = (sf, v) => new oc.BRepBuilderAPI_MakeEdge(sh(sf).VIso(v)).Edge();
@@ -346,12 +354,18 @@ export function buildRadialEdges(kit, d) {
   const pC = vEnd(isoU(RL[last], 1), false), Mlo = [M[0], 0, M[1]], Mhi = [M[0], hcap, M[1]], Elo = [p.Emd[0], 0, p.Emd[1]];
   const phiM = Math.atan2(M[0], M[1] - zF), capArc = circ(p.arcR + zF, hcap, 0, phiM);
   const stirn = [E3(Mhi, pC), isoU(RL[last], 1), isoU(SS[p.sideInLast ? last : last - 1], 1)].filter(nonDeg);
+  if (p.rimOuter) {
+    const outer = { faces: quarter, throat: [...throatSeg, isoU(RH[0], 0), isoU(RL[0], 0), isoU(SS[0], 0)].filter(nonDeg), throatX: vEnd(isoU(SS[0], 0), true)[0], l1: p.rimOuter(1)[0], E: p.Emd,
+      sideEnd: isoU(SS[p.sideInLast ? last : last - 1], 1), roundEnd: isoU(RL[last], 1), capFace: (...edges) => planeFace([isoU(RH[last], 1), dEnd, E3(capPt, [0, hcap, p.apexZ]), ...edges].filter(nonDeg)) };
+    const b = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { outer });
+    return { body: b.body, air: b.air, log: { ...b.log, kanten: { maxDev: fit.maxDev, gitter: fit.gitter }, luft: "genäht" } };
+  }
   quarter.push(planeFace([isoU(RH[last], 1), dEnd, E3(capPt, [0, hcap, p.apexZ]), capArc, E3(Mhi, pC)].filter(nonDeg)));
   const throat = [...throatSeg, isoU(RH[0], 0), isoU(RL[0], 0), isoU(SS[0], 0)].filter(nonDeg);
   const log = { kanten: { R: p.kx?.R ?? null, glatt: p.glatt, maxDev: fit.maxDev, gitter: fit.gitter, flaechen: quarter.length } };
   // mit den Innenflächen und Lamellen der genähten Schale (morph.js) direkt zur Schale genäht
   let sewn = true;
-  try { shellPlan({ ...d, edgeR: 0 }); } catch (err) { if (d.morph?.r > 0) throw err; sewn = false; }
+  try { shellPlan({ ...d, edgeR: 0 }); } catch (err) { if (hasRounding(d.morph)) throw err; sewn = false; }
   if (sewn) {
     const b = buildRadialSewnShell(kit, { ...d, edgeR: 0 }, { outer: { faces: quarter, throat, throatX: vEnd(isoU(SS[0], 0), true)[0], capArc, stirn, E: p.Emd } });
     return { body: b.body, air: b.air, log: { ...b.log, ...log, luft: "genäht" } };

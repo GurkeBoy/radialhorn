@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   createHornMath, makeProfile, crossSection, entrancePoints, linearWallPoints,
-  wallPoint, cornerRadius, cornerDeficit, maxMorphLength, throatMorph, mouthRounding, maxMouthRound, mouthArea, frequencyEstimates,
+  wallPoint, cornerRadius, cornerDeficit, maxMorphLength, throatMorph, mouthRounding, mouthBend, maxMouthRound, mouthArea, frequencyEstimates,
 } from "./horn-math.js";
 import { areaCurve } from "./simulation.js";
 
@@ -155,6 +155,27 @@ describe("Mundverrundung (mouthRounding)", () => {
       for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; wallPoint(s, profile, mid).sWall < sw ? (lo = mid) : (hi = mid); }
       expect(cornerRadius(sw, morph)).toBeLessThanOrEqual(wallPoint(s, profile, lo).hWall + 1e-6);
     }
+  });
+
+  it("weicher Verlauf (mouthBend): Gerade, wo sie unter den Grenzen bleibt; sonst so wenig gebogen wie nötig, ohne Knick, nie über einer Grenze", () => {
+    const n = 640, us = Array.from({ length: n + 1 }, (_, i) => i / n), at = (from, R, bend) => us.map(u => cornerRadius(u * 100, { r: from, length: 100, mouth: { R, S: 100, from, bend } }));
+    const free = us.map(() => 1e3);
+    expect(mouthBend(us, free, 40, 0)).toEqual({ u0: 0, k: 0, flat: false });
+    // eckiger Throat: Grenze 10 + 90·u² schneidet die Gerade auf 80
+    const lim = us.map(u => 10 + 90 * u * u), r = at(0, 80, mouthBend(us, lim, 80, 0));
+    expect(Math.max(...r.map((x, i) => x - lim[i]))).toBeLessThanOrEqual(1e-9);
+    expect(Math.min(...r.slice(1, -1).map((x, i) => lim[i + 1] - x))).toBeLessThan(1e-9);   // berührt sie: weniger Biegung ginge nicht
+    expect(r[1] * n).toBeGreaterThan(20);                                                   // beginnt mit einer Steigung
+    // runder Throat: bis 0,2 nur der Throatradius erlaubt, dann steil steigend
+    const lim2 = us.map(u => u <= 0.2 ? 25 : 25 + 200 * (u - 0.2)), b2 = mouthBend(us, lim2, 60, 25), r2 = at(25, 60, b2);
+    expect(b2.u0).toBeGreaterThanOrEqual(0.2);
+    expect(b2.u0).toBeLessThan(0.2 + 2 / n);
+    expect(Math.max(...r2.map((x, i) => x - lim2[i]))).toBeLessThanOrEqual(1e-9);
+    expect(r2.at(-1)).toBe(60);
+    // ohne Knick: der Sprung der Steigung zwischen Nachbarzellen geht mit der Zellbreite gegen 0 (heutige Regel bis 2026-12-30: 0,1 je mm)
+    const slope = r2.slice(1).map((x, i) => (x - r2[i]) * n / 100);
+    expect(Math.max(...slope.slice(1).map((x, i) => Math.abs(x - slope[i])))).toBeLessThan(0.01);
+    for (const c of [r, r2]) for (let i = 1; i <= n; i++) expect(c[i]).toBeGreaterThanOrEqual(c[i - 1] - 1e-12);
   });
 
   it("zusammen mit dem Übergang am Throat: eine einzige Rampe vom Treiberkreis rt auf R, ohne Delle; die Übergangslänge gilt nicht mehr", () => {

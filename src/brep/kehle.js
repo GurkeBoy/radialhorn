@@ -18,9 +18,9 @@
  * Übergang erst hinter dem Zylinder beginnen lassen. Bis zur Ecke bleibt dort nur gut 1 mm; der Radius reichte für gekippte Rippen nicht mehr, und
  * der Rand der Deckelfläche lief durch die Ecke zwischen Rippe und Zylinder.
  */
-import { makeProfile } from "../horn-math.js";
+import { hasRounding, makeProfile } from "../horn-math.js";
 import { FILL_MAX, innerSide } from "../edge-limit.js";
-import { entrancePieces } from "./formen.js";
+import { entrancePieces, wallFold } from "./formen.js";
 
 function bisect(g, lo, hi) { for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; if (g(m) < 0) lo = m; else hi = m; } return (lo + hi) / 2; }
 
@@ -48,9 +48,11 @@ export function bossExits(d) {
 function wallAtFocus(d) {
   const zF = d.s.zFocus, pieces = entrancePieces(d.s, d.rt);
   const out = (P, D) => { const l = Math.hypot(...D); return [P[0] + d.wall * D[1] / l, P[1] - d.wall * D[0] / l]; };
-  for (const p of pieces) { const X = u => out(p.P(u), p.D(u)); if (X(0)[1] < zF && X(1)[1] >= zF) return zF + X(bisect(u => X(u)[1] - zF, 0, 1))[0]; }
+  // Schlaufe der Parallele: die Wand der Traktrix nur bis zum Schnitt mit der Geraden
+  const dir = [Math.sin(d.s.alpha2), Math.cos(d.s.alpha2)], fold = wallFold(pieces, dir, d.wall);
+  for (const p of pieces) { const X = u => out(p.P(u), p.D(u)), u1 = fold && p === pieces.at(-1) ? fold.ua : 1; if (X(0)[1] < zF && X(u1)[1] >= zF) return zF + X(bisect(u => X(u)[1] - zF, 0, u1))[0]; }
   // in der geraden Wand dahinter
-  const T = pieces.at(-1).P(1), dir = [Math.sin(d.s.alpha2), Math.cos(d.s.alpha2)], X = out(T, dir);
+  const X = fold ? fold.X : out(pieces.at(-1).P(1), dir);
   return X[1] < zF ? zF + X[0] + (zF - X[1]) * dir[0] / dir[1] : -Infinity;
 }
 
@@ -65,7 +67,7 @@ export function outerCrease(d) { const k = creaseForm(d); return k?.stays ? null
 export const cornerStays = d => !!creaseForm(d)?.stays;
 
 function creaseForm(d) {
-  if (!(d.wall > 0) || !(d.morph?.r > 0) || d.fillet || d.edgeR > 0) return null;
+  if (!(d.wall > 0) || !(hasRounding(d.morph)) || d.fillet || d.edgeR > 0) return null;
   const t = d.wall, side = innerSide(d.s, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT)), z0 = side.zK + 1e-9, P = side.h0 + t;
   if (!(side.par(z0).m > 0)) return null;   // Profil beginnt ohne Steigung: kein Knick
   // Parallele der Aufweitung über dem Profilpunkt z: Stelle w, Höhe, Steigung, zweite Ableitung nach w

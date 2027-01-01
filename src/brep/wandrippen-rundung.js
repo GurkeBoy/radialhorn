@@ -12,6 +12,7 @@
  * Nicht abgedeckt (wirft): Rundung enger als 2·MIN_DEPTH; eine Rippe, die die Rundung anders als mit ihren Enden berührt; Rampe, die
  * erst auf dem Deckel beginnt oder die Rampe am anderen Ende trifft.
  */
+import { hasRounding } from "../horn-math.js";
 import { shellPlan, roundingTouched } from "./morph.js";
 import { ribCurve } from "../wall-ribs.js";
 import { DECK_END, flushBreak, flushHeight, flushPoint, rampAt, rampGap } from "../rib-corner.js";
@@ -674,7 +675,7 @@ const depthOf = (want, map, what) => { const depth = Math.min(want, map.rMin / 2
 
 /** Querrippen der Seitenwände, die im runden Übergang liegen (dort endet die ebene Seite unter dem Deckel) oder die ein Ring mitbaut (ringsOnRounding). */
 const sidesOnRounding = (d, F) => {
-  const half = d.wallRibs.thickness / 2, tauL = d.morph?.r > 0 ? F.sp.mo.tauL : null;
+  const half = d.wallRibs.thickness / 2, tauL = hasRounding(d.morph) ? F.sp.mo.tauL : null;
   return F.cross.filter(c => { if (c.ring || tauL === null) return !!c.ring; const a = F.sp.offAt(c.tau), b = F.sp.offAt(tauL); return c.tau < tauL || Math.hypot(a[0] - b[0], a[1] - b[1]) <= half; });
 };
 /** Durchgehende Rippen, die roundEnds an beiden Enden baut: je Rippe ein Ende. */
@@ -690,7 +691,7 @@ const sameSpot = (rib, c) => rib.rimZ !== undefined && c.z !== undefined && Math
  */
 export function roundSides(d, G, ends = roundEnds(d, G)) {
   const own = [], skip = new Set(), joined = [];
-  if (!d.wallRibs.flank || !(d.morph?.r > 0 || d.wallRibs.flank.cross.some(c => c.ring))) return { own, skip, joined };
+  if (!d.wallRibs.flank || !(hasRounding(d.morph) || d.wallRibs.flank.cross.some(c => c.ring))) return { own, skip, joined };
   const w = d.wallRibs, half = w.thickness / 2, F = flankGeometry(d);
   let R = null;
   for (const c of sidesOnRounding(d, F)) {
@@ -918,7 +919,7 @@ export function ringsOnRounding(d) {
   const w = d.wallRibs;
   if (!(d.wall > 0) || !w?.flank || !w.ribs.some(r => r.corner) || d.edgeR > 0) return d;
   let touched = () => false;
-  if (d.morph?.r > 0) try { touched = roundingTouched(shellPlan(d)); } catch { return d; }
+  if (hasRounding(d.morph)) try { touched = roundingTouched(shellPlan(d)); } catch { return d; }
   const zs = new Set(), ribs = w.ribs.map(rib => {
     if (!rib.corner) return rib;
     const c = ribCurve(d.s, rib.form), onRound = rib.range.map(t => touched(...c.P(t), w.thickness / 2)), sharp = !onRound.some(Boolean), rim = sharp ? outerEnds(rib) : onRound;
@@ -1035,7 +1036,7 @@ function jointOf(d, G, { rib, sp, m, side, s1, from, what }) {
  *   lean: schräge Naht am Ende der Rampe (rampSeam) oder null; gekippt mit Bauhöhe dazu capped (capSections); secs und lam bleiben ohne sie (die Prüfung rechnet sie selbst ein)
  */
 export function roundEnds(d, G) {
-  const w = d.wallRibs, half = w.thickness / 2, morph = d.morph?.r > 0, sharp = w.ribs.some(r => r.sharp), out = [];
+  const w = d.wallRibs, half = w.thickness / 2, morph = hasRounding(d.morph), sharp = w.ribs.some(r => r.sharp), out = [];
   if (!morph && !sharp) return [];
   const round = morph ? roundingOf(d, G) : null, touched = morph ? roundingTouched(round.sp0) : null;
   const F = w.flank ? flankGeometry(d) : null, near = F ? sidesOnRounding(d, F) : [], edge = sharp ? sharpRounding(d, G, F) : null;

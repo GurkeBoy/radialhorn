@@ -24,6 +24,7 @@
 //
 // Koordinaten wie horn-mesh.js: [x, h, z], Ursprung auf der Hornachse in der Throat-Ebene.
 import { wavefrontAtAxis } from "./horn-math.js";
+import { LIST_ITEM_BOUNDS } from "./bounds.js";
 import { resolveFlankRibs, flankRibBodies, jointOverlap, flankOutlines, crossAxes } from "./flank-ribs.js";
 import { plateBody, plateOutline, pathNormals, heightIndex, volumeOf, cumulative, arcPosition, simplifyPlate, cylinderBody, RAMP_SHAPES, rampShape, ROOT_DIP, profileTop, rootFit, tiltPoint, tiltOf, framePoint, stationPlaces, chainBody } from "./plate-body.js";
 import { cornerAngles, cornerStations, DECK_END, edgeFrame, flushBreak, flushHeight, joinedCorner, rampAt, rampGap } from "./rib-corner.js";
@@ -1546,17 +1547,17 @@ export function checkCrossingIds(value, pattern = CROSSING_ID) {
 export function checkRibNodes(value) {
   if (!Array.isArray(value)) return { value: [], invalid: true };
   let invalid = false;
-  const num = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : (invalid = true, d));
+  const num = (v, d, [lo, hi]) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : (invalid = true, d));
   const out = value.slice(0, 32).flatMap(n => {
     if (!n || typeof n !== "object" || Array.isArray(n) || typeof n.rib !== "string" || !/^[LQ]\d+$/.test(n.rib)) { invalid = true; return []; }
     const spokes = Array.isArray(n.spokes) ? n.spokes.slice(0, 8).flatMap(sp => sp && typeof sp === "object"
-      ? [{ angle: num(sp.angle, 90), length: num(sp.length, 60) }] : (invalid = true, [])) : (invalid = true, []);
+      ? [{ angle: num(sp.angle, 90, LIST_ITEM_BOUNDS.spokeAngle), length: num(sp.length, 60, LIST_ITEM_BOUNDS.spokeLength) }] : (invalid = true, [])) : (invalid = true, []);
     return [{
-      rib: n.rib, s: num(n.s, NODE_DEFAULT.s), spokes,
+      rib: n.rib, s: num(n.s, NODE_DEFAULT.s, LIST_ITEM_BOUNDS.nodeS), spokes,
       mirror: typeof n.mirror === "boolean" ? n.mirror : (invalid = true, true),
       boss: typeof n.boss === "boolean" ? n.boss : (invalid = true, false),
-      bossD: num(n.bossD, NODE_DEFAULT.bossD), bossH: num(n.bossH, NODE_DEFAULT.bossH),
-      boreD: num(n.boreD, NODE_DEFAULT.boreD), boreDepth: num(n.boreDepth, NODE_DEFAULT.boreDepth),
+      bossD: num(n.bossD, NODE_DEFAULT.bossD, LIST_ITEM_BOUNDS.bossD), bossH: num(n.bossH, NODE_DEFAULT.bossH, LIST_ITEM_BOUNDS.bossH),
+      boreD: num(n.boreD, NODE_DEFAULT.boreD, LIST_ITEM_BOUNDS.boreD), boreDepth: num(n.boreDepth, NODE_DEFAULT.boreDepth, LIST_ITEM_BOUNDS.boreDepth),
     }];
   });
   if (value.length > 32) invalid = true;

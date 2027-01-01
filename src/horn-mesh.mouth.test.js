@@ -20,13 +20,14 @@ describe("geschlossen und gleichsinnig", () => {
   for (const [name, s] of [["Traktrix", solve(60)], ["Traktrix + Klothoide", solve(60, 30)]]) {
     const profile = profileOf(s);
     for (const [throatName, throat] of [["eckiger Throat", null], ["runder Throat", throatMorph(s, RT, 150)]]) {
-      for (const R of [15, 60, maxMouthRound(H_MOUTH / 2, s.arcR)]) {
+      // 1 und 5: kleiner als die Wand, außen bleibt zwischen Deckel und Rundung ein Eckstreifen
+      for (const R of [1, 5, 15, 60, maxMouthRound(H_MOUTH / 2, s.arcR)]) {
         const morph = mouthRounding(s, profile, throat, R);
         it(`${name}, ${throatName}, R = ${R.toFixed(0)}: Luftvolumen`, () => {
           expect(edgeCheck(tris(buildHornGeometry(s, RT, profile, null, morph)))).toEqual({ open: 0, flipped: 0 });
         });
         it(`${name}, ${throatName}, R = ${R.toFixed(0)}: Schale mit scharfen und gerundeten Außenkanten`, () => {
-          for (const edge of [0, T]) {
+          for (const edge of [0, 3, T]) {
             expect(edgeCheck(tris(buildShellGeometry(s, RT, profile, null, T, null, edge, morph))), `Kantenradius ${edge}`).toEqual({ open: 0, flipped: 0 });
           }
         });

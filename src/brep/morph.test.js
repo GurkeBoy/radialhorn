@@ -23,6 +23,9 @@ const CASES = [
   ["Übergang 200 mm, bis in den geraden Bereich", { morphOn: true, morphLength: 200 }],
   ["Übergang bis zum Mund", { morphOn: true, morphLength: 100000 }],
   ["Übergangsbogen (Klothoide) im Eingang", { morphOn: true, clothoidOn: true }],
+  // der Deckel steigt schon im Eingang: Zeilen ab dort Höhenlinien (morph.js, rowBlend)
+  ["Verrundung im Seitenriss", { morphOn: true, filletOn: true }],
+  ["Verrundung im Seitenriss, Übergang 200 mm", { morphOn: true, filletOn: true, morphLength: 200 }],
   ["luft-uebergang-doppelt (Netz mit doppelten Kanten)", known("luft-uebergang-doppelt")],
 ];
 
@@ -44,9 +47,8 @@ describe("runder Throat, Luftvolumen", () => {
     expect(fc.strahlen).toBeGreaterThan(50);
   }, 600000);
 
-  it("nicht abgedeckt: Mundecken, Verrundung im Seitenriss (Deckel im Eingang nicht eben), ohne Traktrix", () => {
-    expect(brepUncovered(design({ morphOn: true, mouthRoundOn: true }))).toContain("mouthRound");
-    expect(brepUncovered(design({ morphOn: true, filletOn: true }))).toContain("morph");
+  it("abgedeckt auch mit Mundecken und Verrundung im Seitenriss; nicht ohne Traktrix", () => {
+    for (const o of [{ morphOn: true }, { filletOn: true }, { morphOn: true, filletOn: true }]) expect(brepUncovered(design({ mouthRoundOn: true, ...o }))).toEqual([]);
     expect(brepUncovered(design({ morphOn: true, Lt: 0 }))).toContain("morph");
   });
 

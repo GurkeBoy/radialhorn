@@ -4,7 +4,7 @@
  * Radius t um das Profil (Definition der Wandstärke); am Mund Strahlen parallel zur geraden Wand gegen die Stirnfläche nach rim.js.
  */
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
-import { traktrixPoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
+import { hasRounding, traktrixPoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
 import { TIP_WIDTH, TIP_MAX_SHARE, MIN_CHANNEL } from "../vanes.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
@@ -14,7 +14,7 @@ import { flangeRim } from "./flansch.js";
 import { createSurfaces } from "./flaeche.js";
 import { ribPoint, slopeAt, ribThickness, ribPlan } from "./stuetzrippen.js";
 import { deckGeometry } from "./wandrippen.js";
-import { JOINT_GAP, deckRamps, ROUGH_EPS } from "./wandrippen-rampen.js";
+import { JOINT_GAP, deckRamps, rampLaw, ROUGH_EPS } from "./wandrippen-rampen.js";
 import { outerCrease } from "./kehle.js";
 import { onRule } from "./rippenseiten.js";
 import { deckSection, endFoot, roundEnds, roundSides } from "./wandrippen-rundung.js";
@@ -330,7 +330,7 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   const r = { senkrecht: 0, waagerecht: 0, hInnen: 0, hAussen: 0, xInnen: 0, xAussen: 0, hInnenS: 0, hAussenS: 0, xInnenS: 0, xAussenS: 0, platteAnschluss: 0 };
   const th = d.flange?.thickness ?? 0, vr = d.vanes?.ok ? vaneReference(d) : null;
   // runder Throat: senkrechte Strahlen nur über dem Deckel, nicht durch die Rundung (die prüft radialMorphShellCheck)
-  const inRound = d.morph?.r > 0 ? morphRoundZone(d) : () => false;
+  const inRound = hasRounding(d.morph) ? morphRoundZone(d) : () => false;
   // senkrechte Strahlen über der Luft, innerhalb des Mundbogens und mit Abstand t vor ihm (dort endet der Deckel). Steigung längs des
   // Strahls = f′ · |∇r| mit |∇r| = 1 vor dem Fokus, √2 dahinter
   const nv = pick(dense, 13, 5), nh = pick(dense, 12, 4), rays = [];
@@ -371,7 +371,7 @@ export function radialFormulaCheck(kit, d, body, dense = true) {
   shoot(kit, body, rays);
   // Stirn der Seitenwände: Strahlen entlang der geraden Wand, beide Seiten, in mehreren Höhen innerhalb der Mundhöhe
   if (s.Ls > LS_APP) Object.assign(r, mouthCheck(kit, body, M, T, Er, a, t, (q, [sd, h]) => [sd * q[0], h, q[1]],
-    [1, -1].flatMap(sd => pick(dense, [0, 0.25, -0.25, 0.45, -0.45], [0.25, -0.45]).map(k => [sd, k * hMouth])), pick(dense, MOUTH_F, MOUTH_F_FEW)));
+    [1, -1].flatMap(sd => pick(dense, [0, 0.25, -0.25, 0.45, -0.45], [0.25, -0.45]).map(k => [sd, 2 * k * (hMouth / 2 - (d.morph?.mouth?.R ?? 0))])), pick(dense, MOUTH_F, MOUTH_F_FEW)));
   return r;
 }
 
@@ -422,7 +422,8 @@ export function radialMorphAirCheck(kit, d, body, dense = true) {
   // rayHitsMany ordnet Ergebniskanten über die Gerade zu (offener Befund) – gebündelt bekam der Throatstrahl das Stück des Mundstrahls
   const mouthRays = [];
   for (const f of pick(dense, [0, 0.3, 0.6, 0.9], [0.3, 0.9])) for (const hf of pick(dense, [0, 0.4, 0.8], [0.4])) {
-    const xm = f * s.xMouth, hm = hf * hMouth / 2, zArc = zF + Math.sqrt(s.arcR ** 2 - xm * xm);
+    const xm = f * s.xMouth, hm = hf * hMouth / 2, rM = d.morph.mouth?.R ?? 0, zArc = zF + Math.sqrt(s.arcR ** 2 - xm * xm);
+    if (rM > 0) { const l = s.arcR * (s.alpha2 - Math.atan2(xm, zArc - zF)), dl = Math.max(0, rM - l); if (hm > hMouth / 2 - rM + Math.sqrt(Math.max(0, rM * rM - dl * dl)) - 0.5) continue; }   // neben der Rundung ist keine Luft
     mouthRays.push({ ray: [[xm, hm, zArc - 5], [xm, hm, zArc + 20]], take: segs => {
       const [, top] = one(segs, `Mundstrahl x ${xm.toFixed(1)}, h ${hm.toFixed(1)}`);
       r.strahlen++; r.mund = Math.max(r.mund, Math.abs(top - 5) * (zArc - zF) / s.arcR);
@@ -435,6 +436,28 @@ export function radialMorphAirCheck(kit, d, body, dense = true) {
 /** Runder Throat an der Schale: Außenpunkte der Rundung und gerundete Abschnitte der Wand (shellPlan bzw. edgePlan). */
 const morphShellForm = d => (d.edgeR > 0 ? edgePlan(d) : shellPlan(d)).mo;
 
+/** Gerundete Mundecken: Punkt des Rands zwischen der Rundung innen (Punkt I) und außen (Linie v) im Anteil w, gerade auf der abgewickelten Mundfläche */
+function mouthRimAt(d) {
+  const e = d.edgeR > 0 ? edgePlan(d) : shellPlan(d), at = e.rimOuter ?? (v => e.rim.outer(v, e.outer.round.secs.at(-1).a)), mp = e.rimPlan ?? e.rim.mp;
+  return (I, v, w) => { const [l, h] = at(v), l0 = mp.l([I[0], I[2]]), [x, z] = mp.at(l0 + (l - l0) * w); return [x, I[1] + (h - I[1]) * w, z]; };
+}
+
+/**
+ * Gerundete Mundecken: jede Linie v der Außenrundung endet auf der Mundfläche, vor dem Ende der Wand; dahinter gilt die Formel, aber dort ist kein
+ * Körper. Ergebnis (Abschnitt, v) → u, bis zu dem der Körper reicht, null ganz dahinter. Mundfläche hier aus der Geometrie des Horns, nicht aus dem Bau.
+ */
+function mouthEnd(d, at) {
+  const { s } = d, a = s.alpha2, M = [s.arcR * Math.sin(a), s.zFocus + s.arcR * Math.cos(a)];
+  const beyond = (sc, u, v) => { const [x, , z] = at(sc.k, u, v), lat = (x - M[0]) * Math.cos(a) - (z - M[1]) * Math.sin(a); return (lat >= 0 ? (x - M[0]) * Math.sin(a) + (z - M[1]) * Math.cos(a) : Math.hypot(x, z - s.zFocus) - s.arcR) > 0; };
+  return (sc, v) => {
+    if (!beyond(sc, sc.u1, v)) return sc.u1;
+    if (beyond(sc, sc.u0, v)) return null;
+    let lo = sc.u0, hi = sc.u1;
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (beyond(sc, m, v)) hi = m; else lo = m; }
+    return lo;
+  };
+}
+
 /** Liegt (x, z) in der Draufsicht neben dem Deckel, also über der inneren oder äußeren Rundung? */
 function morphRoundZone(d) {
   const { p, sections, at } = morphShellForm(d), table = [];
@@ -442,6 +465,19 @@ function morphRoundZone(d) {
   const zEnd = Math.max(...table.map(q => q[0]));
   // kleinste Breite des Deckels im Umkreis von 3 mm in z (die Stellen der Tabelle liegen dichter)
   return (x, z) => z <= zEnd + 1 && Math.abs(x) > Math.min(...table.filter(q => Math.abs(q[0] - z) <= 3).map(q => q[1]), Infinity) - 0.5;
+}
+
+/**
+ * Abstand des Punkts P von der Oberfläche des Körpers [mm], wenn A außerhalb und B im Material liegt, sonst null. Der Abstand eines Punkts zum
+ * Körper ist genau im Material 0 (BRepExtrema_DistShapeShape), zur Schale überall der zur Oberfläche.
+ */
+export function surfaceGap(kit, body, A, P, B) {
+  const { oc } = kit, solid = kit.parts(body, "TopAbs_SOLID")[0], shell = kit.parts(body, "TopAbs_SHELL")[0];
+  const gap = (Q, shape) => {
+    const p = new oc.gp_Pnt(...Q), v = new oc.BRepBuilderAPI_MakeVertex(p), x = new oc.BRepExtrema_DistShapeShape(v.Vertex(), shape);
+    try { if (!x.IsDone()) throw new Error("Formelprüfung: Abstand zur Oberfläche nicht bestimmt"); return x.Value(); } finally { x.delete(); v.delete(); p.delete(); }
+  };
+  return gap(A, solid) > 0 && gap(B, solid) === 0 ? gap(P, shell) : null;
 }
 
 /**
@@ -454,8 +490,15 @@ export function radialMorphShellCheck(kit, d, body, dense = true) {
   const { p, sections, at } = morphShellForm(d), vr = d.vanes?.ok ? vaneReference(d) : null, th = d.flange?.thickness ?? 0, out = 5, rays = [], r = { uebergangStrahlen: 0, uebergangInnen: 0, uebergangAussen: 0, uebergangThroat: 0 };
   let q = 0;
   const shootAt = (A, Bp, key, want, what) => { const m = QUADS[q++ % 4]; rays.push({ ray: [quad(A, m), quad(Bp, m)], take: segs => {
-    if (!segs.length) throw new Error(`Formelprüfung Übergang: ${what} trifft nichts`);
-    r.uebergangStrahlen++; r[key] = Math.max(r[key], Math.abs(segs[0][0] - want));
+    r.uebergangStrahlen++;
+    // Strahl ohne Durchstoß: ganz im Material oder ganz außerhalb. Liegen seine Enden aber auf verschiedenen Seiten, hat der Schnitt sich geirrt
+    // (OpenCascade verfehlt vereinzelt eine Fläche) – dann der Abstand des Sollpunkts zur Oberfläche
+    const l = Math.hypot(...Bp.map((x, i) => x - A[i])), crossed = segs.length && (segs[0][0] > 1e-9 || segs[0][1] < l - 1e-9);
+    const P = A.map((x, i) => x + (Bp[i] - x) * want / l), dev = crossed ? Math.abs(segs[0][0] - want) : surfaceGap(kit, body, quad(A, m), quad(P, m), quad(Bp, m));
+    if (dev === null) throw new Error(`Formelprüfung Übergang: ${what} trifft ${segs.length ? "keine Außenseite" : "nichts"}`);
+    if (!crossed) r.uebergangAbstand = (r.uebergangAbstand ?? 0) + 1;
+    if (dev > EPS_FORM && dev > r[key]) r[`${key}Ort`] = what;
+    r[key] = Math.max(r[key], dev);
   } }); };
   const ws = pick(dense, [0.1, 0.3, 0.5, 0.7, 0.9], [0.3, 0.7]), vs = pick(dense, [0.15, 0.4, 0.6, 0.85], [0.3, 0.7]);
   const inside = (sc, w, v) => {
@@ -476,14 +519,28 @@ export function radialMorphShellCheck(kit, d, body, dense = true) {
     for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (zAt(sc, m) > 0) hi = m; else lo = m; }
     inside(sc, lo, v);
   }
-  for (const sc of sections) for (const w of ws) for (const v of vs) {
-    const u = sc.u0 + (sc.u1 - sc.u0) * w, O = at(sc.k, u, v);
-    if (O[2] < 1) continue;   // vor bzw. an der Throat-Ebene
-    const N = outerNormal(p, at, sc.k, u, v);
-    if (th > 0 && O[2] + Math.min(0, out * N[2]) < th + 1) continue;   // in bzw. aus der Platte
-    shootAt(O.map((x, i) => x + out * N[i]), O.map((x, i) => x - d.wall / 2 * N[i]), "uebergangAussen", out, `außen z ${O[2].toFixed(1)}, v ${v}`);
+  const endOf = d.morph.mouth ? mouthEnd(d, at) : sc => sc.u1;
+  for (const sc of sections) for (const v of vs) {
+    const u1 = endOf(sc, v);
+    if (u1 === null) continue;
+    for (const w of ws) {
+      const u = sc.u0 + (u1 - sc.u0) * w, O = at(sc.k, u, v);
+      if (O[2] < 1) continue;   // vor bzw. an der Throat-Ebene
+      const N = outerNormal(p, at, sc.k, u, v);
+      if (th > 0 && O[2] + Math.min(0, out * N[2]) < th + 1) continue;   // in bzw. aus der Platte
+      shootAt(O.map((x, i) => x + out * N[i]), O.map((x, i) => x - d.wall / 2 * N[i]), "uebergangAussen", out, `außen z ${O[2].toFixed(1)}, v ${v}`);
+    }
   }
-  for (const a of pick(dense, [10, 35, 60, 85], [20, 70])) {
+  // Rand am Mund zwischen innerer und äußerer Rundung: auf dem Mundbogen bzw. der Stirn, von vorn entlang der Wand
+  if (d.morph.mouth) {
+    const rimAt = mouthRimAt(d), dir = [p.dir[0], 0, p.dir[1]];
+    r.mundRand = 0;
+    for (const v of pick(dense, [0.1, 0.3, 0.5, 0.7, 0.9], [0.25, 0.75])) for (const w of pick(dense, [0.2, 0.5, 0.8], [0.3, 0.7])) {
+      const P = rimAt(morphInner(p, p.kStraight, 1, v), v, w);
+      shootAt(P.map((x, i) => x + out * dir[i]), P.map((x, i) => x - d.wall / 2 * dir[i]), "mundRand", out, `Mundrand v ${v}, w ${w}`);
+    }
+  }
+  if (d.morph.r > 0) for (const a of pick(dense, [10, 35, 60, 85], [20, 70])) {
     const c = Math.cos(a * Math.PI / 180), h = Math.sin(a * Math.PI / 180), R = d.rt + d.wall / 4;
     shootAt([R * c, R * h, -10], [R * c, R * h, 0.05], "uebergangThroat", 10, `Throat ${a}°`);
   }
@@ -866,6 +923,9 @@ export function wallRibCheck(kit, d0, b, dense = true) {
       if (f * sp.L < 6 || (1 - f) * sp.L < 6) continue;
       spot(rib, sp, sp.a + f * (sp.b - sp.a));
     }
+    // dicht vor beiden Enden: ein abgeschnittenes Ende läge sonst zwischen der letzten Stelle und dem Rand
+    const near = Math.max(6, 2 * w.thickness) / sp.L;
+    if (near < 0.25) for (const f of [near, 1 - near]) spot(rib, sp, sp.a + f * (sp.b - sp.a));
     const R = ramps.get(rib);
     if (R) for (const E of R.ends) for (const s of [E.Lr / 2, 0.9 * E.Lr]) if (s >= 6) spot(rib, R.sp, E.at(s));
   }
@@ -875,11 +935,15 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   // Stück der Geraden zu, durch deren Verlängerung seine Mitte läuft – wo die Wand eben ist, liefe die Normale des Bodens durch die Mitte
   // des Seitenstrahls am Deckel (gemessen 2026-12-14, beim Versuch, Deckel und Boden zusammenzulegen). Senkrecht: ein Strahl durch beide
   // Seiten am Körper, derselbe an der Schale, dann quer.
-  const batches = [[], [], [], [], [], []], at = (f, o, lam) => [0, 1, 2].map(k => f.P[k] + o * f.B[k] + lam * f.N[k]);
-  const shoot = (k, ray, what, take) => batches[k].push({ ray, what, take });
+  // Oben und unten im selben Bündel (gespiegelt an der Mittelebene, sie kreuzen sich nicht): jeder Schnitt mit dem Horn hält rund 270 MB wasm-Speicher fest,
+  // gleich ob 11 oder 66 Strahlen (gemessen 2026-12-31); mit sechs Bündeln kam die Prüfung bei dicker Wand an die 4 GB einer Instanz
+  const batches = [[], [], []], at = (f, o, lam) => [0, 1, 2].map(k => f.P[k] + o * f.B[k] + lam * f.N[k]);
+  const shoot = (k, ray, what, take, empty = false) => batches[k].push({ ray, what, take, empty });
   const where = q => `${q.rib.id} bei x ${q.x.toFixed(1)}, z ${q.z.toFixed(1)}`;
   const fr = G.tilt ? spots.map(q => G.frame(q.sp, q.t)) : null;
-  const deckY = new Map();
+  const deckY = new Map(), upright = q => [[q.x, -BIG, q.z], [q.x, BIG, q.z]];
+  // |h| oben, unten; negativ: auf dieser Seite der Mittelebene kein Stück (ohne jedes Stück auf beiden), das klärt die Nachmessung unten
+  const edge = hs => hs.length ? [hs.at(-1)[1] - BIG, BIG - hs[0][0]] : [-BIG, -BIG];
   for (const sg of sides) {
     const my = p => [p[0], sg * p[1], p[2]];
     spots.forEach((q, i) => {
@@ -888,21 +952,20 @@ export function wallRibCheck(kit, d0, b, dense = true) {
         // Bauhöhe: entlang der Normalen nur bis zur Ebene (unter 1 mm Rest nicht geprüft)
         const Hq = w.cap === null || fr[i].N[1] < 1e-9 ? H * q.f : Math.min(H * q.f, (w.cap - fr[i].P[1]) / fr[i].N[1]);
         if (w.cap !== null && Hq < 1) return;
-        if (!q.bent) shoot(sg > 0 ? 0 : 3, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
+        if (!q.bent) shoot(0, [my(at(fr[i], 0, -1)), my(at(fr[i], 0, H + 20))], `Normale ${where(q)}`, hs => { r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(hs.at(-1)[1] - (1 + Hq))); });
         // Seitenfläche: Fußpunkt der Seite auf halbe Höhe gehoben, Strahl von 2 mm außen quer durch die Rippe, erster Eintritt bei 2 (unter
         // 1 mm Rippenhöhe nicht: der Strahl streifte die Wand)
         if (Hq >= 1) for (const e of [1, -1]) {
           const P = onRule(G.sideOf(q.sp, e, half, q.rib.range).rule, q.t, Hq / 2);
-          shoot((sg > 0 ? 0 : 3) + (e > 0 ? 1 : 2), [my(P.map((v, k) => v + e * 2 * fr[i].B[k])), my(P.map((v, k) => v - e * (w.thickness + 4) * fr[i].B[k]))], `Seite ${e > 0 ? "+" : "−"} ${where(q)}`,
+          shoot(e > 0 ? 1 : 2, [my(P.map((v, k) => v + e * 2 * fr[i].B[k])), my(P.map((v, k) => v - e * (w.thickness + 4) * fr[i].B[k]))], `Seite ${e > 0 ? "+" : "−"} ${where(q)}`,
             hs => { const dd = Math.abs(hs[0][0] - 2); if (dd > r.wandrippeSeiten) r.wandrippeSeitenOrt = `Seite ${e > 0 ? "+" : "−"} ${where(q)}, Stücke ${hs.length}`; r.wandrippeSeiten = Math.max(r.wandrippeSeiten, dd); });
         }
       } else if (sg === sides[0]) {
         // senkrecht ein Strahl durch das ganze Horn (Deckel und Boden auf derselben Geraden): Oberkante oben = Ende des letzten Stücks,
         // unten = Beginn des ersten; dieselben Strahlen an der Schale ohne Rippen (zweiter Schnitt) geben die Fläche. Quer auf halber Höhe
         // die Breite – die Querstrahlen hängen von der Fläche ab und folgen im dritten Schritt.
-        const edge = hs => [hs.at(-1)[1] - BIG, BIG - hs[0][0]];   // |h| oben, unten
-        shoot(0, [[q.x, -BIG, q.z], [q.x, BIG, q.z]], `senkrecht ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), top: edge(hs) }); });
-        shoot(1, [[q.x, -BIG, q.z], [q.x, BIG, q.z]], `Fläche ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), deck: edge(hs) }); });
+        shoot(0, upright(q), `senkrecht ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), top: edge(hs) }); }, true);
+        shoot(1, upright(q), `Fläche ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), deck: edge(hs) }); }, true);
       }
     });
   }
@@ -915,7 +978,7 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   };
   let body0 = null;
   const run = (body, list) => list.length && S.rayHitsMany(body, list.map(x => x.ray)).forEach((hs, k) => {
-    if (!hs.length) {
+    if (!hs.length && !list[k].empty) {
       body0 = body;
       // Nachbarn im selben Bündel: kürzester Abstand der Strecken < 1 mm
       const seg = (a, b) => { const d = (p, q) => Math.hypot(...p.map((v, i) => v - q[i])); let m = Infinity;
@@ -927,14 +990,34 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   });
   run(b.body, batches[0]);
   run(G.tilt ? b.body : b.plain ?? b.body, batches[1]);
-  if (G.tilt) for (const k of [2, 3, 4, 5]) if (batches[k].length) run(b.body, batches[k]);
+  if (G.tilt) run(b.body, batches[2]);
   if (!G.tilt) {
+    // OpenCascade übersieht das Stück einer Seite manchmal ganz (2027-01-01: Ellipsenrampe an den Mundecken, ein 0,03 mm breiter Streifen, FreeCAD
+    // misst dort die volle Rippe; wie bei den Seitenrippen, longBands). Ob das Material dort fehlt, sagt ein Quader an derselben Stelle (bandAt; er
+    // mittelt über 0,1 mm und liegt in einer gekrümmten Rampe um einige 1e-5 mm daneben), die Höhe misst der Strahl 0,5 mm weiter gegen den
+    // Sollwert dort. Ist der Quader leer oder fehlt das Stück auch daneben, ist es ein Fehler.
+    const lost = (v, k) => v[k] < 0;
+    spots.slice().forEach((q, i) => {
+      const { top, deck } = deckY.get(i), ks = sides.map(sg => sg > 0 ? 0 : 1);
+      if (!ks.some(k => lost(top, k) || lost(deck, k))) return;
+      const plain = b.plain ?? b.body;
+      for (const k of ks) for (const [body, v] of [[b.body, top], [plain, deck]]) {
+        if (lost(v, k) && !S.bandAt(body, q.x, q.z, ...(k ? [-BIG, 0] : [0, BIG]))) throw new Error(`Wandrippenprüfung: ${where(q)} kein Material ${k ? "unten" : "oben"}`);
+      }
+      const n = spots.length, l = Math.hypot(...q.sp.D(q.t));
+      for (const ds of [0.5, -0.5]) if (spots.length === n) spot(q.rib, q.sp, q.t + ds / l);
+      if (spots.length === n) throw new Error(`Wandrippenprüfung: neben ${where(q)} keine Stelle zum Nachmessen`);
+      const next = spots.pop(), again = { top: edge(S.rayHits(b.body, ...upright(next))), deck: edge(S.rayHits(plain, ...upright(next))) };
+      if (ks.some(k => lost(again.top, k) || lost(again.deck, k))) throw new Error(`Wandrippenprüfung: ${where(next)} auch neben der ersten Stelle kein Stück`);
+      spots[i] = next; deckY.set(i, again); r.wandrippeNachgemessen = (r.wandrippeNachgemessen ?? 0) + 1;
+    });
     const across = [];
     for (const sg of sides) spots.forEach((q, i) => {
       const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.max(deck, Math.min(deck + H * q.f, w.cap)) : deck + H * q.f;
       r.wandrippeHoehe = Math.max(r.wandrippeHoehe, Math.abs(top - want));
       // liegt die Fläche über der Bauhöhe, steht dort keine Rippe (Oberkante = Fläche, eben geprüft); unter 1 mm streifte der Strahl die Wand
-      if (w.cap !== null && want - deck < 1) return;
+      // (ebenso vor dem Beginn einer Rampe, deren Bogen die Fläche erst dahinter erreicht)
+      if (want - deck < 1) return;
       const y = sg * (deck + (want - deck) / 2), e = half + 2;   // kurz: Nachbarrippen und Zylinder bleiben außerhalb
       across.push({ ray: [[q.x - e * q.n[0], y, q.z - e * q.n[1]], [q.x + e * q.n[0], y, q.z + e * q.n[1]]], what: `quer ${where(q)}`, take: hs => {
         if (hs.length !== 1) throw new Error(`Wandrippenprüfung: Querstrahl ${where(q)} trifft ${hs.length} Stücke`);
@@ -943,8 +1026,56 @@ export function wallRibCheck(kit, d0, b, dense = true) {
     });
     run(b.body, across);
   }
+  Object.assign(r, rampStartCheck(kit, d, G, b.body, ramps, sides), { mundNaehte: mouthSeams(kit, d, b.body) });
   if (w.ribs.length && !spots.length && !rounds.length) throw new Error("Wandrippenprüfung: keine Stelle zum Prüfen");
   if (w.bosses.length) Object.assign(r, bossCheck(S, d, G, b, sides));
+  return r;
+}
+
+/**
+ * Kanten zwischen zwei Teilflächen des Mundzylinders: am Ende einer Rippe treffen sich dort sonst vier Kanten statt drei, NX verrundet die Ecke nicht
+ * (Befund 2026-12-31). Soll 0: Rand der Schale und Rippenenden sind eine Fläche.
+ */
+function mouthSeams(kit, d, body) {
+  const { oc, parts } = kit, { arcR, zFocus } = d.s;
+  const own = parts(body, "TopAbs_FACE").map(f => oc.TopoDS.Face(f)).filter(f => {
+    const a = new oc.BRepAdaptor_Surface(f, true);
+    if (a.GetType() !== "GeomAbs_Cylinder") return false;
+    const c = a.Cylinder(), p = c.Axis().Location();
+    return Math.abs(c.Radius() - arcR) < 1e-5 && Math.abs(c.Axis().Direction().Y()) > 1 - 1e-9 && Math.hypot(p.X(), p.Z() - zFocus) < 1e-5;
+  });
+  const edges = own.flatMap(f => parts(f, "TopAbs_EDGE"));
+  return edges.filter((e, i) => edges.some((o, j) => j > i && o.IsSame(e))).length;
+}
+
+/**
+ * Rampen der Längsrippen am Throat und am Mund (ohne Flansch): beide Seiten beginnen auf der Kante (z = 0 bzw. Mundbogen) in der Höhe der Regel. Der Ort dort aus
+ * den Wegen der Rippen (Seitenlinie ± Dicke/2 auf der Kante), nicht aus dem Bau. rampeKante: Abstand der nächsten Ecke des Körpers, und wie hoch eine Ecke über
+ * der Kante darüber liegt.
+ */
+function rampStartCheck(kit, d, G, body, ramps, sides) {
+  const { oc, parts } = kit, w = d.wallRibs, half = w.thickness / 2, r = { rampeKante: 0, rampeKanteStellen: 0 }, want = [];
+  const inside = side => side ? (x, z) => d.s.arcR - Math.hypot(x, z - d.s.zFocus) : (x, z) => z;   // Abstand von der Kante
+  for (const { rib, sp, ends } of ramps.values()) for (const E of ends) {
+    const edge = inside(E.side);
+    if (rib.kind !== "long" || !rib.rim?.[E.side] || Math.abs(edge(...sp.P(E.at(0)))) > 1e-6) continue;
+    const law = rampLaw(E.shape, E.Lr, w.height);
+    if (law.start > 0) continue;   // Bogen mit Radius über H: beginnt erst hinter der Kante
+    for (const q of [half, -half]) {
+      const foot = s => { const t = E.at(s); if (G.tilt) return G.onLine(G.frame(sp, t), q, 0).p; const [x, z] = sp.P(t), D = sp.D(t), l = Math.hypot(...D), X = x + q * D[1] / l, Z = z - q * D[0] / l; return [X, G.outer().h(X, Z), Z]; };
+      let lo = -E.Lr / 2, hi = E.Lr / 2;
+      for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; const f = foot(m); if (edge(f[0], f[2]) < 0) lo = m; else hi = m; }
+      const [x, h, z] = foot(lo), up = w.height * rampShape(E.shape, 0, E.Lr, w.height);
+      for (const sg of sides) want.push({ x, h, z, up, sg, edge });
+    }
+  }
+  if (!want.length) return r;
+  const corners = parts(body, "TopAbs_VERTEX").map(v => { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(v)), q = [p.X(), p.Y(), p.Z()]; p.delete(); return q; });
+  for (const { x, h, z, up, sg, edge } of want) {
+    const near = Math.min(...corners.map(q => Math.hypot(q[0] - x, sg * q[1] - h, q[2] - z)));
+    const over = Math.max(0, ...corners.filter(q => Math.abs(edge(q[0], q[2])) < 1e-6 && Math.hypot(q[0] - x, q[2] - z) < 1e-3 && sg * q[1] > h - 1e-3).map(q => sg * q[1] - h - up));
+    r.rampeKante = Math.max(r.rampeKante, near, over); r.rampeKanteStellen++;
+  }
   return r;
 }
 
@@ -1035,7 +1166,7 @@ export function roundCheck(kit, d0, b, dense = true) {
  * - Zylinder: Achse (Bohrungsboden bzw. Oberseite), Ring (Oberseite), diagonal durch die Achse (Radien, Bohrung) – eigenes Bündel.
  */
 export function flankRibCheck(kit, d, b, dense = true) {
-  const round = d.morph?.r > 0 || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)) : { own: [], skip: new Set(), joined: [] }, onRound = round.skip;   // auf der gerundeten Außenkante: roundCheck
+  const round = hasRounding(d.morph) || d.wallRibs.ribs.some(r => r.sharp) ? roundSides(d, deckGeometry(d)) : { own: [], skip: new Set(), joined: [] }, onRound = round.skip;   // auf der gerundeten Außenkante: roundCheck
   const S = createSurfaces(kit), G = flankGeometry(d, round.joined), { Hs, t, frame, Y } = G, BIG = 10000;
   const r = { seiteStrahlen: 0, seiteLaengs: 0, seiteAussen: 0, seiteQuerDicke: 0, seiteQuerOben: 0, seiteZylinderOben: 0, seiteZylinderRadius: 0, seiteRampe: 0 };
   const bundles = [[], [], [], [], []], at = (P, N, T, a, dd, y) => [P[0] + a * T[0] + dd * N[0], y, P[1] + a * T[1] + dd * N[1]];
@@ -1059,7 +1190,10 @@ export function flankRibCheck(kit, d, b, dense = true) {
     bands.forEach(([lo, hi], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(lo - (want[i] - t / 2)), Math.abs(hi - (want[i] + t / 2))); });
   };
   const reach = Math.max(t, ...G.bosses.map(b => 2 * b.R)) + 4;
-  const near = tau => G.cross.some(c => Math.hypot(...[0, 1].map(k => frame(tau).P[k] - c.P[k])) < reach);
+  // Querrippen, wo sie wirklich stehen: eine mit der Deckelrippe durchgehende steht neben c.P und schräg zur Wandnormalen (bei Wand 26 und 147° 5 mm und
+  // 20°: ein Strahl auf die Längsrippe lief in sie, gemessen 2026-12-31), bei ihr zählt darum auch der Abstand außen in der Höhe Hs
+  const mid = (a, b) => a.map((v, k) => (v + b[k]) / 2), seats = G.cross.map(c => { const j = round.joined.find(x => x.c.id === c.id); return j ? { P: mid(j.faces[0].P, j.faces[1].P), N: mid(j.faces[0].N, j.faces[1].N), hs: [0, Hs] } : { P: c.P, N: c.N, hs: [0] }; });
+  const near = tau => { const { P, N } = frame(tau); return seats.some(s => s.hs.some(h => Math.hypot(...[0, 1].map(k => P[k] + h * N[k] - s.P[k] - h * s.N[k])) < reach)); };
   // voll hoch (nicht in einer Rampe): dort die Höhe Hs
   const full = tau => G.long.every(l => l.hOf(tau) >= Hs - 1e-9);
   for (const L of G.long.slice(0, 1)) for (const f of pick(dense, [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.97], [0.3, 0.7])) {
@@ -1080,9 +1214,9 @@ export function flankRibCheck(kit, d, b, dense = true) {
     // nicht an Querrippe oder Zylinder: der Strahl begänne darin
     if (!near(F.t1) && !near(F.t2)) shoot(4, [Xp(3), Xp(-1)], `Längsrippe Kante der Faltung τ ${F.t1.toFixed(4)}/${F.t2.toFixed(4)}`, outside(hs => Math.abs(hs[0][0] - 3)));
     // Fächer: senkrecht durch die Mitte der Zeile bei (τ1 + τ2)/2 (von der Einbettung nach X), Band f·Y ± t/2 dieser Stelle
-    // (nicht in einer Querrippe oder einem Zylinder: dort mäße der Strahl deren Höhe; über die Kante durchgehende liegen bis 2,8 mm neben c.P)
+    // (nicht in einer Querrippe oder einem Zylinder: dort mäße der Strahl deren Höhe; über die Kante durchgehende liegen neben c.P: seats)
     const tm = (F.t1 + F.t2) / 2, Q = [0, 1].map(k => (frame(tm).P[k] - G.e * frame(tm).N[k] + F.X[k]) / 2);
-    if (L === G.long[0] && !G.cross.some(c => c.ring ? Math.hypot(Q[0] - c.P[0], Q[1] - c.P[1]) < reach : Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= Math.max(t / 2, ...G.bosses.filter(b => b.cross === c.id).map(b => b.R)))) {
+    if (L === G.long[0] && !G.cross.some((c, i) => c.ring ? Math.hypot(Q[0] - seats[i].P[0], Q[1] - seats[i].P[1]) < reach : Math.abs((Q[0] - c.P[0]) * c.T[0] + (Q[1] - c.P[1]) * c.T[1]) <= Math.max(t / 2, ...G.bosses.filter(b => b.cross === c.id).map(b => b.R)))) {
       const want = G.long.map(l => l.yc(tm)).sort((x, y) => x - y);
       shoot(3, [[Q[0], -BIG, Q[1]], [Q[0], BIG, Q[1]]], `Längsrippen senkrecht im Fächer τ ${tm.toFixed(4)}`, (hs, what, ray) => {
         longBands(hs, want, ray, "Fächer");
@@ -1283,6 +1417,11 @@ export function keepCheck(kit, b) {
   return { verloren: spots.length, ...(spots.length ? { verlorenOrt: spots[0].map(v => v.toFixed(1)).join(", ") } : {}) };
 }
 
+// Rippen auf der Rundung am runden Throat, auch Ringe an der scharfen Kante
+const hasRounds = d => hasRounding(d.morph) || d.wallRibs.ribs.some(x => x.sharp);
+/** Abschnitte der Formelprüfung eines Horns mit Wandrippen, für je eine eigene OpenCascade-Instanz (checkStep). */
+export const checkParts = d => ["schale", "wandrippen", ...(hasRounds(d) || d.wallRibs.flank ? ["rippenenden"] : [])];
+
 /**
  * Körper aus buildBody (export.js) gegen die Formel, mit denselben Grenzen wie die Tests: EPS_FORM, wo die Prüfung gegen eine Hüllkurve
  * aus Punkten misst plus deren eigener Fehler Δ²/(8t) (envelope; Δ = 0,02 mm in der Draufsicht bzw. der Abstand der Profilpunkte im
@@ -1290,18 +1429,21 @@ export function keepCheck(kit, b) {
  * sehen: ein Vereinen oder Schneiden, das still ein Stück des Körpers verliert (gültig, ein Körper – gemessen 2026-12-12, Radialhorn
  * Klothoide 150: drei Viertel der Schale fehlten). Ein Strahl, der nicht genau ein Wandstück trifft, wirft.
  * dense = true hört nach dem ersten Abschnitt mit einer Überschreitung auf (r enthält dann nur die Abschnitte bis dahin).
+ * part: nur dieser Abschnitt (checkParts), null: alle in dieser Instanz.
  * @returns {{ r, over: string[] }}  over: Kennwerte über ihrer Grenze (leer: bestanden)
  */
-export function formCheck(kit, d, b, dense = false) {
+export function formCheck(kit, d, b, dense = false, part = null) {
   const t = d.wall, shell = t > 0, planErr = shell ? 0.02 ** 2 / (8 * t) : 0;
   // mit Stützrippen: Schale und Flansch am Körper ohne Rippen (b.plain; die Strahlen dort würden die Rippen treffen), die Rippen für sich
   // (ribCheck); dass b.plain ganz in b.body liegt, prüft keepCheck
   const body = b.plain ?? b.body;
-  let r, lim;
+  let r = {}, lim = {};
+  const on = name => part === null || part === name;
   const result = () => ({ r, over: Object.entries(lim).filter(([k, v]) => r[k] > v).map(([k, v]) => `${k} ${r[k].toExponential(1)} > ${v.toExponential(1)}`) });
   // dicht (Tests): nach dem ersten Abschnitt mit einer Überschreitung aufhören
   const failed = () => dense && result().over.length > 0;
-  if (d.s.round) {
+  if (!on("schale")) step(`Prüfung: Abschnitt ${part}`);
+  else if (d.s.round) {
     r = (step("Prüfung: Schale"), shell) ? roundFormulaCheck(kit, d, body, dense) : roundAirCheck(kit, d, body, dense);
     lim = shell ? { innenSenkrecht: EPS_FORM + planErr, aussenSenkrecht: EPS_FORM + planErr, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, kappe: EPS_FORM };
   } else if (d.s.oval) {
@@ -1309,7 +1451,7 @@ export function formCheck(kit, d, b, dense = false) {
     lim = shell ? { innen: EPS_FORM, aussen: EPS_FORM, mundSenkrecht: EPS_FORM } : { wand: EPS_FORM, deckel: EPS_FORM };
   } else {
     const sideErr = shell ? ((d.s.zApex + 2 * t) / 20000) ** 2 / (8 * t) : 0;
-    if (!shell && d.morph?.r > 0) {
+    if (!shell && hasRounding(d.morph)) {
       step("Prüfung: Luft");
       r = radialMorphAirCheck(kit, d, body, dense);
       lim = { rundung: EPS_FORM, deckel: EPS_FORM, seite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
@@ -1319,41 +1461,43 @@ export function formCheck(kit, d, b, dense = false) {
         : { hoehe: EPS_FORM, breite: EPS_FORM, throat: EPS_FORM, mund: EPS_FORM };
     }
   }
-  if (shell) lim.platteAnschluss = EPS_FORM;
+  if (shell && on("schale")) lim.platteAnschluss = EPS_FORM;
   if (failed()) return result();
-  if (shell && !d.s.round && !d.s.oval && d.edgeR > 0) {
+  if (on("schale") && shell && !d.s.round && !d.s.oval && d.edgeR > 0) {
     Object.assign(r, (step("Prüfung: gerundete Kanten"), radialEdgeCheck)(kit, d, body, dense));
     lim.kante = EPS_FORM;
   }
   if (failed()) return result();
-  if (shell && !d.s.round && !d.s.oval && d.morph?.r > 0) {
+  if (on("schale") && shell && !d.s.round && !d.s.oval && hasRounding(d.morph)) {
     Object.assign(r, (step("Prüfung: runder Throat"), radialMorphShellCheck)(kit, d, body, dense));
-    Object.assign(lim, { uebergangInnen: EPS_FORM, uebergangAussen: EPS_FORM, uebergangThroat: EPS_FORM });
+    Object.assign(lim, { uebergangInnen: EPS_FORM, uebergangAussen: EPS_FORM, uebergangThroat: EPS_FORM, mundRand: EPS_FORM });
   }
   if (failed()) return result();
-  if (shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
+  if (on("schale") && shell && !d.s.round && !d.s.oval && d.vanes?.ok) {
     Object.assign(r, (step("Prüfung: Lamellen"), vaneCheck)(kit, d, body, dense));
     Object.assign(lim, { dicke: EPS_FORM, stirn: EPS_FORM });
   }
   if (failed()) return result();
-  if (shell && d.flange) {
+  if (on("schale") && shell && d.flange) {
     Object.assign(r, (step("Prüfung: Throat-Flansch"), flangeCheck)(kit, d, body, dense));
     Object.assign(lim, { seiten: EPS_FORM, rand: EPS_FORM, rundung: EPS_FORM, bohrungen: EPS_FORM });
   }
   if (failed()) return result();
-  if (b.ribs) {
+  if (on("schale") && b.ribs) {
     Object.assign(r, (step("Prüfung: Stützrippen"), ribCheck)(kit, d, b, dense));
     Object.assign(lim, { rippenSeiten: EPS_FORM, rippenSchraege: EPS_FORM, rippenBoden: EPS_FORM });
   }
   if (failed()) return result();
-  if (d.wallRibs) {
+  if (on("wandrippen") && d.wallRibs) {
     Object.assign(r, (step("Prüfung: Wandrippen"), wallRibCheck)(kit, d, b, dense));
     // gekippt zwei Anpassungen hintereinander: die Ecken des Grundrisses sind Schnitte der angepassten Seitenlinien (≤ EPS_FORM neben der
     // Formel), die Seitenfläche geht an ihren Enden durch diese Ecken (sonst teilten Nachbarflächen keine Kante) und ist selbst auf
     // EPS_FORM angepasst – Schranke 2·EPS_FORM (gemessen 2026-12-14: bis 1,013·10⁻⁵ mm, Verrundung im Seitenriss)
-    Object.assign(lim, { wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
-    if (failed()) return result();
-    if (d.morph?.r > 0 || d.wallRibs.ribs.some(x => x.sharp)) {   // auch Ringe an der scharfen Kante
+    Object.assign(lim, { rampeKante: 2 * EPS_FORM, mundNaehte: 0, wandrippeHoehe: EPS_FORM, wandrippeSeiten: d.wallRibs.normal ? 2 * EPS_FORM : EPS_FORM, zylinderHoehe: EPS_FORM, zylinderRadius: EPS_FORM });
+  }
+  if (failed()) return result();
+  if (on("rippenenden") && d.wallRibs) {
+    if (hasRounds(d)) {
       Object.assign(r, (step("Prüfung: Rippen auf der Rundung"), roundCheck)(kit, d, b, dense));
       Object.assign(lim, { rundungHoehe: EPS_FORM, rundungSeiten: EPS_FORM, rundungGlatt: ROUGH_EPS + EPS_FORM });
     }
@@ -1364,6 +1508,7 @@ export function formCheck(kit, d, b, dense = false) {
     }
   }
   if (failed()) return result();
+  if (!on("schale")) return result();
   // zuletzt (das Vernetzen legt sein Netz am Körper ab)
   Object.assign(r, (step("Prüfung: Netz dicht"), meshTight)(kit, b.body));
   lim.netzFehler = 0;
@@ -1421,9 +1566,9 @@ function sewnShellThickness(sp, d) {
     const x = Math.abs(xa);
     if (z < 0) return 0;
     const w = sp.wOf(x, z), beyondArc = z >= zF && Math.hypot(x, z - zF) > arcR;
-    if (x <= (z <= sp.P0[1] ? sp.P0[0] : xIn(z))) return beyondArc ? 0 : 2 * (sp.hOut(w) - sp.hp(Math.min(w, zA)));
+    if (x <= (z <= sp.P0[1] ? sp.P0[0] : xIn(z))) return beyondArc ? 0 : 2 * (sp.hOut(sp.wDeck(x, z)) - sp.hp(Math.min(w, zA)));
     if (z < sp.Q0[1] || !(x <= xOut(z)) || (x - M[0]) * dir[0] + (z - M[1]) * dir[1] > 0) return 0;
-    return 2 * sp.hOut(w);
+    return 2 * sp.hOut(sp.wDeck(x, z));
   };
 }
 
