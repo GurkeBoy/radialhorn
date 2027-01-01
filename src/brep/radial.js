@@ -150,12 +150,14 @@ export function buildRadial(kit, d, opts = {}) {
 
   // ── Höhenkörper: vor dem Fokus gedreht, dahinter schräg ausgezogen ──
   const Lx = 2 * size;
+  // runder Throat: Grenze der beiden Regeln nach shellPlan (zTurn)
+  const zTurn = opts.zTurn ?? zF;
   const heightBody = sides => unify(sides.map(side => {
     const front = common(side, box(-B, -B, zF, B, B, B));
-    // gedreht, dann auf z ≥ zFocus beschnitten: die volle Umdrehung reicht sonst auch hinter den Fokus, wo die Regel (z − zFocus) + |x| gilt
-    let hb = common(new oc.BRepPrimAPI_MakeRevol(front, new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), 2 * Math.PI, false).Shape(), box(-B, -B, zF, B, B, B));
+    // gedreht, dann auf z ≥ zTurn beschnitten: die volle Umdrehung reicht sonst auch dahinter, wo die Regel (z − zFocus) + |x| gilt
+    let hb = common(new oc.BRepPrimAPI_MakeRevol(front, new oc.gp_Ax1(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0)), 2 * Math.PI, false).Shape(), box(-B, -B, zTurn, B, B, B));
     if (zF > 0) {   // hinter dem Fokus liegt nur dann ein Teil des Horns (z ≥ 0)
-      const right = common(prism(side, [Lx, 0, -Lx]), box(0, -B, -B, B, B, zF));
+      const right = common(prism(side, [Lx, 0, -Lx]), box(0, -B, -B, B, B, zTurn));
       hb = fuse(fuse(hb, right), mirrorX(right));
     }
     return hb;
@@ -184,7 +186,9 @@ export function buildRadial(kit, d, opts = {}) {
   // Wandfläche, und das Vereinen lieferte bei Klothoide 150 still das Volumen 0 (gemessen 2026-12-12; ein Viertel der Schale fehlte, der
   // Körper war trotzdem gültig).
   const [S0, S1] = [wallOut.start, wallOut.end];
-  const insideOuter = faceOfAny([...wallOut.edges, segment(S1, mx(S1)), ...wallOut.edges.map(mir), segment(mx(S0), [-S0[0], -size]),
+  // geschlossen wie planAir hinter dem Scheitel des Mundbogens: bei weiter Öffnung endet die Verlängerung der Wand davor (bis 2026-12-31 fehlte dort das
+  // Stück des Deckels um die Achse, ab etwa 146°: Rippen endeten bis 25 mm vor dem Mund)
+  const S2 = [S1[0], zFar], insideOuter = faceOfAny([...wallOut.edges, segment(S1, S2), segment(S2, mx(S2)), segment(mx(S2), mx(S1)), ...wallOut.edges.map(mir), segment(mx(S0), [-S0[0], -size]),
     segment([-S0[0], -size], [S0[0], -size]), segment([S0[0], -size], S0)]);
   const far = (P, side) => [P[0] + side * B * dir[0], P[1] + B * dir[1]];
   const pastArc = faceOfAny([arc, segment(mx(M), far(mx(M), -1)), segment(far(mx(M), -1), far(M, 1)), segment(far(M, 1), M)]);

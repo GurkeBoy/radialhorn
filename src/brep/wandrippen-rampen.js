@@ -75,9 +75,9 @@ export function arcMap(sp, n = 64) {
  * @returns [{ f(x, z) (Nullstelle), live(x, z) }]
  */
 export function knickLines(G) {
-  const O = G.tilt ? null : G.outer(), wOf = G.tilt ? G.wOf : O.wOf, zF = G.tilt ? G.zFoc : O.zFoc;
+  const O = G.tilt ? null : G.outer(), wOf = G.tilt ? G.wOf : O.wOf, zT = (O ?? G).zTurn;
   const ws = G.tilt ? G.fillets.flatMap(f => [f.a, f.b]) : O.creases, flat = Math.min(...ws, (O ?? G).bend?.wq ?? Infinity);   // ohne Höhenlinien: überall eben
-  return [...ws.map(k => ({ f: (x, z) => wOf(x, z) - k, live: () => true })), { f: (x, z) => z - zF, live: (x, z) => wOf(x, z) > flat }];
+  return [...ws.map(k => ({ f: (x, z) => wOf(x, z) - k, live: () => true })), { f: (x, z) => z - zT, live: (x, z) => wOf(x, z) > flat }];
 }
 
 /**
@@ -322,7 +322,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
   // der Außenfläche (beides Formeln, keine Strahlen). Abschnitte längs: Verlängerung über das freie Ende (Oberseite linear in die Wand),
   // Rampe im Parameter ihrer Kurve, dann bis in den Zylinder (STRIP hinter dem Stückende, volle Höhe) bzw. bis kurz vor den Stoß. ──
   const O = tilt ? null : G.outer();
-  const zFoc = tilt ? G.zFoc : O.zFoc;
+  const zTurn = (O ?? G).zTurn;
   const up = (x, z, lam) => [x, O.h(x, z) + lam, z];
   function formRamp(X) {
     const sp = X.R.sp, tAt = X.E.at, round = X.round;
@@ -357,8 +357,8 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     let onAxis = true;
     for (let i = 0; i <= 200; i++) {
       const sv = sA + (sEnd - sA) * i / 200;
-      for (const vq of [half, -half]) { const [x, z] = foot(sv, vq); if (z < zFoc) sides.add(x >= 0); }
-      const [x0, z0] = foot(sv, 0); if (z0 < zFoc && Math.abs(x0) > 1e-9) onAxis = false;
+      for (const vq of [half, -half]) { const [x, z] = foot(sv, vq); if (z < zTurn) sides.add(x >= 0); }
+      const [x0, z0] = foot(sv, 0); if (z0 < zTurn && Math.abs(x0) > 1e-9) onAxis = false;
     }
     const ridge = sides.size > 1;
     if (ridge && !onAxis) throw new Error(`Wandrippen: Rampe von ${X.R.rib.id} schräg über die Achse vor dem Fokus (nicht abgedeckt)`);

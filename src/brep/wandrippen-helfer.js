@@ -25,7 +25,7 @@ const RIBS = { wallRibsOn: true, wallRibLongOn: true, wallRibCrossOn: true };
 export const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, ...RIBS, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
 
 // Bau und Prüfung je in einer frischen OpenCascade-Instanz: der wasm-Speicher einer Instanz wächst nur (zusammen über 4 GB, export.js)
-export const check = async (built, d, dense) => checkStep(createKit(await initOC()), d, built, dense);
+export const check = async (built, d, dense) => checkStep(async () => createKit(await initOC()), d, built, dense);
 export const build = async d => buildStep(createKit(await initOC()), d, "t.step");
 
 export const NEAR = { wallRibCrossFrom: 30, wallRibCrossTo: 100 }, ROUND = { ...NEAR, morphOn: true, morphLength: 200 };
@@ -38,10 +38,21 @@ const JOINT = { morphOn: true, morphLength: 105, wandstaerke: 9, hMouth: 280, wa
   wallRibFlankLongOn: true, wallRibFlankLongCount: 1, wallRibFlankCrossOn: true, wallRibFlankCrossMode: "deck",
   wallRibFlankCrossRampStartOn: true, wallRibFlankCrossRampEndOn: true, wallRibFlankCrossRampStart: 20, wallRibFlankCrossRampEnd: 20 };
 export const CASES = {
+  // dicke Wand am runden Throat: der Deckel steigt außen schon hinter dem Fokus (shellPlan, zTurn), bei 27 mm und 145° hat die Außenwand eine Innenkante
+  "Rund: dicke Wand": { ...ROUND, wandstaerke: 25 },
+  "Rund: dicke Wand, gekippt": { ...ROUND, wandstaerke: 25, wallRibNormal: true },
+  "Rund: dicke Wand, Rampen": { ...ROUND, ...RAMPS, wandstaerke: 25 },
+  "Rund: dicke Wand, Seitenlängsrippe": { ...ROUND, wandstaerke: 25, wallRibFlankLongOn: true },
+  "Rund: Innenkante": { ...ROUND, wandstaerke: 26, openingAngle: 147 },
+  "Rund: Innenkante, Seitenrippen": { ...ROUND, wandstaerke: 26, openingAngle: 147, wallRibFlankLongOn: true, wallRibFlankCrossOn: true },
+  // erste Querrippe bei z 40: bei 30 ragte der Ring vor die Throat-Ebene (entscheidungen.md 2026-12-31, offen), der Export nimmt dann das Netz
+  "Rund: Innenkante, verbunden": { ...ROUND, wallRibCrossFrom: 40, wandstaerke: 26, openingAngle: 147, wallRibFlankLongOn: true, wallRibConnectOn: true, wallRibLongOn: false },
+  "Rund: Innenkante, gekippt": { ...ROUND, wandstaerke: 26, openingAngle: 147, wallRibNormal: true },
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
   "senkrecht, Zylinder, Bauhöhe 120, nur unten": { wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 120, wallRibSide: "bottom" },
   "gekippt, nur oben": { wallRibNormal: true, wallRibSide: "top" },
+  "gekippt, Öffnung 147°, nur oben": { wallRibNormal: true, wallRibSide: "top", openingAngle: 147, wallRibCrossOn: false },
   "gekippt, Teilung": { wallRibNormal: true, wallRibSplitOn: true },
   "gekippt, Zylinder, Bauhöhe 120": { wallRibNormal: true, wallRibCrossBossOn: true, wallRibCapOn: true, wallRibCap: 120 },
   // Zylinder mit Achse entlang der Wandnormalen (zylinder.js)

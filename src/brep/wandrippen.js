@@ -183,12 +183,13 @@ export function deckGeometry(d) {
       if (!r) throw new Error(`Wandrippen: Außenfläche ohne Profilpunkt zu w = ${wv}`);
       return r;
     }
-    const wOf = (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x));
+    // runder Throat: Regel und Grenze der Schale (shellPlan)
+    const { zTurn, wDeck: wOf } = d.morph?.r > 0 ? shellPlan(d) : { zTurn: zFoc, wDeck: (x, z) => zFoc + (z >= zFoc ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x)) };
     // Grenzen der Verrundung im Seitenriss (und der Knick der Krümmung in der Klothoide), auf die Außenfläche versetzt wie in morph.js: glatt, aber
     // die Krümmung springt – gekippte Rippen drehen sich dort plötzlich anders (turnsIn)
     const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null;
     const turns = d.fillet ? [d.fillet.zT1, ...(fc ? [fc.P(fc.uKnick)[1]] : []), d.fillet.zT2].map(z => { const m = dhp(z); return z - tW * m / Math.hypot(1, m); }) : [];
-    return { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, bend, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
+    return { turns, tW, zFoc, zTurn, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, creases, bend, outerW, wOf, h: (x, z) => outerW(wOf(x, z))[0] };
   }
   let outerMemo = null;
   // EMBED: so tief (lotrecht) reichen die senkrechten Rippen in die Wand; gekippt entsprechend DELTA entlang der Normalen
@@ -197,7 +198,7 @@ export function deckGeometry(d) {
     g.sideOf = (sp, sg, half) => offsetForm(sp, sg, half);
     return g;
   }
-  const { turns, tW, zFoc, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, bend, outerW, wOf } = g.outer();
+  const { turns, tW, zFoc, zTurn, capH, rT, z0F, z1F, kinked, hp, dhp, flatW, riseAt, solveW, wCrease, wCap, bend, outerW, wOf } = g.outer();
 
 
   // ── Bezugsfläche: Kreisbogen je Knicklinie, tangential an beide Seiten, Radius R = TILT_TURN / Knickwinkel. Das Werkzeug reicht entlang
@@ -231,9 +232,8 @@ export function deckGeometry(d) {
   }
   /** Bezugsfläche über (x, z): [h, ∂h/∂x, ∂h/∂z]. */
   function refSurf(x, z) {
-    const behind = z >= zFoc, rr = behind ? Math.hypot(x, z - zFoc) : (z - zFoc) + Math.abs(x);
-    const [h, m] = refW(zFoc + rr);
-    return behind ? [h, rr > 0 ? m * x / rr : 0, rr > 0 ? m * (z - zFoc) / rr : m] : [h, m * Math.sign(x), m];
+    const round = z >= zTurn, wv = wOf(x, z), rr = wv - zFoc, [h, m] = refW(wv);
+    return round ? [h, rr > 0 ? m * x / rr : 0, rr > 0 ? m * (z - zFoc) / rr : m] : [h, m * Math.sign(x), m];
   }
   const normalAt = (x, z) => { const [h, hx, hz] = refSurf(x, z); return { h, N: unit3([-hx, 1, -hz]), hx, hz }; };
   /** Quer zur Rippe in der Tangentialebene (nach +n wie der Versatz im Grundriss). */
@@ -296,7 +296,7 @@ export function deckGeometry(d) {
     }
     throw new Error("Wandrippen: Höhe über der Bezugsfläche an der Rippenseite nicht gefunden (nicht abgedeckt)");
   };
-  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap, bend });
+  Object.assign(g, { sideOf, frame, lift, onLine, refSurf, wOf, zFoc, zTurn, fillets, DELTA, LAM_LO, LAM_HI, capH, tW, rT, hp, dhp, kinked, z0F, z1F, wCap, bend });
   return g;
 }
 

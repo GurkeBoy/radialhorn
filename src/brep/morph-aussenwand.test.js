@@ -8,6 +8,7 @@ import { createGeometryEngine, exportDesign } from "../geometry.js";
 import { contourRight } from "../horn-mesh.js";
 import { brepInput, brepUncovered } from "./export.js";
 import { shellPlan } from "./morph.js";
+import { flankGeometry } from "./seitenrippen.js";
 
 const engine = createGeometryEngine();
 const design = p => { const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, morphOn: true, ...p }; return brepInput(exportDesign(q, engine(q).values)); };
@@ -43,7 +44,11 @@ describe("runder Throat: Außenwand bei dicker Wand", () => {
     }
   });
 
-  it("nicht abgedeckt: Wandrippen an solchen Wänden", () => {
-    for (const o of [THICK, { wandstaerke: 25 }]) expect(brepUncovered(design({ ...o, wallRibsOn: true, wallRibLongOn: true }))).toContain("morph");
+  it("Wandrippen an solchen Wänden: abgedeckt, eine Seitenlängsrippe ist an der Innenkante gefaltet", () => {
+    for (const o of [THICK, { wandstaerke: 25 }]) for (const flank of [false, true]) expect(brepUncovered(design({ ...o, wallRibsOn: true, wallRibLongOn: true, wallRibFlankLongOn: flank }))).toEqual([]);
+    const G = flankGeometry(design({ ...THICK, wallRibsOn: true, wallRibFlankLongOn: true })), k = G.sp.K - 1, L = G.long[0], F = L.folds.find(F => F.edge);
+    expect([F.te, F.t1 < k, F.t2 > k]).toEqual([k, true, true]);
+    // beide Zeilen enden in derselben Kante X, Hs von der Außenwand
+    for (const t of [F.t1, F.t2]) { const { P, N } = G.frame(t); expect(Math.hypot(P[0] + G.Hs * N[0] - F.X[0], P[1] + G.Hs * N[1] - F.X[1])).toBeLessThan(1e-9); }
   });
 });

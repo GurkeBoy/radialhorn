@@ -374,7 +374,6 @@ export function shellPlan(d, opts = {}) {
   // Wand dicker als der Krümmungsradius am Ende der Traktrix (wallFold): die Parallele ohne ihre Schlaufe. Ihr Parameter σ läuft wie τ, übersprungen ist
   // das Stück zwischen den beiden Fußpunkten τa und τb der Innenkante; sie liegt bei σ = K − 1
   const fold = p.sharp ? null : wallFold(pieces.slice(0, -1), p.dir, t);
-  if (fold && d.wallRibs) throw new Error("Schale genäht: Wandrippen an einer Außenwand mit Innenkante nicht abgedeckt");
   if (fold && !(fold.foot < p.len)) throw new Error("Schale genäht: Innenkante der Außenwand liegt hinter dem Mund (nicht abgedeckt)");
   const tauA = fold ? K - 2 + fold.ua : K - 1, tauB = fold ? K - 1 + fold.foot / p.len : K - 1;
   const footOf = sg => !fold || sg <= K - 2 ? sg : sg < K - 1 ? K - 2 + (sg - K + 2) * fold.ua : tauB + (sg - K + 1) * (K - tauB);
@@ -415,7 +414,11 @@ export function shellPlan(d, opts = {}) {
   // φ = 90° und von dort die Strecke z + |x| = zFocus + ρ bis X (Knick der Höhenregel in der Ebene z = zFocus: Flächengrenze)
   const isBehind = (rho, f, a) => f(tauAt(f, a, rho))[1] < zF - 1e-9;
   const arcPt = (rho, X, v) => { const phi = v * (X[1] < zF ? Math.PI / 2 : Math.atan2(X[0], X[1] - zF)); return [rho * Math.sin(phi), zF + rho * Math.cos(phi)]; };
-  if (!p.sharp && d.wallRibs && offAt(tauAt(offAt, tauN, wFlatOut - zF))[1] < zF - 1e-9) throw new Error("Schale genäht: Wandrippen, wo die Außenwand schon hinter dem Fokus steigt, nicht abgedeckt");
+  // Höhenkoordinate außen über dem ganzen Grundriss (Wandrippen, Formelprüfung). Dahinter gilt z + |x|, davor der Abstand vom Fokus; die Grenze ist die
+  // Ebene des Fokus, wo der Deckel dort noch eben ist (beide Regeln geben dieselbe Höhe). Steigt er schon hinter dem Fokus, ist es die Ebene durch
+  // den fokusnächsten Punkt der Außenwand: innerhalb der Wand liegt dahinter alles auf dem ebenen Stück
+  const zTurn = !p.sharp && offAt(tauAt(offAt, tauN, wFlatOut - zF))[1] < zF ? offAt(tauN)[1] : zF;
+  const wDeck = (x, z) => z >= zTurn ? zF + Math.hypot(x, z - zF) : z + Math.abs(x);
   if (!p.sharp) for (const [r0] of inSecs) {
     const X = wallAt(tauAt(wallAt, 0, r0));
     if (X[1] < zF - 1e-9) throw new Error(`Schale genäht: Höhenlinie ρ ${r0.toFixed(3)} reicht hinter den Fokus (mit rundem Throat nicht abgedeckt)`);
@@ -567,7 +570,7 @@ export function shellPlan(d, opts = {}) {
   const rCap = wCap - zF, Ocap = offAt(tauAt(offAt, tauN, rCap));
   if (rCap < rhoOf(offAt(kStraight))) throw new Error("Schale genäht: Deckelbegrenzung beginnt vor der geraden Wand (nicht abgedeckt)");
   if (Math.abs(rhoOf(M) - arcR) > 1e-9 * arcR) throw new Error("Schale genäht: Mundkante nicht auf dem Mundbogen");
-  return { crease, fold, inner, outer, mo, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, tanAt, curvAt, tauQ0, tauN, K, wOf: p.wOf, wOut, dir: p.dir, w: { innen: innerW, aussen: outerW, knicke: outerW.filter(w => !smooth.includes(w)) } };
+  return { crease, fold, inner, outer, mo, inSecs, outSecs, M, E, Ocap, rCap, Q0: offAt(tauQ0), P0: wallAt(0), t, cap, rt, zF, arcR, hMouth, hOut, hp, env, wallAt, offAt, footOf, tanAt, curvAt, tauQ0, tauN, zTurn, K, wOf: p.wOf, wOut, wDeck, dir: p.dir, w: { innen: innerW, aussen: outerW, knicke: outerW.filter(w => !smooth.includes(w)) } };
 }
 
 /**
@@ -720,5 +723,5 @@ export function buildRadialSewnShell(kit, d, opts = {}) {
   // deck für die Wandrippen: Draufsicht und Höhenkörper außen aus radial.js (ohne dessen Schale) – die Rippen kreuzen den Deckel quer oder
   // liegen mit ihrer Unterseite in der Wand (wandrippen.js), keine Fläche fällt mit der genähten Außenwand zusammen
   let deck = null;
-  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= { ...buildRadial(kit, d, { deckOnly: true, deckStart: opts.deckStart }).deck, ...(O ? { ribTop } : {}) }); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: X ? null : sp.outSecs.length }, w: sp.w } } };
+  return { body, air: () => (air ??= airOf()), get deck() { return (deck ??= { ...buildRadial(kit, d, { deckOnly: true, deckStart: opts.deckStart, zTurn: sp.zTurn }).deck, ...(O ? { ribTop } : {}) }); }, log: { schaleGenaeht: { ...log, flaechenViertel: faces.length, abschnitte: { innen: sp.inSecs.length, aussen: X ? null : sp.outSecs.length }, w: sp.w } } };
 }

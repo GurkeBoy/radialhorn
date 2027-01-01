@@ -16,7 +16,7 @@ import { rimDelta } from "../rim.js";
 import { hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
-import { formCheck } from "./pruefung.js";
+import { checkParts, formCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
@@ -137,7 +137,7 @@ export const brepInput = d => ringsOnRounding({
 
 /**
  * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
- * die Prüfung in einer frischen Instanz (checkStep).
+ * die Prüfung in frischen Instanzen (checkStep).
  * @returns {{ step, r, parts: { plain?, shell?, ribParts, holes? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
  */
 export function buildStep(kit, d, fileName) {
@@ -154,23 +154,37 @@ export function buildStep(kit, d, fileName) {
  * Prüfung am zurückgelesenen STEP (in einer anderen Instanz als der Bau: der wasm-Speicher einer Instanz wächst nur, Bau und Prüfung der
  * gekippten Wandrippen brauchen zusammen über 4 GB, gemessen 2026-12-14): gültig, ein Körper, Volumen wie gebaut bis auf die
  * Fehlerschätzungen, Formelprüfung (formCheck) am zurückgelesenen Körper – geprüft wird die Datei, die der Nutzer bekommt.
+ * Je Abschnitt (checkParts) eine frische Instanz: jeder Schnitt der Strahlen mit dem Horn hält einige hundert MB fest, auch wenn alles freigegeben ist;
+ * am Stück endete die Prüfung bei dicker Wand mit gekippten Rippen bei 4,28 GB, der Grenze einer Instanz (gemessen 2026-12-31).
+ * @param openKit  () => Promise<kit>, je Aufruf eine neue Instanz
  * @param built  Ergebnis von buildStep
  * @returns {{ r, over }}  formCheck
  */
-export function checkStep(kit, d, built, dense = false) {
+export async function checkStep(openKit, d, built, dense = false) {
+  const all = { r: {}, over: [] };
+  for (const part of checkParts(d)) {
+    const fc = checkPart(await openKit(), d, built, dense, part);
+    Object.assign(all.r, fc.r);
+    all.over.push(...fc.over);
+    if (dense && all.over.length) break;
+  }
+  return all;
+}
+
+function checkPart(kit, d, built, dense, part) {
   step("Prüfung: STEP zurücklesen");
   const back = kit.readStep(built.step), rb = kit.report(back);
   if (!rb.valid || rb.solids !== 1 || !kit.sameVolume(built.r, rb))
     throw new Error(`STEP zurückgelesen: ${rb.valid ? "gültig" : "ungültig"}, ${rb.solids} Körper, Volumen ${rb.volume.toFixed(1)} statt ${built.r.volume.toFixed(1)} mm³`);
   const read = text => text && kit.fromCad(kit.readStep(text));
   const b = { body: kit.fromCad(back), plain: read(built.parts.plain), shell: read(built.parts.shell), ribParts: built.parts.ribParts.map(read), holes: built.parts.holes, ribs: built.ribs };
-  const fc = formCheck(kit, d, b, dense);
-  if (dense && fc.over.length) return fc;
+  const fc = formCheck(kit, d, b, dense, part);
+  if (part !== "schale" || (dense && fc.over.length)) return fc;
   return { ...fc, r: { ...fc.r, splitter: kit.slivers(b.body) } };
 }
 
 /**
- * @param openOC      () => Promise<OpenCascade-Instanz> (replicad-opencascadejs); mit Wandrippen zweimal aufgerufen (Bau, Prüfung)
+ * @param openOC      () => Promise<OpenCascade-Instanz> (replicad-opencascadejs); mit Wandrippen viermal aufgerufen (Bau, Abschnitte der Prüfung)
  * @param d           brepInput(exportDesign(…))
  * @param fileName    Dateiname für den STEP-Kopf
  * @param onProgress  optional ({ phase: "brep" | "check" })
@@ -183,7 +197,7 @@ export async function brepStep(openOC, d, fileName, onProgress = () => {}) {
     onProgress({ phase: "brep", done: 0, total: 0 });
     const built = buildStep(createKit(await openOC()), d, fileName);
     onProgress({ phase: "check", done: 0, total: 0 });
-    const fc = checkStep(createKit(await openOC()), d, built);
+    const fc = await checkStep(async () => createKit(await openOC()), d, built);
     if (fc.over.length) throw new Error(`Formelprüfung: ${fc.over.join(", ")}`);
     return { step: built.step, volume: built.r.volume, faces: built.r.faces };
   }
