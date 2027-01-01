@@ -117,6 +117,14 @@ Datum und Commit: erster Commit, mit dem der Text in CLAUDE.md kam (`git log -S`
 
 ## koerper (`docs/architektur/koerper.md`)
 
+- **Gerundete Längskanten mit Übergangsbogen aus den Formeln** (2027-01-01):
+  - **Warum vorher nicht:** Die Suche nach dem Beginn der Bahn vor dem Throat hatte feste Grenzen. Jetzt läuft die Wand dort als Gerade weiter, der Beginn kommt aus einer Gleichung.
+  - **Kugel gegen den Deckel:** Die Stichprobe im Kantenplan (432 Punkte je Kugel) brauchte bis zu 23 s. An 4577 Kugeln, auch gefalteten, drang keine ein; sie ist jetzt ein Test (`kanten-checkdisk.test.js`).
+  - **„θ_c: kein Vorzeichenwechsel“** (27 von 180 Zufallsentwürfen) war keine gescheiterte Suche, sondern eine zweite Anordnung am Mund: In allen 27 lag der Kugelmittelpunkt dort über der Kappe (1,1 bis 7,3 mm). Mit eigenem Aufbau kommt die Meldung nicht mehr vor, der Kantenplan gelingt bei 163 statt 139.
+  - **Throat quer über eine Abschnittsgrenze:** Verworfen: den Beginn je Querlage suchen (der Streifen schrumpft an der Grenze auf einen Punkt). Gebaut: über z = 0 hinaus und dort beschneiden.
+  - **Traktrix-Rest an der kürzesten Länge:** Der Kreisbogen ließ 1,5·10⁻⁶ mm Traktrix stehen (r0 war um 1·10⁻⁹ angehoben), der Körper hatte 16 Netzfehler. Verworfen: die Schwelle auf `EPS_FORM` heben. 29 der 180 Entwürfe stehen genau an dieser Länge, der Löser weiß also, dass es dort keine Traktrix gibt (`s.atThroat`). Vorher/nachher an 3000 Zufallswerten: im Inneren höchstens 3·10⁻¹¹, an der Grenze höchstens 1,4·10⁻⁶ mm. Die Suche nach der kürzesten Länge braucht für alle zusammen 14 ms statt 18,6 s.
+  - **Prüfung:** Die Kantenstrahlen ließen den ersten und den letzten Abschnitt aus, der letzte reicht oft über die halbe Wand. Jetzt alle. Die unabhängige Prüfung im Test meldete zuerst 0,75 mm an einem richtigen Körper: ihr Profil endete am Mundscheitel, statt als Gerade weiterzulaufen.
+  - **Geprüft:** 15 von 16 eigenen Zufallsentwürfen aus den Formeln gebaut, einer fällt aufs Netz zurück (Fußpunkt auf dem steigenden Deckel hinter dem Fokus). Sechs STEP-Dateien in FreeCAD: gültig, ein Körper, strenge Prüfung ohne Meldung.
 - **Gerundete Längskanten** (2026-10-13 0893d26): Früher blieb ein Mindestabstand von 0,05 mm: Splitterflächen im STEP und Radius t − 0,05.
 - **Runder Throat außen** (2026-10-08 a15d30e): Gemessene Mindestwandstärke mit e = t (Test `horn-mesh.outer.test.js`): Standard und ohne Traktrix t (±0,2 %), Übergang bis zum Mund/Klothoide −1,4 % im Eingang vor der Naht (außen andere Zeilen als innen), sehr kurze Traktrix (Lₜ = 20) −3,9 % – die bisherige Kantenrundung kommt dort auf −7,6 % bzw. ohne Traktrix −15 %.
 - **Wandstärke-Empfehlung** (2026-10-28 58fdd9d): Die erste Fassung mit frei gelagerten Streifen war bis zu 6× nachgiebiger als ein Kasten mit starren Ecken und hätte für gedruckte Wände unnötig dicke Werte geliefert.

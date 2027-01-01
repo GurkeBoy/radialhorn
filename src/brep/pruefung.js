@@ -565,12 +565,14 @@ export function radialEdgeCheck(kit, d, body, dense = true) {
   const p = edgePlan(d), r = d.edgeR, th = d.flange?.thickness ?? 0, out = 5, res = { kantenStrahlen: 0, kante: 0 }, rays = [];
   const slerp = (A, B, v) => { const w = Math.acos(Math.min(1, A[0] * B[0] + A[1] * B[1] + A[2] * B[2])), sw = Math.sin(w);
     return sw < 1e-12 ? A : [0, 1, 2].map(i => (Math.sin((1 - v) * w) * A[i] + Math.sin(v * w) * B[i]) / sw); };
-  for (const sc of p.secs.slice(1, -1)) for (const u of pick(dense, [0.125, 0.375, 0.625, 0.875], [0.5])) {
-    const b = p.gk(sc, u);
+  // alle Abschnitte, der letzte bis zum Ende der Seite: bis 2027-01-01 fehlten der erste und der letzte, und der reicht oft über die halbe Wand
+  for (const [si, sc] of p.secs.entries()) for (const f of pick(dense, [0.125, 0.375, 0.625, 0.875], [0.5])) {
+    const b = p.gk(sc, si === p.last ? f * p.uOf(si, 0, 1, 0) : f);
     if (b.C[2] < th + r + out || b.m > p.arcR - r - 1) continue;
     if (p.inMorph(b)) continue;   // Übergang am runden Throat: radialMorphShellCheck
     for (const v of pick(dense, [0.15, 0.5, 0.85], [0.5])) {
       const N = slerp(b.Ns, b.Nt, v), A = b.C.map((x, i) => x + (r + out) * N[i]);
+      if (b.C[1] + r * N[1] > p.hcap - EPS_FORM) continue;   // dort schneidet die Kappe die Rundung ab
       rays.push({ ray: [A, b.C], take: segs => {
         if (!segs.length) throw new Error(`Formelprüfung: Kantenstrahl bei z ${b.C[2].toFixed(1)} trifft den Körper nicht`);
         res.kantenStrahlen++; res.kante = Math.max(res.kante, Math.abs(segs[0][0] - out));

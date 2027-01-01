@@ -13,7 +13,7 @@ import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
-import { hasRounding, hasClothoid } from "../horn-math.js";
+import { hasRounding } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
 import { checkParts, formCheck } from "./pruefung.js";
@@ -70,14 +70,14 @@ function sewnShellCovered(d) {
 }
 
 /**
- * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn, ohne Übergangsbogen
- * (Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
+ * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn (auch mit Übergangsbogen
+ * Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
  * nicht baut (z. B. dicke Wände: Deckel hinter dem Fokus nicht flach), wirft dort; der Export nimmt dann das Netz.
  */
 function edgesCovered(d) {
   const s = d.s;
   if (s.round || s.oval || s.ellipse || !(d.wall > 0)) return false;
-  if (hasClothoid(s) || Math.abs(rimDelta(s.rim, s.alpha2) - s.alpha2) > 1e-12) return false;
+  if (Math.abs(rimDelta(s.rim, s.alpha2) - s.alpha2) > 1e-12) return false;
   try { kehleOf(d); return true; } catch { return false; }
 }
 

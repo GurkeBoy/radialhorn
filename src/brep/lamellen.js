@@ -54,7 +54,7 @@ export function vanePaths(d) {
   const { s, rt, vanes: v } = d;
   const a = s.alpha2, F = [0, s.zFocus];
   // Wandstücke wie rund.js/wallEdges: Traktrix, Übergang (nur Formeln mit Krümmung); der gerade Bereich ist der Strahl vom Fokus
-  const forms = hasTraktrix(s) ? entrancePieces(s, rt) : [];
+  const forms = hasTraktrix(s) ? entrancePieces(s) : [];
   const T = forms.at(-1)?.P(1) ?? [rt, 0];
   const zJ = s.zFocus + Math.hypot(T[0], T[1] - s.zFocus);   // Achsenstelle am Beginn der geraden Wand: ab hier Strahlen vom Fokus
   const fronts = forms.map(w => ({ w, z0: frontAt(w, 0).zAxis, z1: frontAt(w, 1).zAxis }));

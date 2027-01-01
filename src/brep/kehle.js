@@ -46,7 +46,7 @@ export function bossExits(d) {
 
 /** Höhenlinie w durch den Punkt der Außenwand (Grundriss) auf Höhe des Fokus. */
 function wallAtFocus(d) {
-  const zF = d.s.zFocus, pieces = entrancePieces(d.s, d.rt);
+  const zF = d.s.zFocus, pieces = entrancePieces(d.s);
   const out = (P, D) => { const l = Math.hypot(...D); return [P[0] + d.wall * D[1] / l, P[1] - d.wall * D[0] / l]; };
   // Schlaufe der Parallele: die Wand der Traktrix nur bis zum Schnitt mit der Geraden
   const dir = [Math.sin(d.s.alpha2), Math.cos(d.s.alpha2)], fold = wallFold(pieces, dir, d.wall);

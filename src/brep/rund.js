@@ -18,7 +18,7 @@ export function wallEdges(kit, s, rt, log) {
   const a = s.alpha2, dir = [Math.sin(a), Math.cos(a)], nrm = [Math.cos(a), -Math.sin(a)];
   const wall = [], forms = [];
   let T = [rt, 0];
-  for (const p of hasTraktrix(s) ? entrancePieces(s, rt) : []) {
+  for (const p of hasTraktrix(s) ? entrancePieces(s) : []) {
     // Übergang: Endpunkt exakt der Beginn der geraden Wand (wie clothoidPoints in der App)
     const uebergang = p.name === "übergang", p1 = uebergang ? clothoidPoints(s, 2).at(-1) : p.P(1);
     const f = uebergang ? kit.fitForm(p, 0, 1, EPS_FORM, { p0: T, p1 }) : kit.fitForm(p, 0, 1);

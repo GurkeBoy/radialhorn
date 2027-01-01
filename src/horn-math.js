@@ -222,15 +222,42 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
 
   /**
    * Zulässige Traktrix-Längen Lₜ des Kreisbogens: r0 liegt zwischen r0_min (Bogen beginnt am Throat: R = r0·√(r0² − rt²)/rt
-   * ⇒ r0² = (rt² + √(rt⁴ + 4·R²·rt²))/2) und r0_max = R·tan α (Bogen schrumpft rechnerisch auf 0: reine Traktrix bis T_TRANS);
-   * Lₜ steigt mit r0. null, wenn das Fenster leer ist. Nur für den Kreisbogen.
+   * ⇒ r0² = (rt² + √(rt⁴ + 4·R²·rt²))/2, exakte Randlösung lo mit tEnd = tTh und atThroat = true) und r0_max = R·tan α (Bogen schrumpft
+   * rechnerisch auf 0: reine Traktrix bis T_TRANS, Randlösung hi); Lₜ steigt mit r0. null, wenn das Fenster leer ist. Nur für den Kreisbogen.
    */
   function arcWindow(rt) {
-    const rLo = Math.sqrt((rt * rt + Math.sqrt(rt ** 4 + 4 * arc * arc * rt * rt)) / 2) * (1 + 1e-9), rHi = arc * TAN;
+    const rLo = Math.sqrt((rt * rt + Math.sqrt(rt ** 4 + 4 * arc * arc * rt * rt)) / 2), rHi = arc * TAN;
     if (!(rLo < rHi)) return null;
-    const lo = arcEntrance(rLo, rt, arc), tThHi = Math.acosh(rHi / rt);
+    const tThLo = Math.acosh(rLo / rt), theta0 = Math.atan(1 / Math.sinh(tThLo)), kappa = 1 / arc;
+    const lo = {
+      r0: rLo, tTh: tThLo, tEnd: tThLo, atThroat: true,
+      clothoid: { kind: "arc", start: [rt, 0], theta0, kappa0: kappa, kappa1: kappa, length: arc * (ALPHA2 - theta0) },
+      xTrans: rt + arc * (Math.cos(theta0) - Math.cos(ALPHA2)),
+      zTrans: arc * (Math.sin(ALPHA2) - Math.sin(theta0)),
+    };
+    const tThHi = Math.acosh(rHi / rt);
     const hi = { r0: rHi, tTh: tThHi, tEnd: T_TRANS, clothoid: null, xTrans: rHi * xN(T_TRANS), zTrans: rHi * (zN(tThHi) - zN(T_TRANS)) };
-    return lo ? { rLo, rHi, min: lo.zTrans, max: hi.zTrans, hi } : null;
+    return { rLo, rHi, min: lo.zTrans, max: hi.zTrans, lo, hi };
+  }
+
+  /**
+   * Exakte Untergrenze der Klothoide (Beginn am Throat, tEnd = tTh, atThroat = true):
+   * löst g(tTh) = 2·r0·sinh(tTh)·(α − atan(1/sinh(tTh))) − ℓ = 0 nach r0.
+   */
+  function clothoidMin(rt) {
+    const rStart = rt * Math.cosh(T_TRANS);
+    const gTh = r0 => {
+      const sh = Math.sqrt(Math.max(0, (r0 / rt) ** 2 - 1));
+      return sh > 0 ? 2 * r0 * sh * (ALPHA2 - Math.atan(1 / sh)) - clothoid : -clothoid;
+    };
+    let hi = Math.max(rStart * 2, rt * 2);
+    for (let i = 0; i < 80 && gTh(hi) < 0; i++) hi *= 2;
+    if (gTh(hi) < 0) return null;
+    const r0 = solveBracketed(gTh, rStart, hi);
+    const tTh = Math.acosh(r0 / rt), sh = Math.sinh(tTh);
+    const c = { start: [rt, 0], theta0: Math.atan(1 / sh), kappa0: 1 / (r0 * sh), length: clothoid };
+    const end = clothoidEnd(c);
+    return { r0, tTh, tEnd: tTh, atThroat: true, clothoid: c, xTrans: end.x, zTrans: end.z };
   }
 
   /**
@@ -274,15 +301,22 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
     const f = r0 => { const e = entranceFor(r0, rt); return e ? e.zTrans - Lt : -Lt; };
     let lo = rt * (1 + 1e-9), hi = rt * 2;
     if (!(clothoid > 0)) {
-      // Kreisbogen: nur das Fenster [r0_min, r0_max] ist lösbar, Lₜ steigt darin mit r0; an der Obergrenze r0_max schrumpft der Bogen exakt auf 0
+      // Kreisbogen: nur das Fenster [r0_min, r0_max] ist lösbar, Lₜ steigt darin mit r0; an den Grenzen exakte Randlösung w.lo bzw. w.hi
       const w = arcWindow(rt);
       if (!w || Lt < w.min || Lt > w.max) return null;
+      if (Lt - w.min < SOLVE_TOL) return w.lo;
       if (w.max - Lt < SOLVE_TOL) return w.hi;
-      lo = w.rLo; hi = w.rHi * (1 - 1e-12);
+      lo = w.rLo * (1 + 1e-12); hi = w.rHi * (1 - 1e-12);
+      if (f(lo) >= 0) return w.lo;
       if (f(hi) < 0) return w.hi;
     } else {
+      const cm = clothoidMin(rt);
+      if (!cm || Lt < cm.zTrans) return null;
+      if (Lt - cm.zTrans < SOLVE_TOL) return cm;
+      lo = cm.r0 * (1 + 1e-12); hi = Math.max(lo * 2, rt * 2);
       for (let i = 0; i < 80 && f(hi) < 0; i++) hi *= 2;
       if (f(hi) < 0) return null;
+      if (f(lo) >= 0) return cm;
     }
     const r0 = solveBracketed(f, lo, hi);
     // Die Suche endet auch an einer Sprungstelle (Klothoide passt gerade so, beginnt am Throat,
@@ -329,7 +363,7 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
 
     return {
       openingAngle, alpha2: ALPHA2, tTrans: T_TRANS,
-      r0, tTh, tEnd, clothoid: tr.clothoid, Lt, Ls,
+      r0, tTh, tEnd, clothoid: tr.clothoid, atThroat: !!tr.atThroat, Lt, Ls,
       xTrans, zTrans,
       xMouth, zMouth,
       zFocus, arcR, zApex: zFocus + arcR,
@@ -374,17 +408,11 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
     return arc > 0 && !(clothoid > 0) ? arcWindow(rt)?.max ?? 0 : Infinity;
   }
 
-  /** Kleinste Traktrix-Länge, in die das Übergangsstück passt (Klothoide: Bisektion; Kreisbogen: Fenster); 0 ohne Übergang. */
+  /** Kleinste Traktrix-Länge, in die das Übergangsstück passt (Klothoide: exakte Randlösung clothoidMin; Kreisbogen: Fenster); 0 ohne Übergang. */
   function minLtForClothoid(rt) {
     if (!blend) return 0;
     if (!(clothoid > 0)) return arcWindow(rt)?.min ?? Infinity;
-    let lo = LT_MIN, hi = clothoid;
-    while (transition(hi, rt) === null && hi < 1e5) hi *= 2;
-    for (let i = 0; i < 60 && hi - lo > LIMIT_TOL; i++) {
-      const mid = (lo + hi) / 2;
-      transition(mid, rt) ? (hi = mid) : (lo = mid);
-    }
-    return hi;
+    return clothoidMin(rt)?.zTrans ?? Infinity;
   }
 
   /**

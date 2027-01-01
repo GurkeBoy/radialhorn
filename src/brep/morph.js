@@ -103,7 +103,7 @@ export function morphPlan(d, opts = {}) {
 
   // ── Wand (rechte Seite) mit Bogenlänge: Traktrix, Übergangsbogen, Gerade bis zum Mund ──
   let sum = 0;
-  const pieces = entrancePieces(s, rt).map(p => { const s0 = sum; sum += p.length; return { ...p, sOf: u => s0 + p.lengthTo(u) }; });
+  const pieces = entrancePieces(s).map(p => { const s0 = sum; sum += p.length; return { ...p, sOf: u => s0 + p.lengthTo(u) }; });
   const T0 = pieces.at(-1).P(1), sSeam = pieces.at(-1).sOf(1), dir = [Math.sin(a2), Math.cos(a2)];
   const rhoS = Math.hypot(T0[0], T0[1] - zF);
   if (Math.abs(T0[0] * dir[1] - (T0[1] - zF) * dir[0]) > 1e-9 * rhoS) throw new Error("Morph: gerade Wand nicht radial zum Fokus");

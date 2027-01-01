@@ -92,7 +92,8 @@ describe("Prüfung im Export (formCheck, dünn)", () => {
 describe("nicht abgedeckt", () => {
   it("gerundete Kanten außerhalb von kanten.js werden gemeldet", () => {
     const e = { ...wall, edgeOn: true };
-    expect(brepUncovered(design({ ...e, clothoidOn: true, clothoidLength: 150 }))).toEqual(["edges"]);
+    // mit Übergangsbogen aus den Formeln (kanten-uebergang.test.js)
+    expect(brepUncovered(design({ ...e, clothoidOn: true, clothoidLength: 150 }))).toEqual([]);
     expect(brepUncovered(design({ ...e, rimMode: "angle", rimAngle: 30 }))).toEqual(["edges"]);
     // Kehle: Füllhöhe der Ausrundung über FILL_MAX (Wand 26, r 26: 0,14 mm) bzw. nicht ausrundbar (Wand 40)
     expect(brepUncovered(design({ ...e, wandstaerke: 26 }))).toEqual(["edges"]);
