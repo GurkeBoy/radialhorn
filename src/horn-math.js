@@ -222,14 +222,15 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
 
   /**
    * Zulässige Traktrix-Längen Lₜ des Kreisbogens: r0 liegt zwischen r0_min (Bogen beginnt am Throat: R = r0·√(r0² − rt²)/rt
-   * ⇒ r0² = (rt² + √(rt⁴ + 4·R²·rt²))/2) und r0_max = R·tan α (Bogen schrumpft auf 0); Lₜ steigt mit r0.
-   * null, wenn das Fenster leer ist. Nur für den Kreisbogen.
+   * ⇒ r0² = (rt² + √(rt⁴ + 4·R²·rt²))/2) und r0_max = R·tan α (Bogen schrumpft rechnerisch auf 0: reine Traktrix bis T_TRANS);
+   * Lₜ steigt mit r0. null, wenn das Fenster leer ist. Nur für den Kreisbogen.
    */
   function arcWindow(rt) {
     const rLo = Math.sqrt((rt * rt + Math.sqrt(rt ** 4 + 4 * arc * arc * rt * rt)) / 2) * (1 + 1e-9), rHi = arc * TAN;
     if (!(rLo < rHi)) return null;
-    const lo = arcEntrance(rLo, rt, arc), hi = arcEntrance(rHi * (1 - 1e-12), rt, arc);
-    return lo && hi ? { rLo, rHi: rHi * (1 - 1e-12), min: lo.zTrans, max: hi.zTrans } : null;
+    const lo = arcEntrance(rLo, rt, arc), tThHi = Math.acosh(rHi / rt);
+    const hi = { r0: rHi, tTh: tThHi, tEnd: T_TRANS, clothoid: null, xTrans: rHi * xN(T_TRANS), zTrans: rHi * (zN(tThHi) - zN(T_TRANS)) };
+    return lo ? { rLo, rHi, min: lo.zTrans, max: hi.zTrans, hi } : null;
   }
 
   /**
@@ -273,11 +274,12 @@ export function createHornMath(openingAngle = DEFAULT_OPENING_ANGLE, { clothoid 
     const f = r0 => { const e = entranceFor(r0, rt); return e ? e.zTrans - Lt : -Lt; };
     let lo = rt * (1 + 1e-9), hi = rt * 2;
     if (!(clothoid > 0)) {
-      // Kreisbogen: nur das Fenster [r0_min, r0_max) ist lösbar, Lₜ steigt darin mit r0
+      // Kreisbogen: nur das Fenster [r0_min, r0_max] ist lösbar, Lₜ steigt darin mit r0; an der Obergrenze r0_max schrumpft der Bogen exakt auf 0
       const w = arcWindow(rt);
       if (!w || Lt < w.min || Lt > w.max) return null;
-      lo = w.rLo; hi = w.rHi;
-      if (f(hi) < 0) return null;
+      if (w.max - Lt < SOLVE_TOL) return w.hi;
+      lo = w.rLo; hi = w.rHi * (1 - 1e-12);
+      if (f(hi) < 0) return w.hi;
     } else {
       for (let i = 0; i < 80 && f(hi) < 0; i++) hi *= 2;
       if (f(hi) < 0) return null;

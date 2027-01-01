@@ -4,7 +4,7 @@
  * Radius t um das Profil (Definition der Wandstärke); am Mund Strahlen parallel zur geraden Wand gegen die Stirnfläche nach rim.js.
  */
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
-import { hasRounding, traktrixPoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
+import { hasRounding, entrancePoints, clothoidPoints, wavefrontAtAxis } from "../horn-math.js";
 import { TIP_WIDTH, TIP_MAX_SHARE, MIN_CHANNEL } from "../vanes.js";
 import { EPS_FORM, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { grid } from "./huelle.js";
@@ -141,18 +141,32 @@ function mouthCheck(kit, body, M, T, E, a, t, place = (q, phi) => [q[0] * Math.c
 }
 
 /**
+ * Draufsicht-Innenwand als dichter Polygonzug [x, z] ab dem Throat (immer mit [rt, 0], auch ohne Traktrix),
+ * optional vor dem Throat und hinter dem Mund um extra verlängert (für Hüllkurven-Prüfung).
+ * T: Beginn der geraden Wand (oder Mundkante ohne gerade Wand), M: Mundkante innen, a: halber Öffnungswinkel.
+ */
+function planCurve(s, rt, extra = 0, N = 20000) {
+  const a = s.alpha2, ent = entrancePoints(s, N, N);
+  const pts = ent.length ? ent : [[rt, 0]];
+  const T = pts.at(-1), straight = s.Ls > LS_APP, M = straight ? [s.xMouth, s.zMouth] : T;
+  if (straight) pts.push(...densLine(T, M));
+  if (extra > 0) {
+    pts.unshift([rt, -extra]);
+    pts.push(...densLine(M, [M[0] + extra * Math.sin(a), M[1] + extra * Math.cos(a)]));
+  }
+  return { pts, T, M, a, straight };
+}
+
+/**
  * Schale des runden Horns gegen die Formel (Körper in App-Koordinaten). Ergebnis: größte Abweichungen [mm] innen/außen entlang der Strahlen
  * und senkrecht zur Wand, am Mund (ohne Mundflansch, mit gerader Wand) entlang der Strahlen und senkrecht zur Stirnfläche.
  */
 export function roundFormulaCheck(kit, d, body, dense = true) {
-  const { s, rt, wall: t } = d, N = 20000;
-  const wallPts = [[rt, -2 * t], ...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
-  const T = wallPts.at(-1), straight = s.Ls > LS_APP, M = straight ? [s.xMouth, s.zMouth] : T, a = s.alpha2;
-  if (straight) wallPts.push(...densLine(T, M));
-  wallPts.push(...densLine(M, [M[0] + 2 * t * Math.sin(a), M[1] + 2 * t * Math.cos(a)]));
+  const { s, rt, wall: t } = d;
+  const { pts: wallPts, T: Tw, M, a, straight } = planCurve(s, rt, 2 * t);
   const xIn = along(wallPts), xOut = envelope(wallPts, t);
   // waagerechte Strahlen nur, solange außen die Wand liegt: bis zur Außenkante E der Stirnfläche bzw. bis vor den Mundflansch
-  const Tw = straight ? (clothoidPoints(s, 2).at(-1) ?? traktrixPoints(s, 2).at(-1) ?? [rt, 0]) : M, Sw = outerParallelStart(xOut, Tw, t, a);
+  const Sw = outerParallelStart(xOut, Tw, t, a);
   const zMax = Math.min(straight ? mouthEdgeOuter(s, M, Sw, t)[1] : M[1] - t, d.mouthFlange ? d.mouthFlange.z0 : Infinity) - 0.5;
   const r = { strahlen: 0, innen: 0, aussen: 0, innenSenkrecht: 0, aussenSenkrecht: 0 };
   // Abstand senkrecht zur Wand = Abstand entlang des Strahls · |Normale·Strahl| = Δx / √(1 + (dx/dz)²)
@@ -187,8 +201,7 @@ export function roundFormulaCheck(kit, d, body, dense = true) {
  * eine gedrehte Kugel exakt), mehr als die Baugenauigkeit EPS_FORM · Oberfläche.
  */
 export function roundAirCheck(kit, d, body, dense = true) {
-  const { s, rt } = d, N = 20000, pts = [[rt, 0], ...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
-  if (s.Ls > LS_APP) pts.push(...densLine(pts.at(-1), [s.xMouth, s.zMouth]));
+  const { s, rt } = d, { pts } = planCurve(s, rt);
   const zM = pts.at(-1)[1], top = s.zFocus + s.arcR, xIn = along(pts), cap = z => Math.sqrt(Math.max(0, s.arcR ** 2 - (z - s.zFocus) ** 2));
   // senkrecht zur Wand: Abstand entlang des Strahls · |Normale·Strahl| (wie roundFormulaCheck)
   const cosOf = (fn, z) => 1 / Math.hypot(1, (fn(z + 0.05) - fn(z - 0.05)) / 0.1);
@@ -305,13 +318,8 @@ function radialHeight(d) {
 }
 /** Draufsicht als Polygonzug [x, z]: vor dem Throat, Wand (Traktrix, Übergang, gerade Wand), dahinter verlängert; T: Beginn der geraden Wand. */
 function radialPlan(d, extra) {
-  const { s, rt } = d, N = 20000, a = s.alpha2, M = [s.xMouth, s.zMouth];
-  const wallPts = [...traktrixPoints(s, N), ...clothoidPoints(s, N).slice(1)];
-  if (!wallPts.length) wallPts.push([rt, 0]);
-  const T = wallPts.at(-1);
-  if (s.Ls > LS_APP) wallPts.push(...densLine(T, M));
-  wallPts.push(...densLine(M, [M[0] + extra * Math.sin(a), M[1] + extra * Math.cos(a)]));
-  return { plan: [[rt, -extra], ...wallPts], T, M, a };
+  const { pts: plan, T, M, a } = planCurve(d.s, d.rt, extra);
+  return { plan, T, M, a };
 }
 const slopeOf = (f, z) => (f(z + 0.05) - f(z - 0.05)) / 0.1, perp = (dev, m) => dev / Math.hypot(1, m);
 

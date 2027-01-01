@@ -58,6 +58,73 @@ export function kehleOf(d) {
 }
 
 /**
+ * Außenprofil der Seitenwand über w: flach, Ausrundung (kx), Parallelkurve.
+ * Bei stark konkaver Verrundung (d.fillet mit Krümmungsradius < Wandstärke t, kx === null) faltet sich wOut(zq) = zq − t·m·n
+ * zu einer Schleife (Schwalbenschwanz); dann wird einmalig das Faltfenster [wValley, wPeak] samt Faltknick wFold bestimmt,
+ * sodass outerAt(w) immer den äußersten (oberen) Ast liefert wie die Hüllkurve – ohne Faltung bleibt der schnelle Einzel-bisect.
+ */
+export function makeOuterAt(d, side, kx) {
+  const { par, h0, flatEnd } = side, t = d.wall;
+  const wOut = zq => { const q = par(zq); return zq - t * q.m * q.n; };
+  const z0 = kx ? kx.zq : flatEnd, zEnd = d.s.zApex;
+
+  // Faltung suchen (nur möglich ohne Kehle-Bogen, also mit glatter Verrundung d.fillet)
+  let fold = null;
+  if (!kx && d.fillet) {
+    const M = 600;
+    let peakIdx = -1, valleyIdx = -1, prevW = wOut(z0);
+    for (let k = 1; k <= M; k++) {
+      const zq = z0 + (zEnd - z0) * k / M, w = wOut(zq);
+      if (peakIdx < 0 && w < prevW - 1e-9) peakIdx = k - 1;
+      if (peakIdx >= 0 && valleyIdx < 0 && w > prevW + 1e-9) { valleyIdx = k - 1; break; }
+      prevW = w;
+    }
+    if (peakIdx >= 0) {
+      const opt = (lo, hi, sign) => {
+        const phi = (Math.sqrt(5) - 1) / 2;
+        let a = lo, b = hi, c = b - phi * (b - a), e = a + phi * (b - a);
+        let fc = sign * wOut(c), fe = sign * wOut(e);
+        for (let it = 0; it < 80; it++) {
+          if (fc > fe) { b = e; e = c; fe = fc; c = b - phi * (b - a); fc = sign * wOut(c); }
+          else { a = c; c = e; fc = fe; e = a + phi * (b - a); fe = sign * wOut(e); }
+        }
+        return (a + b) / 2;
+      };
+      const dz = (zEnd - z0) / M;
+      const zPeak = opt(Math.max(z0, z0 + (peakIdx - 1) * dz), Math.min(zEnd, z0 + (peakIdx + 1) * dz), +1);
+      const zValley = valleyIdx >= 0
+        ? opt(Math.max(zPeak, z0 + (valleyIdx - 1) * dz), Math.min(zEnd, z0 + (valleyIdx + 1) * dz), -1)
+        : zEnd;
+      const wPeak = wOut(zPeak), wValley = wOut(zValley);
+      const evalLeft = w => {
+        if (w <= flatEnd) return { h: h0 + t, s: 0 };
+        const zp = w >= wPeak - 1e-12 ? zPeak : bisect(zq => wOut(zq) - w, z0 - 1e-9, zPeak, "Außenprofil links");
+        const q = par(zp);
+        return { h: q.h + t * q.n, s: q.m };
+      };
+      const evalRight = w => {
+        const zp = w <= wValley + 1e-12 ? zValley : bisect(zq => wOut(zq) - w, zValley, Math.max(zValley + 1, w + t + 1), "Außenprofil rechts");
+        const q = par(zp);
+        return { h: q.h + t * q.n, s: q.m };
+      };
+      const wFold = bisect(w => evalLeft(w).h - evalRight(w).h, wValley, wPeak, "Faltknick");
+      fold = { zPeak, zValley, wValley, wPeak, wFold, evalLeft, evalRight };
+    }
+  }
+
+  function outerAt(w) {
+    if (kx && w <= kx.wq) return { h: kx.P, s: 0 };
+    if (kx && w <= kx.wb) { const dw = w - kx.wq, c = Math.sqrt(kx.R * kx.R - dw * dw); return { h: kx.P + kx.R - c, s: dw / c }; }
+    if (fold) return w <= fold.wFold ? fold.evalLeft(w) : fold.evalRight(w);
+    if (!kx && w <= flatEnd) return { h: h0 + t, s: 0 };
+    const zp = bisect(zq => { const q = par(zq); return zq - t * q.m * q.n - w; }, kx ? kx.zq - 1e-9 : flatEnd - 1e-9, w + t + 1, "Außenprofil");
+    const q = par(zp);
+    return { h: q.h + t * q.n, s: q.m };
+  }
+  return { outerAt, fold };
+}
+
+/**
  * Formelteil (ohne OpenCascade): Kugelbahn, Abschnitte, Enden, Streifen als Funktionen F(w, v) je Abschnitt. Prüft, was er annimmt.
  * @param d  brepInput(exportDesign(…)) mit wall > 0, edgeR > 0, Radialhorn mit Rechteckquerschnitt
  */
@@ -70,14 +137,7 @@ export function edgePlan(d) {
   const del = t - r;
 
   // ── Außenprofil exakt über w: flach, Ausrundung, Parallelkurve (bis zApex), Gerade ──
-  function outerAt(w) {
-    if (kx && w <= kx.wq) return { h: kx.P, s: 0 };
-    if (kx && w <= kx.wb) { const dw = w - kx.wq, c = Math.sqrt(kx.R * kx.R - dw * dw); return { h: kx.P + kx.R - c, s: dw / c }; }
-    if (!kx && w <= flatEnd) return { h: h0 + t, s: 0 };
-    const zp = bisect(zq => { const q = par(zq); return zq - t * q.m * q.n - w; }, kx ? kx.zq - 1e-9 : flatEnd - 1e-9, w + t + 1, "Außenprofil");
-    const q = par(zp);
-    return { h: q.h + t * q.n, s: q.m };
-  }
+  const { outerAt } = makeOuterAt(d, side, kx);
   // Deckelhöhe über (x, z): Minimum aus Drehfläche (w = zF + |q − F|) und Prisma (w = z + |x|) – vor dem Fokus ist die Drehfläche die
   // niedrigere, dahinter das Prisma (Dreiecksungleichung)
   const Hx = (x, z) => outerAt(Math.min(zF + Math.hypot(x, z - zF), z + Math.abs(x))).h;

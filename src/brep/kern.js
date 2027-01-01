@@ -190,8 +190,15 @@ export function createKit(oc) {
     return { volume: props.Mass(), error };
   }
   const volumeOf = shape => volumeAndError(shape).volume;
-  /** Derselbe Körper vor und nach STEP: gleich gemessen, der Messfehler steckt in beiden Werten (Schwelle: beide Fehlerschätzungen). */
-  const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError;
+  /**
+   * Derselbe Körper vor und nach STEP: gleich gemessen, der Messfehler steckt in beiden Werten.
+   * Schwelle: Quadratur-Fehlerschätzungen (a.volumeError + b.volumeError) plus Rundung beim Schreiben/Lesen der STEP-Datei:
+   * OpenCascade schreibt Koordinaten über Interface_FloatWriter mit 13 geltenden Ziffern (halber ULP = 5·10⁻¹³ relativ),
+   * verschiebt Flächen also um höchstens 5·10⁻¹³ · R_max (R_max = größte Koordinate der Hüllbox), was das Volumen um höchstens
+   * 5·10⁻¹³ · R_max · Oberfläche ändert; dazu 2·Number.EPSILON für die Gleitkomma-Rundung des Quotienten b.volume / a.volume.
+   */
+  const STEP_COORD_EPS = 5e-13;
+  const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError + (a.stepRound ?? 0);
   function areaOf(shape) {
     const props = new oc.GProp_GProps();
     oc.BRepGProp.SurfaceProperties(shape, props, 1e-7, false);
@@ -226,7 +233,13 @@ export function createKit(oc) {
       const t = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), true).GetType().replace("GeomAbs_", "");
       types[t] = (types[t] ?? 0) + 1;
     }
-    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, ...(({ volume, error }) => ({ volume, volumeError: error }))(volumeAndError(shape)), faces: types };
+    const { volume, error } = volumeAndError(shape);
+    const bb = new oc.Bnd_Box(); oc.BRepBndLib.Add(shape, bb, false);
+    const mn = bb.CornerMin(), mx = bb.CornerMax();
+    const maxCoord = Math.max(Math.abs(mn.X()), Math.abs(mn.Y()), Math.abs(mn.Z()), Math.abs(mx.X()), Math.abs(mx.Y()), Math.abs(mx.Z()));
+    mn.delete(); mx.delete(); bb.delete();
+    const stepRound = Math.abs(volume) > 0 ? STEP_COORD_EPS * maxCoord * areaOf(shape) / Math.abs(volume) + 2 * Number.EPSILON : 0;
+    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, volume, volumeError: error, stepRound, faces: types };
   }
   /** STEP (AP214, mm) als Text; Kegelflächen auf dem zweiten Ast sind ein Fehler (stepConeCheck). */
   function stepText(shape, fileName) {

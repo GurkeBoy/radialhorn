@@ -145,7 +145,7 @@ export function buildStep(kit, d, fileName, b = buildBody(kit, d)) {
   const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
-  return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, faces: r.faces },
+  return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, stepRound: r.stepRound, faces: r.faces },
     parts: { plain: text(b.plain), shell: text(b.shell), ribParts: (b.ribParts ?? []).map(text), holes: b.holes }, ribs: b.ribs, log: b.log };
 }
 
