@@ -1,0 +1,3 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Vereinen zufälliger Rippen-Entwürfe mit OpenCascade > Entwurf #7 (radial): Ergebnis wie festgehalten 1`] = `"3 Körper → 1, alle enthalten"`;
