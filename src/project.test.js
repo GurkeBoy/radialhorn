@@ -4,7 +4,9 @@ import {
   ADDED_LATER, DESIGN_DEFAULTS, PROJECT_FORMAT, PROJECT_VERSION, ProjectError, buildProject, checkDesignValue, parseProject, projectFileName, migrateSettings,
 } from "./project.js";
 import { PLACEHOLDER_DRIVER } from "./simulation.js";
-import { GEOMETRY_KEYS } from "./geometry.js";
+import { BUILTIN_DRIVER_PRESETS } from "./driver-presets.js";
+import { GEOMETRY_KEYS, createGeometryEngine } from "./geometry.js";
+import { DESIGN_BOUNDS, DEPENDENT_BOUNDS, boundsOf } from "./bounds.js";
 
 const sample = {
   ...DESIGN_DEFAULTS,
@@ -204,5 +206,104 @@ describe("Entwurfswerte", () => {
     const driver = checkDesignValue("driver", { ...PLACEHOLDER_DRIVER, Re: "x", massIs: "kg" });
     expect(driver.value).toEqual(PLACEHOLDER_DRIVER);
     expect(driver.invalid.sort()).toEqual(["driver.Re", "driver.massIs"]);
+  });
+});
+
+describe("Zahlenbereiche (bounds.js)", () => {
+  it("jeder Zahlen- und Nullable-Schlüssel ist eingetragen (fest oder entwurfsabhängig) und alle Standards liegen darin", () => {
+    const fixed = new Set(Object.keys(DESIGN_BOUNDS)), dep = new Set(Object.keys(DEPENDENT_BOUNDS));
+    for (const k of fixed) expect(dep.has(k), `doppelt: ${k}`).toBe(false);
+    const numKeys = Object.entries(DESIGN_DEFAULTS)
+      .filter(([, v]) => typeof v === "number" || v === null).map(([k]) => k);
+    const driverNumKeys = Object.entries(PLACEHOLDER_DRIVER)
+      .filter(([, v]) => typeof v === "number").map(([k]) => `driver.${k}`);
+    for (const k of [...numKeys, ...driverNumKeys]) {
+      expect(fixed.has(k) || dep.has(k), `nicht eingetragen: ${k}`).toBe(true);
+      const b = boundsOf(k);
+      if (b !== null) expect(b[0]).toBeLessThanOrEqual(b[1]);
+    }
+    for (const [k, v] of Object.entries(DESIGN_DEFAULTS)) {
+      expect(checkDesignValue(k, v), `Standard ungültig: ${k}`).toEqual({ value: v, invalid: [] });
+    }
+  });
+
+  it("Werte außerhalb des Bereichs (z. B. openingAngle > 160°) → Standard, als invalid gemeldet", () => {
+    const { design, invalid } = parseProject(fileWith({
+      ...sample,
+      openingAngle: 200, roundAngle: 170, ovalL: 5000, wandstaerke: -5, simTemp: 99,
+      driver: { ...sample.driver, Re: 0, Bl: 100 },
+    }));
+    expect(invalid.sort()).toEqual(["driver.Bl", "driver.Re", "openingAngle", "ovalL", "roundAngle", "simTemp", "wandstaerke"]);
+    expect(design.openingAngle).toBe(DESIGN_DEFAULTS.openingAngle);
+    expect(design.roundAngle).toBe(DESIGN_DEFAULTS.roundAngle);
+    expect(design.ovalL).toBe(DESIGN_DEFAULTS.ovalL);
+    expect(design.wandstaerke).toBe(DESIGN_DEFAULTS.wandstaerke);
+    expect(design.simTemp).toBe(DESIGN_DEFAULTS.simTemp);
+    expect(design.driver.Re).toBe(PLACEHOLDER_DRIVER.Re);
+    expect(design.driver.Bl).toBe(PLACEHOLDER_DRIVER.Bl);
+  });
+
+  it("Randwerte genau auf min/max sind gültig", () => {
+    const { invalid } = parseProject(fileWith({
+      ...sample,
+      openingAngle: 60, roundAngle: 10, ovalL: 1200, simTemp: -10, wandstaerke: 100,
+    }));
+    expect(invalid).toEqual([]);
+    expect(parseProject(fileWith({ ...sample, openingAngle: 160, roundAngle: 160, simTemp: 40 })).invalid).toEqual([]);
+  });
+
+  it("toggleRaumecke: ungeklemmtes L (1381 und −121 mm) überlebt Speichern und Laden und behält dasselbe zApex", () => {
+    for (const [L, showRaumecke] of [[1381, true], [-121, false]]) {
+      const saved = buildProject({ ...DESIGN_DEFAULTS, dw: 182, dh: 90, L, showRaumecke });
+      const { design, invalid, missing } = parseProject(saved);
+      expect([invalid, missing]).toEqual([[], []]);
+      expect(design.L).toBe(L);
+    }
+    const eng = createGeometryEngine();
+    for (const openingAngle of [60, 80, 100, 140]) {
+      const off = eng({ ...DESIGN_DEFAULTS, openingAngle, dw: 182, dh: 90, L: 1200, showRaumecke: false }).values.s;
+      const on = eng({ ...DESIGN_DEFAULTS, openingAngle, dw: 182, dh: 90, L: 1381, showRaumecke: true }).values.s;
+      expect(on.zApex, `openingAngle=${openingAngle}`).toBeCloseTo(off.zApex, 6);
+    }
+    for (const L of [1e4, 1e6]) for (const showRaumecke of [false, true]) {
+      expect(eng({ ...DESIGN_DEFAULTS, L, showRaumecke }).values.s, `L=${L}, raumecke=${showRaumecke}`).not.toBeNull();
+    }
+  });
+
+  it("von der App selbst geschriebene Werte (Wandstärke-Empfehlung, BossShort, Treiber-Vorgaben, Lamellen-Modus) überleben das Laden", () => {
+    const appWritten = {
+      ...sample,
+      wandstaerke: 0.5,         // applyWallAdvice: ROUND_TO = 0.5 mm
+      wallRibCrossBossH: 135,   // BossShort: bossHeightFor > 100 mm
+      wallRibFlankBossH: 135,
+      vaneEnd: 2400,            // changeVaneEndMode (channelEnd bei großem Horn)
+      wallRibNodes: [{ rib: "L1", s: 50, spokes: [{ angle: 90, length: 60 }], mirror: true, boss: true, bossD: 12, bossH: 135, boreD: 5.6, boreDepth: 8 }],
+    };
+    const r = parseProject(buildProject(appWritten));
+    expect([r.invalid, r.missing]).toEqual([[], []]);
+    expect(r.design).toEqual(appWritten);
+    for (const preset of BUILTIN_DRIVER_PRESETS) {
+      const p = parseProject(buildProject({ ...sample, driver: preset.driver }));
+      expect(p.invalid, preset.name).toEqual([]);
+    }
+  });
+
+  it("ältere Projektdatei (v1) mit L > L_MAX vor Umrechnung lädt gültig ohne Meldung", () => {
+    const v1 = JSON.stringify({ format: PROJECT_FORMAT, version: 1, design: { ...DESIGN_DEFAULTS, showRaumecke: false, L: 1300, dw: 182, dh: 90 } });
+    const { design, invalid, missing } = parseProject(v1);
+    expect([invalid, missing]).toEqual([[], []]);
+    expect(design.L).toBe(1300 - 91 - 90);
+  });
+
+  it("Listeneinträge (wallRibNodes, wallRibMantleLong) außerhalb des Bereichs werden als invalid gemeldet", () => {
+    const nodes = checkDesignValue("wallRibNodes", [{ rib: "L1", s: 50, spokes: [{ angle: 400, length: 60 }], mirror: true, boss: true, bossD: 500, bossH: 15, boreD: 5, boreDepth: 8 }]);
+    expect(nodes.invalid).toEqual(["wallRibNodes"]);
+    expect(nodes.value[0].bossD).toBe(12);
+    expect(nodes.value[0].spokes[0].angle).toBe(90);
+
+    const mantle = checkDesignValue("wallRibMantleLong", [{ angle: 360, from: -10, to: 300, mirror: "both" }]);
+    expect(mantle.invalid).toEqual(["wallRibMantleLong"]);
+    expect(mantle.value[0].angle).toBe(90);
+    expect(mantle.value[0].from).toBe(0);
   });
 });

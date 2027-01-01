@@ -3,6 +3,7 @@
 // Karten, Export-Auswahl, Ansicht an/aus). Beim Öffnen wird jeder Wert nach denselben Regeln geprüft
 // wie gespeicherte Einstellungen (settings.js); ungültige oder fehlende Werte → Standard.
 import { checkSetting, readSetting, writeSetting } from "./settings.js";
+import { inBounds } from "./bounds.js";
 import { CURVES } from "./horn-math.js";
 import { PLACEHOLDER_DRIVER } from "./simulation.js";
 import { fmtLength } from "./utils.js";
@@ -294,12 +295,12 @@ export function checkDesignValue(key, value) {
     const out = { ...initial }, invalid = [];
     for (const k of Object.keys(initial)) {
       const v = value[k];
-      if (checkSetting(v, initial[k]) === v && v !== null && choice(`${key}.${k}`, v)) out[k] = v;
+      if (checkSetting(v, initial[k]) === v && v !== null && choice(`${key}.${k}`, v) && inBounds(`${key}.${k}`, v)) out[k] = v;
       else invalid.push(`${key}.${k}`);
     }
     return { value: out, invalid };
   }
-  return checkSetting(value, initial) === value && choice(key, value) ? { value, invalid: [] } : { value: initial, invalid: [key] };
+  return checkSetting(value, initial) === value && choice(key, value) && inBounds(key, value) ? { value, invalid: [] } : { value: initial, invalid: [key] };
 }
 
 /** Projektdatei (Text) aus dem aktuellen Entwurf. */

@@ -5,6 +5,7 @@ import { WALL_RIB_SIDES, WALL_RIB_START_MODES, WALL_RIB_END_MODES, WALL_RIB_CROS
 import { FLANK_CROSS_MODES } from "../flank-ribs.js";
 import { RAMP_SHAPES } from "../plate-body.js";
 import { clamp } from "../utils.js";
+import { sliderBounds } from "../bounds.js";
 
 const MAX_NODES = 32, MAX_SPOKES = 8;
 
@@ -62,7 +63,7 @@ export function Edges({ kind, v, set, t }) {
     {kind !== "Long" && v.wallRibLongOn && <Toggle label={t("wallRibs.edgesLikeLong")} checked={like} onChange={set[`wallRib${kind}EdgesLikeLong`]} />}
     {!like && <>
       <Slider label={t(v[`wallRib${kind}HeadR`] >= headMax ? "wallRibs.headRFull" : "wallRibs.headR")} value={clamp(v[`wallRib${kind}HeadR`], 0, headMax)} min={0} max={headMax} step={0.25} unit="mm" onChange={set[`wallRib${kind}HeadR`]} />
-      <Slider label={t("wallRibs.rootR")} value={v[`wallRib${kind}RootR`]} min={0} max={20} step={0.5} unit="mm" onChange={set[`wallRib${kind}RootR`]} />
+      <Slider label={t("wallRibs.rootR")} value={v[`wallRib${kind}RootR`]} {...sliderBounds(`wallRib${kind}RootR`)} step={0.5} unit="mm" onChange={set[`wallRib${kind}RootR`]} />
     </>}
   </Group>;
 }
@@ -95,8 +96,8 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
   return (
     <Card title={t("card.wallRibs")} info={t("wallRibs.info")} toggle={{ checked: v.wallRibsOn, onChange: set.wallRibsOn }}>
       <SegmentedButtons options={WALL_RIB_SIDES} labels={{ both: t("wallRibs.side.both"), top: t("wallRibs.side.top"), bottom: t("wallRibs.side.bottom") }} value={v.wallRibSide} onChange={set.wallRibSide} />
-      <Slider label={t("wallRibs.thickness")} value={v.wallRibThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.wallRibThickness} />
-      <Slider label={t("wallRibs.height")} value={v.wallRibHeight} min={1} max={80} step={1} unit="mm" onChange={set.wallRibHeight} />
+      <Slider label={t("wallRibs.thickness")} value={v.wallRibThickness} {...sliderBounds("wallRibThickness")} step={0.5} unit="mm" onChange={set.wallRibThickness} />
+      <Slider label={t("wallRibs.height")} value={v.wallRibHeight} {...sliderBounds("wallRibHeight")} step={1} unit="mm" onChange={set.wallRibHeight} />
       <Toggle label={t("wallRibs.normal")} checked={v.wallRibNormal} onChange={set.wallRibNormal} info={t("wallRibs.normalInfo")} />
       <Toggle label={t("wallRibs.cap")} checked={v.wallRibCapOn} onChange={set.wallRibCapOn} info={t("wallRibs.capInfo")} />
       {v.wallRibCapOn && <>
@@ -107,7 +108,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
 
       {/* 1. Längsrippen */}
       <Group title={t("wallRibs.long")} info={t("wallRibs.longInfo")} toggle={{ checked: v.wallRibLongOn, onChange: set.wallRibLongOn }}>
-        <Slider label={t("wallRibs.count")} value={v.wallRibLongCount} min={1} max={9} step={1} unit="" onChange={set.wallRibLongCount} />
+        <Slider label={t("wallRibs.count")} value={v.wallRibLongCount} {...sliderBounds("wallRibLongCount")} step={1} unit="" onChange={set.wallRibLongCount} />
         <SegmentedButtons options={WALL_RIB_START_MODES} labels={{ throat: t("wallRibs.fromThroat"), z: t("wallRibs.fromZ") }} value={v.wallRibLongStartMode} onChange={set.wallRibLongStartMode} />
         {v.wallRibLongStartMode === "z" && <MmSlider label={t("wallRibs.startZ")} value={v.wallRibLongStart} lo={0} hi={zMouth} onChange={set.wallRibLongStart} />}
         <SegmentedButtons options={WALL_RIB_END_MODES} labels={{ mouth: t("wallRibs.toMouth"), z: t("wallRibs.toZ") }} value={v.wallRibLongEndMode} onChange={set.wallRibLongEndMode} />
@@ -117,8 +118,8 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
           <MmSlider label={t("wallRibs.splitZ")} value={v.wallRibSplitZ} lo={0} hi={Math.min(zMouth, ribs?.split?.focus ?? zMouth)} onChange={set.wallRibSplitZ} />
           {ribs?.split?.limited && !ribs.split.blocked && <Note>{t("wallRibs.splitFocusLimited", { mm: ribs.split.z.toFixed(1) })}</Note>}
           {ribs?.split?.blocked && <Warn>{t("wallRibs.splitBlocked", { mm: ribs.split.focus.toFixed(1) })}</Warn>}
-          <Slider label={t("wallRibs.splitInto")} value={v.wallRibSplitInto} min={2} max={5} step={1} unit="" onChange={set.wallRibSplitInto} />
-          <Slider label={t("wallRibs.splitLength")} value={v.wallRibSplitLength} min={5} max={400} step={1} unit="mm" onChange={set.wallRibSplitLength} />
+          <Slider label={t("wallRibs.splitInto")} value={v.wallRibSplitInto} {...sliderBounds("wallRibSplitInto")} step={1} unit="" onChange={set.wallRibSplitInto} />
+          <Slider label={t("wallRibs.splitLength")} value={v.wallRibSplitLength} {...sliderBounds("wallRibSplitLength")} step={1} unit="mm" onChange={set.wallRibSplitLength} />
           {ribs?.split?.inflections?.length > 0 && <Note>{t("wallRibs.splitInflection", { ribs: ribs.split.inflections.join(", ") })}</Note>}
         </>}
         <Ramps kind="Long" v={v} set={set} max={rampMax} hasBosses={hasBosses} t={t} />
@@ -127,7 +128,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
 
       {/* 2. Querrippen (direkt nach Längsrippen, vor den Kreuzungs-Zylindern) */}
       <Group title={t("wallRibs.cross")} info={t("wallRibs.crossInfo")} toggle={{ checked: v.wallRibCrossOn, onChange: set.wallRibCrossOn }}>
-        <Slider label={t("wallRibs.count")} value={v.wallRibCrossCount} min={1} max={12} step={1} unit="" onChange={set.wallRibCrossCount} />
+        <Slider label={t("wallRibs.count")} value={v.wallRibCrossCount} {...sliderBounds("wallRibCrossCount")} step={1} unit="" onChange={set.wallRibCrossCount} />
         <MmSlider label={t(v.wallRibCrossCount > 1 ? "wallRibs.crossFrom" : "wallRibs.crossAt")} value={v.wallRibCrossFrom} lo={0} hi={zMouth} onChange={set.wallRibCrossFrom} />
         {v.wallRibCrossCount > 1 && <MmSlider label={t("wallRibs.crossTo")} value={v.wallRibCrossTo} lo={0} hi={zMouth} onChange={set.wallRibCrossTo} />}
         <SegmentedButtons options={WALL_RIB_CROSS_SPANS} labels={{ wall: t("wallRibs.span.wall"), ribs: t("wallRibs.span.ribs") }} value={v.wallRibCrossSpan} onChange={set.wallRibCrossSpan} />
@@ -139,10 +140,10 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
 
       {/* 3. Seitenwände */}
       <Group title={t("wallRibs.flank")} info={t("wallRibs.flankInfo")}>
-        <Slider label={t("wallRibs.flankHeight")} value={v.wallRibFlankHeight} min={1} max={80} step={0.5} unit="mm" onChange={set.wallRibFlankHeight} />
+        <Slider label={t("wallRibs.flankHeight")} value={v.wallRibFlankHeight} {...sliderBounds("wallRibFlankHeight")} step={0.5} unit="mm" onChange={set.wallRibFlankHeight} />
         <Toggle label={t("wallRibs.flankLong")} checked={v.wallRibFlankLongOn} onChange={set.wallRibFlankLongOn} />
         {v.wallRibFlankLongOn && <>
-          <Slider label={t("wallRibs.count")} value={v.wallRibFlankLongCount} min={1} max={5} step={1} unit="" onChange={set.wallRibFlankLongCount} />
+          <Slider label={t("wallRibs.count")} value={v.wallRibFlankLongCount} {...sliderBounds("wallRibFlankLongCount")} step={1} unit="" onChange={set.wallRibFlankLongCount} />
           <SegmentedButtons options={WALL_RIB_START_MODES} labels={{ throat: t("wallRibs.fromThroat"), z: t("wallRibs.fromZ") }} value={v.wallRibFlankLongStartMode} onChange={set.wallRibFlankLongStartMode} />
           {v.wallRibFlankLongStartMode === "z" && <MmSlider label={t("wallRibs.startZ")} value={v.wallRibFlankLongStart} lo={0} hi={zMouth} onChange={set.wallRibFlankLongStart} />}
           <SegmentedButtons options={WALL_RIB_END_MODES} labels={{ mouth: t("wallRibs.toMouth"), z: t("wallRibs.toZ") }} value={v.wallRibFlankLongEndMode} onChange={set.wallRibFlankLongEndMode} />
@@ -153,7 +154,7 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
         {v.wallRibFlankCrossOn && <>
           <SegmentedButtons options={FLANK_CROSS_MODES} labels={{ own: t("wallRibs.flankCrossOwn"), deck: t("wallRibs.flankCrossDeck") }} value={v.wallRibFlankCrossMode} onChange={set.wallRibFlankCrossMode} />
           {v.wallRibFlankCrossMode === "own" && <>
-            <Slider label={t("wallRibs.count")} value={v.wallRibFlankCrossCount} min={1} max={12} step={1} unit="" onChange={set.wallRibFlankCrossCount} />
+            <Slider label={t("wallRibs.count")} value={v.wallRibFlankCrossCount} {...sliderBounds("wallRibFlankCrossCount")} step={1} unit="" onChange={set.wallRibFlankCrossCount} />
             <MmSlider label={t(v.wallRibFlankCrossCount > 1 ? "wallRibs.crossFrom" : "wallRibs.crossAt")} value={v.wallRibFlankCrossFrom} lo={0} hi={zMouth} onChange={set.wallRibFlankCrossFrom} />
             {v.wallRibFlankCrossCount > 1 && <MmSlider label={t("wallRibs.crossTo")} value={v.wallRibFlankCrossTo} lo={0} hi={zMouth} onChange={set.wallRibFlankCrossTo} />}
           </>}
@@ -170,10 +171,10 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
                 onChange={on => set.wallRibFlankBossIds(list => on ? [...list.filter(x => x !== id), id] : list.filter(x => x !== id))} />
             ))}
             {!v.wallRibFlankBossAll && !flankIds.length && <Note>{t("wallRibs.noCrossings")}</Note>}
-            <Slider label={t("wallRibs.bossD")} value={v.wallRibFlankBossD} min={4} max={60} step={0.5} unit="mm" onChange={set.wallRibFlankBossD} />
+            <Slider label={t("wallRibs.bossD")} value={v.wallRibFlankBossD} {...sliderBounds("wallRibFlankBossD")} step={0.5} unit="mm" onChange={set.wallRibFlankBossD} />
             <Slider label={t("wallRibs.bossH")} value={v.wallRibFlankBossH} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibFlankBossH} />
-            <Slider label={t("wallRibs.boreD")} value={v.wallRibFlankBoreD} min={0} max={40} step={0.1} unit="mm" onChange={set.wallRibFlankBoreD} />
-            {v.wallRibFlankBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibFlankBoreDepth} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibFlankBoreDepth} />}
+            <Slider label={t("wallRibs.boreD")} value={v.wallRibFlankBoreD} {...sliderBounds("wallRibFlankBoreD")} step={0.1} unit="mm" onChange={set.wallRibFlankBoreD} />
+            {v.wallRibFlankBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibFlankBoreDepth} {...sliderBounds("wallRibFlankBoreDepth")} step={0.5} unit="mm" onChange={set.wallRibFlankBoreDepth} />}
           </>}
         </>}
         {(v.wallRibFlankLongOn || v.wallRibFlankCrossOn) && <Edges kind="Flank" v={v} set={set} t={t} />}
@@ -193,11 +194,11 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
             onChange={on => set.wallRibCrossBossIds(list => on ? [...list.filter(x => x !== id), id] : list.filter(x => x !== id))} />
         ))}
         {!v.wallRibCrossBossAll && !crossIds.length && <Note>{t("wallRibs.noCrossings")}</Note>}
-        <Slider label={t("wallRibs.bossD")} value={v.wallRibCrossBossD} min={4} max={60} step={0.5} unit="mm" onChange={set.wallRibCrossBossD} />
+        <Slider label={t("wallRibs.bossD")} value={v.wallRibCrossBossD} {...sliderBounds("wallRibCrossBossD")} step={0.5} unit="mm" onChange={set.wallRibCrossBossD} />
         <Slider label={t("wallRibs.bossH")} value={v.wallRibCrossBossH} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBossH} />
         <BossShort short={stats?.bossShort} src="cross" onRaise={set.wallRibCrossBossH} t={t} />
-        <Slider label={t("wallRibs.boreD")} value={v.wallRibCrossBoreD} min={0} max={40} step={0.1} unit="mm" onChange={set.wallRibCrossBoreD} />
-        {v.wallRibCrossBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibCrossBoreDepth} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBoreDepth} />}
+        <Slider label={t("wallRibs.boreD")} value={v.wallRibCrossBoreD} {...sliderBounds("wallRibCrossBoreD")} step={0.1} unit="mm" onChange={set.wallRibCrossBoreD} />
+        {v.wallRibCrossBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibCrossBoreDepth} {...sliderBounds("wallRibCrossBoreDepth")} step={0.5} unit="mm" onChange={set.wallRibCrossBoreDepth} />}
       </Group>}
 
       {/* 5. Abzweige und freie Knoten */}
@@ -214,19 +215,19 @@ export const WallRibsCard = memo(function WallRibsCard({ v, set, ribs, wall, zMo
               <MmSlider label={t("wallRibs.nodeS")} value={node.s} lo={0} hi={host ? host.length : Math.max(node.s, 1)} onChange={s => setNode(i, { s })} />
               {node.spokes.map((sp, j) => (
                 <Group key={j} title={t("wallRibs.spoke", { n: j + 1 })} action={{ label: "✕", title: t("wallRibs.removeSpoke"), onClick: () => setNode(i, { spokes: node.spokes.filter((_, q) => q !== j) }) }}>
-                  <Slider label={t("wallRibs.spokeAngle")} value={sp.angle} min={-180} max={180} step={1} unit="°" onChange={angle => setSpoke(i, j, { angle })} />
-                  <Slider label={t("wallRibs.spokeLength")} value={sp.length} min={2} max={600} step={1} unit="mm" onChange={length => setSpoke(i, j, { length })} />
+                  <Slider label={t("wallRibs.spokeAngle")} value={sp.angle} {...sliderBounds("spokeAngle")} step={1} unit="°" onChange={angle => setSpoke(i, j, { angle })} />
+                  <Slider label={t("wallRibs.spokeLength")} value={sp.length} {...sliderBounds("spokeLength")} step={1} unit="mm" onChange={length => setSpoke(i, j, { length })} />
                 </Group>
               ))}
               {node.spokes.length < MAX_SPOKES && <Button onClick={() => setNode(i, { spokes: [...node.spokes, { angle: 90, length: 60 }] })}>{t("wallRibs.addSpoke")}</Button>}
               {node.spokes.length > 0 && <Toggle label={t("wallRibs.mirror")} checked={node.mirror} onChange={mirror => setNode(i, { mirror })} />}
               <Toggle label={t("wallRibs.boss")} checked={node.boss} onChange={boss => setNode(i, { boss })} info={t("wallRibs.bossInfo")} />
               {node.boss && <>
-                <Slider label={t("wallRibs.bossD")} value={node.bossD} min={4} max={60} step={0.5} unit="mm" onChange={bossD => setNode(i, { bossD })} />
+                <Slider label={t("wallRibs.bossD")} value={node.bossD} {...sliderBounds("bossD")} step={0.5} unit="mm" onChange={bossD => setNode(i, { bossD })} />
                 <Slider label={t("wallRibs.bossH")} value={node.bossH} min={1} max={100} step={0.5} unit="mm" onChange={bossH => setNode(i, { bossH })} />
                 <BossShort short={stats?.bossShort} src={i} onRaise={bossH => setNode(i, { bossH })} t={t} />
-                <Slider label={t("wallRibs.boreD")} value={node.boreD} min={0} max={40} step={0.1} unit="mm" onChange={boreD => setNode(i, { boreD })} />
-                {node.boreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={node.boreDepth} min={1} max={100} step={0.5} unit="mm" onChange={boreDepth => setNode(i, { boreDepth })} />}
+                <Slider label={t("wallRibs.boreD")} value={node.boreD} {...sliderBounds("boreD")} step={0.1} unit="mm" onChange={boreD => setNode(i, { boreD })} />
+                {node.boreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={node.boreDepth} {...sliderBounds("boreDepth")} step={0.5} unit="mm" onChange={boreDepth => setNode(i, { boreDepth })} />}
               </>}
             </Group>
           );

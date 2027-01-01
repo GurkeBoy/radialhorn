@@ -17,8 +17,9 @@ import { ovalShellOutline, ovalMantle } from "./oval-mesh.js";
 import { roundMantle } from "./round-mesh.js";
 import { ellipseMantle } from "./ellipse-mesh.js";
 import { resolveMantleRibs, mantleRibSpec } from "./mantle-ribs.js";
+import { L_MAX } from "./bounds.js";
 
-export const L_MAX = 1200;   // Obergrenze des L-Reglers [mm]; mit Raumecke gilt maxLWithRaumecke, falls kleiner
+export { L_MAX };
 
 export const FLARE_MIN_SPAN = 20;   // kürzeste senkrechte Aufweitung des Radialhorns [mm]
 // Radialhorn bei größtem Lₜ: die Traktrix endet so weit vor dem Maximum, dass ein unsichtbar kurzer gerader Bereich bleibt – bei Länge null
@@ -237,7 +238,7 @@ export function createGeometryEngine() {
       for (let i = 0; i < 50 && hi - lo > 1e-6; i++) { const mid = (lo + hi) / 2, z = mouthOf(mid); if (z !== null && z >= p.L) hi = mid; else lo = mid; }
       return { L: hi, lo: lo0 };
     }).value : null;
-    const L = round ? roundL.L : p.L + off;
+    const L = round ? roundL.L : Math.min(p.L + off, L_MAX + lengthOffset(p.dw, p.dh, false));
 
     // Grenzen für Lₜ hängen an L, nicht an Lₜ; die Klothoiden-Grenze nur an rt. Lₜ folgt der
     // Raumecke: wächst L, steigt die Untergrenze so, dass die Mundkante an der Wand bleibt – das

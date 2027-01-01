@@ -4,6 +4,7 @@ import { Card, Group, Slider, Toggle, SegmentedButtons, Button, Note, Warn } fro
 import { MANTLE_RING_MODES, MANTLE_MIRRORS, MANTLE_LONG_DEFAULT, spreadMantleLong } from "../mantle-ribs.js";
 import { MmSlider, Ramps, Edges } from "./WallRibsCard.jsx";
 import { clamp } from "../utils.js";
+import { sliderBounds } from "../bounds.js";
 
 const MAX_LONG = 24;
 
@@ -37,14 +38,14 @@ export const MantleRibsCard = memo(function MantleRibsCard({ v, set, ribs, wall,
 
   return (
     <Card title={t("card.wallRibs")} info={t("mantleRibs.info")} toggle={{ checked: v.wallRibsOn, onChange: set.wallRibsOn }}>
-      <Slider label={t("wallRibs.thickness")} value={v.wallRibThickness} min={1} max={20} step={0.5} unit="mm" onChange={set.wallRibThickness} />
-      <Slider label={t("wallRibs.height")} value={v.wallRibHeight} min={1} max={80} step={1} unit="mm" onChange={set.wallRibHeight} />
+      <Slider label={t("wallRibs.thickness")} value={v.wallRibThickness} {...sliderBounds("wallRibThickness")} step={0.5} unit="mm" onChange={set.wallRibThickness} />
+      <Slider label={t("wallRibs.height")} value={v.wallRibHeight} {...sliderBounds("wallRibHeight")} step={1} unit="mm" onChange={set.wallRibHeight} />
 
       <Group title={t("wallRibs.long")} info={t("mantleRibs.longInfo")} toggle={{ checked: v.wallRibLongOn, onChange: set.wallRibLongOn }}>
         {list.map((r, i) => (
           <Group key={i} title={`${t("mantleRibs.entry", { n: i + 1 })}${numbers[i] ? ` (${numbers[i]})` : ""}`}
             action={{ label: "✕", title: t("mantleRibs.remove"), onClick: () => set.wallRibMantleLong(all => all.filter((_, k) => k !== i)) }}>
-            <Slider label={t("mantleRibs.angle")} value={clamp(r.angle, -180, 180)} min={-180} max={180} step={1} unit="°" onChange={angle => setLong(i, { angle })} />
+            <Slider label={t("mantleRibs.angle")} value={clamp(r.angle, -180, 180)} {...sliderBounds("mantleAngle")} step={1} unit="°" onChange={angle => setLong(i, { angle })} />
             <MmSlider label={t("mantleRibs.from")} value={r.from} lo={0} hi={L} onChange={from => setLong(i, { from })} />
             <MmSlider label={t("mantleRibs.to")} value={r.to} lo={0} hi={L} onChange={to => setLong(i, { to })} />
             <SegmentedButtons options={MANTLE_MIRRORS} labels={{ none: t("mantleRibs.mirror.none"), lr: t("mantleRibs.mirror.lr"), tb: t("mantleRibs.mirror.tb"), both: t("mantleRibs.mirror.both") }}
@@ -60,7 +61,7 @@ export const MantleRibsCard = memo(function MantleRibsCard({ v, set, ribs, wall,
 
       <Group title={t("mantleRibs.rings")} info={t("mantleRibs.ringsInfo")} toggle={{ checked: v.wallRibCrossOn, onChange: set.wallRibCrossOn }}>
         <SegmentedButtons options={MANTLE_RING_MODES} labels={{ wave: t("mantleRibs.mode.wave"), plane: t("mantleRibs.mode.plane") }} value={v.wallRibRingMode} onChange={set.wallRibRingMode} />
-        <Slider label={t("wallRibs.count")} value={v.wallRibCrossCount} min={1} max={12} step={1} unit="" onChange={set.wallRibCrossCount} />
+        <Slider label={t("wallRibs.count")} value={v.wallRibCrossCount} {...sliderBounds("wallRibCrossCount")} step={1} unit="" onChange={set.wallRibCrossCount} />
         <MmSlider label={t(v.wallRibCrossCount > 1 ? "wallRibs.crossFrom" : "wallRibs.crossAt")} value={v.wallRibCrossFrom} lo={0} hi={L} onChange={set.wallRibCrossFrom} />
         {v.wallRibCrossCount > 1 && <MmSlider label={t("wallRibs.crossTo")} value={v.wallRibCrossTo} lo={0} hi={L} onChange={set.wallRibCrossTo} />}
         <Edges kind="Cross" v={v} set={set} t={t} />
@@ -74,10 +75,10 @@ export const MantleRibsCard = memo(function MantleRibsCard({ v, set, ribs, wall,
             onChange={on => set.wallRibCrossBossIds(all => on ? [...all.filter(x => x !== id), id] : all.filter(x => x !== id))} />
         ))}
         {!v.wallRibCrossBossAll && !crossIds.length && <Note>{t("wallRibs.noCrossings")}</Note>}
-        <Slider label={t("wallRibs.bossD")} value={v.wallRibCrossBossD} min={4} max={60} step={0.5} unit="mm" onChange={set.wallRibCrossBossD} />
+        <Slider label={t("wallRibs.bossD")} value={v.wallRibCrossBossD} {...sliderBounds("wallRibCrossBossD")} step={0.5} unit="mm" onChange={set.wallRibCrossBossD} />
         <Slider label={t("wallRibs.bossH")} value={v.wallRibCrossBossH} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBossH} />
-        <Slider label={t("wallRibs.boreD")} value={v.wallRibCrossBoreD} min={0} max={40} step={0.1} unit="mm" onChange={set.wallRibCrossBoreD} />
-        {v.wallRibCrossBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibCrossBoreDepth} min={1} max={100} step={0.5} unit="mm" onChange={set.wallRibCrossBoreDepth} />}
+        <Slider label={t("wallRibs.boreD")} value={v.wallRibCrossBoreD} {...sliderBounds("wallRibCrossBoreD")} step={0.1} unit="mm" onChange={set.wallRibCrossBoreD} />
+        {v.wallRibCrossBoreD > 0 && <Slider label={t("wallRibs.boreDepth")} value={v.wallRibCrossBoreDepth} {...sliderBounds("wallRibCrossBoreDepth")} step={0.5} unit="mm" onChange={set.wallRibCrossBoreDepth} />}
       </Group>}
 
       {stats?.droppedRings > 0 && <Warn>{t("mantleRibs.ringsDropped", { n: stats.droppedRings })}</Warn>}
