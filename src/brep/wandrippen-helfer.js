@@ -276,6 +276,9 @@ export function itCases(names) {
       done = built;
       const f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
+      // kein eingeschlossener Hohlraum (kern.js, fillCavities); hier lehnt sich die Querrippe an den Flansch und schlösse je Seite 51 mm³ ein
+      expect(built.step).not.toContain("BREP_WITH_VOIDS");
+      if (name === "Ring: Throat-Flansch mit Stützrippen, ab z 30") expect(built.log.wandrippen.hohlraumGefuellt).toBeGreaterThan(50);
       // gemeinsame Oberseiten an Kreuzungen (oberseiten.js): ungeteilt bleibt nur, was über einer Faltung liegt oder über mehrere Längsrippen reicht
       for (const why of [...(built.log.wandrippen?.oberseiten?.getrennt ?? []), ...(built.log.wandrippen?.seitenrippen?.oberseitenGetrennt ?? [])]) expect(why).toMatch(/Faltung unter|über mehrere/);
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);

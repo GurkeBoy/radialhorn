@@ -94,6 +94,18 @@ export function createKit(oc) {
     return out;
   }
   /**
+   * Eingeschlossene Hohlräume füllen: Ein Körper hat eine äußere Schale, jede weitere umschließt einen Raum ohne Verbindung nach außen (ihr Rauminhalt
+   * zählt negativ). Ohne sie ist der Raum Material, außen ändert sich nichts.
+   * @returns {{ body, volume }}  volume: gefüllter Rauminhalt [mm³], 0: nichts zu füllen (body unverändert)
+   */
+  function fillCavities(body) {
+    const shells = parts(body, "TopAbs_SHELL").map(h => oc.TopoDS.Shell(h));
+    if (shells.length < 2) return { body, volume: 0 };
+    const solids = shells.map(h => new oc.BRepBuilderAPI_MakeSolid(h).Solid()), V = solids.map(volumeOf), outer = V.flatMap((v, i) => v > 0 ? [i] : []);
+    if (outer.length !== 1) throw new Error(`Körper mit ${outer.length} äußeren Schalen`);
+    return { body: solids[outer[0]], volume: V.reduce((a, v) => a + Math.max(0, -v), 0) };
+  }
+  /**
    * Ecke mit der größten Toleranz, höchstens reach von einer der Stellen near entfernt (ohne: überall): { tol, at }. Liegen zwei Kanten fast aufeinander, hält das Vereinen sie je nach Entwurf für zwei, die sich in einem Punkt
    * berühren. Die Ecken bekommen dann die halbe Kantenlänge als Toleranz oder werden zu einer, und der Körper gilt trotzdem als gültig (2027-01-01: 2 mm
    * am Ende einer Seitenlängsrippe, Volumen dabei je nach Weg richtig oder 1200 mm³ daneben).
@@ -564,7 +576,7 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, mouthArc, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, looseCorner, missing, parts, revolve,
+    oc, P, pnt, segment, arcEdge, mouthArc, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, fillCavities, looseCorner, missing, parts, revolve,
     volumeOf, sameVolume, areaOf, slivers, report, meshTriangles, distToFaces, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };

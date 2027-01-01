@@ -74,6 +74,21 @@ describe("Vereinen untereinander", () => {
     expect(lost(drill(50, 5))).toBeGreaterThan(0);
   });
 
+  describe("Hohlräume füllen (kern.js, fillCavities)", () => {
+    const outer = () => box([0, 0, 0], [20, 20, 20]), fill = b => kit.fillCavities(b);
+    it("zwei eingeschlossene Räume: gefüllt, eine Schale, außen unverändert", () => {
+      const hollow = kit.cut(kit.cut(outer(), box([5, 5, 5], [7, 8, 9])), box([12, 12, 12], [13, 13, 13])), r = fill(hollow);
+      expect([kit.parts(hollow, "TopAbs_SHELL").length, kit.parts(r.body, "TopAbs_SHELL").length, kit.parts(r.body, "TopAbs_FACE").length]).toEqual([3, 1, 6]);
+      expect(r.volume).toBeCloseTo(25, 6);
+      expect(kit.volumeOf(r.body)).toBeCloseTo(8000, 6);
+      expect(new kit.oc.BRepCheck_Analyzer(r.body, true, false).IsValid()).toBe(true);
+    });
+    it("ein nach außen offener Raum bleibt", () => {
+      const open = kit.cut(outer(), box([5, 5, 5], [7, 8, 30])), r = fill(open);
+      expect([r.volume, r.body === open]).toEqual([0, true]);
+    });
+    it("zwei getrennte Körper: abgelehnt", () => expect(() => fill(kit.fuse(outer(), box([30, 0, 0], [40, 10, 10])))).toThrow(/2 äußeren Schalen/));
+  });
   describe("Vernähen (rippennetz.js)", () => {
     // Querrippe 4 mm dick, Längsrippen enden an ihren Seitenflächen, außen gleich hoch
     const ring = (y0, y1) => box([0, y0, 0], [4, y1, 15]), before = (y, z = 5) => box([-50, y, z], [0, y + 4, 15]), behind = (y, z = 5) => box([4, y, z], [50, y + 4, 15]);

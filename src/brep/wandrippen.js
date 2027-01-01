@@ -309,18 +309,14 @@ export function deckGeometry(d) {
  */
 function oneMouth(kit, S, body, s) {
   const { oc, parts } = kit, edgesOf = f => parts(f, "TopAbs_EDGE").map(e => oc.TopoDS.Edge(e));
+  if (parts(body, "TopAbs_SHELL").length !== 1) throw new Error("Wandrippen: Körper mit mehreren Schalen");
   const onMouth = f => freeing(tmp => {
     const a = tmp(new oc.BRepAdaptor_Surface(f, true));
     if (a.GetType() !== "GeomAbs_Cylinder") return false;
     const c = tmp(a.Cylinder()), axis = tmp(c.Axis()), p = tmp(axis.Location()), n = tmp(axis.Direction());
     return Math.abs(c.Radius() - s.arcR) < 1e-6 && Math.abs(Math.abs(n.Y()) - 1) < 1e-9 && Math.hypot(p.X(), p.Z() - s.zFocus) < 1e-6;
   });
-  // ein geschlossener Hohlraum ist eine eigene Schale: eine gerade Querrippe am Throat-Flansch lehnt sich außen an ihn und schließt dahinter einen ein
-  // (51 mm³ je Seite, 2027-01-01). Die Mundfläche liegt in der äußeren, die übrigen bleiben, wie sie sind
-  const shells = parts(body, "TopAbs_SHELL"), outer = shells.filter(h => parts(h, "TopAbs_FACE").some(f => onMouth(oc.TopoDS.Face(f))));
-  if (!outer.length) return body;
-  if (outer.length > 1) throw new Error("Wandrippen: Mundfläche in mehreren Schalen");
-  const faces = parts(outer[0], "TopAbs_FACE").map(f => oc.TopoDS.Face(f)), rest = faces.map((f, i) => i).filter(i => onMouth(faces[i])).map(i => ({ i, edges: edgesOf(faces[i]) }));
+  const faces = parts(body, "TopAbs_FACE").map(f => oc.TopoDS.Face(f)), rest = faces.map((f, i) => i).filter(i => onMouth(faces[i])).map(i => ({ i, edges: edgesOf(faces[i]) }));
   const gone = new Set(), made = [];
   while (rest.length) {
     const group = [rest.shift()];
@@ -339,9 +335,8 @@ function oneMouth(kit, S, body, s) {
   const b = new oc.TopoDS_Builder(), shell = new oc.TopoDS_Shell();
   b.MakeShell(shell);
   for (const f of [...faces.filter((_, i) => !gone.has(i)), ...made]) b.Add(shell, f);
-  const out = kit.volumeOf(new oc.BRepBuilderAPI_MakeSolid(shell).Solid()) < 0 ? oc.TopoDS.Shell(shell.Reversed()) : shell, solid = new oc.BRepBuilderAPI_MakeSolid(out);
-  for (const h of shells) if (h !== outer[0]) solid.Add(oc.TopoDS.Shell(h));
-  return solid.Solid();
+  const solid = new oc.BRepBuilderAPI_MakeSolid(shell).Solid();
+  return kit.volumeOf(solid) < 0 ? oc.TopoDS.Solid(solid.Reversed()) : solid;
 }
 
 /** Throat-Ebene z = 0 ohne Nähte: Stirn der Schale und Enden der Rippen. Nur Kanten zwischen zwei Flächen dieser Ebene fallen weg, alle anderen sind gesperrt. */
@@ -720,6 +715,9 @@ export function withWallRibs(kit, d0, body, deck, air) {
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
   for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
+  // Eine gerade Querrippe am Throat-Flansch lehnt sich außen an ihn und schließt dahinter einen Hohlraum ein: gefüllt
+  const filled = kit.fillCavities(body);
+  if (filled.volume > 0) { body = filled.body; log.hohlraumGefuellt = filled.volume; }
   body = oneMouth(kit, S, oneThroat(kit, body), d.s);
   if (tops.length) {   // zuletzt, am fertigen Körper: jedes weitere Vereinen könnte die Fläche wieder teilen
     step("Wandrippen: Oberseiten an Kreuzungen");
