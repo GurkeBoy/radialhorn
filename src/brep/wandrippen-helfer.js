@@ -241,7 +241,7 @@ const PROBES = {
   "Rund: verbunden": [["Ring 0,02 zu hoch", d => ribs(d, { height: d.wallRibs.height - 0.02 }), ["rundungHoehe"]]],
   "Rund: Bauhöhe 55": [["Bauhöhe 0,02 zu hoch", d => ribs(d, { cap: d.wallRibs.cap - 0.02 }), ["rundungHoehe"]]],
   "Rund: gekippt, Bauhöhe 60": [["Bauhöhe 0,02 zu hoch", d => ribs(d, { cap: d.wallRibs.cap - 0.02 }), ["rundungHoehe", "wandrippeHoehe"]]],
-  "Rampe: gerade an allen freien Enden, nur unten": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
+  "Rampe: gerade an allen freien Enden, nur unten": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]], ["Dicke 0,02 zu groß: Ecken der Rampe am Throat 0,01 daneben", thicker, ["rampeKante"]]],
   "Rampe (Stoß): gekippt gerade an beiden Enden längs": [["Längsrampe 0,1 zu lang", longRamp, ["wandrippeHoehe"]]],
 };
 

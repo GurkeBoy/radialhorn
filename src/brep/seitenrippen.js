@@ -34,6 +34,7 @@
  * Faltung bzw. ihrem Angleichbereich.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z).
  */
+import { hasRounding } from "../horn-math.js";
 import { cumulative, cylinderFoot, rampShape } from "../plate-body.js";
 import { MIN_HEIGHT } from "../wall-ribs.js";
 import { EPS_FORM } from "./formen.js";
@@ -129,7 +130,7 @@ export function flankGeometry(d, through = []) {
   });
   // Runder Throat: über der ebenen Seite weicht die Wand in der Rundung zurück. Die Rippe folgt ihr (Entscheidung des Nutzers 2026-12-27, wie die
   // Ansicht): jede Zeile bleibt waagerecht, ihre Höhe zählt von der Wand in ihrer Mitte
-  const mo = d.morph?.r > 0 ? sp.mo : null;
+  const mo = hasRounding(d.morph) ? sp.mo : null;
   // Krümmungsradius der Außenwand (hohl)
   const rho = (tau, k) => { const c = sp.curvAt(sp.footOf(tau), k); return c > 0 ? 1 / c - d.wall : Infinity; };
   const perMm = tau => 1e-3 / Math.hypot(...[0, 1].map(k => frame(tau + 1e-3).P[k] - frame(tau).P[k]));

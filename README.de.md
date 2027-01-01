@@ -42,7 +42,7 @@ nur als AppImage. Versionen vor 1.5 haben keinen Updater: 1.5 einmal von Hand in
   Breite, Eckradius, Schraubenlöchern und wahlweise Senkungen. Die Wand kann auch senkrecht zu sich selbst oder unter
   einem Winkel enden.
 - **Vertikales Profil:** Aufweitung linear, exponentiell oder Hypex; optionale Verrundung des Übergangs Throat →
-  Aufweitung; optional gerundete Mundecken, der Eckradius wächst gleichmäßig vom Throat bis zum Mund.
+  Aufweitung; optional gerundete Mundecken, der Eckradius wächst vom Throat bis zum Mund.
 - **Raumecke:** begrenzt die Hornbreite auf die 45°-Diagonale einer Raumecke, optional mit Wandstärke.
 - **Ansichten:** Draufsicht und Seitenriss (bzw. horizontales und vertikales Profil) mit Bemaßung, Zoom (Mausrad), Verschieben (Ziehen) und Vollbild;
   Querschnittsfläche A(z) als Diagramm.

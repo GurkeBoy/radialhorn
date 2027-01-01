@@ -18,7 +18,7 @@
  * Übergang erst hinter dem Zylinder beginnen lassen. Bis zur Ecke bleibt dort nur gut 1 mm; der Radius reichte für gekippte Rippen nicht mehr, und
  * der Rand der Deckelfläche lief durch die Ecke zwischen Rippe und Zylinder.
  */
-import { makeProfile } from "../horn-math.js";
+import { hasRounding, makeProfile } from "../horn-math.js";
 import { FILL_MAX, innerSide } from "../edge-limit.js";
 import { entrancePieces, wallFold } from "./formen.js";
 
@@ -67,7 +67,7 @@ export function outerCrease(d) { const k = creaseForm(d); return k?.stays ? null
 export const cornerStays = d => !!creaseForm(d)?.stays;
 
 function creaseForm(d) {
-  if (!(d.wall > 0) || !(d.morph?.r > 0) || d.fillet || d.edgeR > 0) return null;
+  if (!(d.wall > 0) || !(hasRounding(d.morph)) || d.fillet || d.edgeR > 0) return null;
   const t = d.wall, side = innerSide(d.s, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT)), z0 = side.zK + 1e-9, P = side.h0 + t;
   if (!(side.par(z0).m > 0)) return null;   // Profil beginnt ohne Steigung: kein Knick
   // Parallele der Aufweitung über dem Profilpunkt z: Stelle w, Höhe, Steigung, zweite Ableitung nach w

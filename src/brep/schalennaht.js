@@ -6,6 +6,7 @@
  * Rippen ist bekannt: hinter der letzten solchen Kreuzung in die Mitte der größten Lücke zwischen den Querrippen.
  * Ebenso der Beginn der steigenden Deckelfläche (deckStart): auf dem ebenen Stück davor, in der größten Lücke.
  */
+import { hasRounding } from "../horn-math.js";
 import { shellPlan } from "./morph.js";
 import { deckGeometry } from "./wandrippen.js";
 import { flankGeometry } from "./seitenrippen.js";
@@ -41,7 +42,7 @@ const starts = new WeakMap();
  * Ihr Rand läuft auf dem Deckel als Bogen um den Fokus durch den Deckelrand der Rundung.
  */
 export function deckStart(d) {
-  if (!d.wallRibs || !(d.morph?.r > 0) || !(d.wall > 0) || d.edgeR > 0) return undefined;
+  if (!d.wallRibs || !(hasRounding(d.morph)) || !(d.wall > 0) || d.edgeR > 0) return undefined;
   if (!starts.has(d)) starts.set(d, findStart(d));
   return starts.get(d);
 }
@@ -66,7 +67,7 @@ function findStart(d) {
 
 /** Ende der gemeinsamen Fläche als Stelle τ der Wand; undefined: ohne Wandrippen (morph.js nimmt die Mitte). */
 export function joinEnd(d) {
-  if (!d.wallRibs || !(d.morph?.r > 0) || !(d.wall > 0) || d.edgeR > 0) return undefined;
+  if (!d.wallRibs || !hasRounding(d.morph) || !(d.wall > 0) || d.edgeR > 0) return undefined;
   const sp = shellPlan(d), { K, mo } = sp, wOut = tau => sp.wOut(sp.offAt(tau));
   if (!(mo.tauL > K - 1)) return undefined;
   const F = d.wallRibs.flank ? flankGeometry(d) : null, kMax = mo.sections.at(-1).k, edge = tau => { const k = Math.min(kMax, Math.floor(tau)); return mo.at(k, tau - k, 0)[1]; };

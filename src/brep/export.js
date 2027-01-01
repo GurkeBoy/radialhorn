@@ -13,7 +13,7 @@ import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
-import { hasClothoid } from "../horn-math.js";
+import { hasRounding, hasClothoid } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
 import { checkParts, formCheck } from "./pruefung.js";
@@ -42,8 +42,7 @@ export function brepUncovered(d) {
   if (d.wallRibs && !wallRibsCovered(d)) why.push("ribs");   // wandrippen.js: Deckel/Boden scharfkantig, ohne Rampen, ohne gerundete Kanten
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
-  if (d.morph?.mouth) why.push("mouthRound");
-  if (d.morph?.r > 0 && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
+  if (hasRounding(d.morph) && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
   return why;
 }
 
@@ -53,7 +52,7 @@ export function brepUncovered(d) {
  * steigt schon hinter dem Fokus, gerundete Kanten mit Übergangsbogen, …), wirft dort – hier geprüft, damit der Export gleich das Netz nimmt.
  */
 function morphCovered(d) {
-  if (!d.s || d.s.round || d.s.oval || d.s.ellipse || d.morph?.mouth) return false;
+  if (!d.s || d.s.round || d.s.oval || d.s.ellipse) return false;
   try { if (!(d.wall > 0)) morphPlan(d); else if (d.edgeR > 0) edgePlan(d); else shellPlan(d); return true; } catch { return false; }
 }
 
@@ -94,7 +93,7 @@ export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
   if (d.s.round) b = buildRound(kit, d);
-  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : d.morph?.r > 0 && !(d.wall > 0) ? buildRadialMorph(kit, d) : d.morph?.r > 0 || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
+  else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : hasRounding(d.morph) && !(d.wall > 0) ? buildRadialMorph(kit, d) : hasRounding(d.morph) || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
     // Luft oval/rechteckig beginnt bei z = 0: Rückseite der Platte und Throat-Deckel liegen in einer Ebene
@@ -132,16 +131,16 @@ export const brepInput = d => ringsOnRounding({
   s: d.s, rt: d.rt, wall: d.wall ?? 0, flange: d.flange ?? null, wallRibs: d.wallRibs ?? null, mouthFlange: d.mouthFlange ?? null,
   // Radialhorn: Seitenprofil (im Worker neu gebaut, radial.js: sideProfile) und was es noch nicht kann
   hMouth: d.hMouth, curve: d.curve, hypexT: d.hypexT, fillet: d.fillet ?? null, vanes: d.vanes ?? null, edgeR: d.edgeR ?? 0, morph: d.morph ?? null,
-  bossExits: d.morph?.r > 0 ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
+  bossExits: hasRounding(d.morph) ? bossExits(d) : null,   // runder Throat: die Ausrundung der Kehle weicht Zylindern aus (kehle.js)
 });
 
 /**
  * Körper bauen und als STEP schreiben (Instanz von kit). Mit Wandrippen dazu Schale ohne Flansch und Körper ohne Rippen als STEP-Text für
  * die Prüfung in frischen Instanzen (checkStep).
+ * @param b  fertiger Körper (buildBody), wenn er schon gebaut ist (Tests)
  * @returns {{ step, r, parts: { plain?, shell?, ribParts, holes? }, ribs?, log }}  r: kit.report des Körpers in CAD-Koordinaten
  */
-export function buildStep(kit, d, fileName) {
-  const b = buildBody(kit, d);
+export function buildStep(kit, d, fileName, b = buildBody(kit, d)) {
   step("Bau: Bericht und STEP schreiben");
   const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);

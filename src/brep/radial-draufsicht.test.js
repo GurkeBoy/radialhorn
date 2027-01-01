@@ -21,7 +21,7 @@ function outlineArea(sp, n = 20000) {
 describe("Draufsicht außen für die Wandrippen", () => {
   for (const [name, wandstaerke, openingAngle] of [["Standard", 25, 140], ["147°", 10, 147], ["147°, Innenkante", 26, 147], ["155°", 10, 155]]) it(name, async () => {
     const kit = createKit(await initOC()), { oc } = kit, d = design({ ...ROUND, wandstaerke, openingAngle }), sp = shellPlan(d);
-    const { deck } = buildRadial(kit, d, { deckOnly: true, zTurn: sp.zTurn }), g = new oc.GProp_GProps();
+    const { deck } = buildRadial(kit, d, { deckOnly: true, zTurn: sp.zTurn, xTurn: sp.xTurn }), g = new oc.GProp_GProps();
     const front = kit.common(deck.plan, new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(-5000, -1, 0), new oc.gp_Pnt(5000, 1, 5000)).Shape());
     oc.BRepGProp.SurfaceProperties(front, g, 1e-6, false);
     expect(Math.abs(g.Mass() - 2 * outlineArea(sp))).toBeLessThan(0.1);   // Anpassung der Kurven 1e-5 mm auf rund 2 m Umriss, Vieleck

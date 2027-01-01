@@ -37,6 +37,17 @@ export function freeing(work) {
 
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+/**
+ * Gleichmäßige Stützstellen 0 … 1 für eine Kante, die auf dem Mundzylinder liegen muss, so genau wie OpenCascade zwei Punkte gleichsetzt (1·10⁻⁷ mm): die
+ * Interpolation einer Kurve mit gegebenen Endtangenten weicht um höchstens h⁴/384 · |vierte Ableitung| ab (h: Schritt), hier auf die Hälfte gelegt.
+ */
+export function finegrid(d4) {
+  const n = Math.max(4, Math.ceil((d4 / (384 * 5e-8)) ** 0.25));
+  return Array.from({ length: n + 1 }, (_, i) => i / n);
+}
+/** Dasselbe für einen Viertelkreis vom Radius r in der abgewickelten Mundfläche (Zylinder vom Radius arcR). */
+export const mouthRoundGrid = (arcR, r) => finegrid((r ** 2 / arcR + r) * (Math.PI / 2) ** 4);
+
 export function createSurfaces(kit) {
   const { oc, parts, volumeOf } = kit;
   const P3 = ([x, y, z]) => new oc.gp_Pnt(x, y, z);
@@ -81,6 +92,7 @@ export function createSurfaces(kit) {
    * mit beiden dazu F.duv [[v = 0: u = 0, u = 1], [v = 1: u = 0, u = 1]], die Ableitungen von dv0 und dv1 nach u.
    */
   function tensorInterp(F, us, vs) {
+    if (F.vb) return bentV(F, us, vs);
     const cols = vs.map(v => interpAt(us.map(u => F(u, v)), us, F.du0 ? [F.du0(v), F.du1(v)] : null));
     const ends = F.dv0 ? [F.dv0, F.dv1].map((D, i) => interpAt(us.map(u => D(u)), us, F.duv?.[i] ?? null)) : [];
     const c0 = cols[0], nu = c0.NbPoles();
@@ -97,6 +109,29 @@ export function createSurfaces(kit) {
     });
     for (const c of [...cols, ...rows, ...ends]) c.delete();   // Speicher von wasm: Zwischenkurven freigeben
     return surf;
+  }
+
+  /** Ableitung von G nach v bei v = 0 bzw. 1 (at1), einseitig in vierter Ordnung. */
+  const D5 = [25 / 12, -4, 3, -4 / 3, 1 / 4], DV = 1e-3;
+  const diff = (G, at1) => w => { const Q = D5.map((_, k) => G(w, at1 ? 1 - k * DV : k * DV)); return [0, 1, 2].map(j => (at1 ? 1 : -1) * D5.reduce((a, x, k) => a + x * Q[k][j], 0) / DV); };
+  /** F mit ihren Ableitungen an den Rändern v = 0 und 1: ohne sie biegt sich die Interpolation dort zur Geraden, das kostet Genauigkeit. */
+  const clamped = F => Object.assign((w, v) => F(w, v), { dv0: diff(F, false), dv1: diff(F, true) });
+
+  /**
+   * F.vb: dort springt die Krümmung quer (Stoß zweier tangentialer Flächen, z. B. Mundbogen und Stirn). Beide Seiten für sich interpoliert, mit
+   * derselben Ableitung am Stoß, als eine Fläche (joinV): das Gitter muss den Sprung nicht auflösen. vb liegt im Gitter.
+   */
+  function bentV(F, us, vs) {
+    const c = F.vb, lo = (w, v) => F(w, c * v), hi = (w, v) => F(w, c + (1 - c) * v);
+    const mid = diff(hi, false);
+    lo.dv0 = diff(lo, false); lo.dv1 = w => mid(w).map(x => x * c / (1 - c)); hi.dv0 = mid; hi.dv1 = diff(hi, true);
+    // mindestens vier Stellen je Seite: darunter wählt die Interpolation einen kleineren Grad
+    const fill = xs => { while (xs.length < 4) xs = xs.flatMap((x, i) => i ? [(xs[i - 1] + x) / 2, x] : [x]); return xs; };
+    const A = tensorInterp(lo, us, fill(vs.filter(v => v <= c).map(v => v / c))), B = tensorInterp(hi, us, fill(vs.filter(v => v >= c).map(v => (v - c) / (1 - c))));
+    const J = joinV(A, B, c / (1 - c)), n = J.NbVKnots();
+    A.delete(); B.delete();
+    freeing(tmp => { const K = tmp(new oc.NCollection_Array1_double(1, n)); for (let i = 1; i <= n; i++) K.SetValue(i, i === n ? 1 : J.VKnot(i) * (1 - c)); J.SetVKnots(K); });
+    return J;
   }
 
   /**
@@ -136,7 +171,7 @@ export function createSurfaces(kit) {
           if (ew <= lim && ev <= lim) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > lim) { over = true; dw[i] = Math.max(dw[i], ec / lim); dv[j] = Math.max(dv[j], ec / lim); } }
         }
       }));
-      if (!over) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) } };
+      if (!over) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) }, vss };
       for (const row of surfs) for (const S of row) S.delete();
       wss = wss.map((ws, m) => refine(ws, dws[m])); vss = vss.map((vs, k) => refine(vs, dvs[k]));
       // Rauscht oder knickt die Formel, wächst das Gitter mit jedem Schritt, ohne genauer zu werden: melden statt Stunden zu rechnen (2026-12-29)
@@ -240,6 +275,25 @@ export function createSurfaces(kit) {
     return [shape, ap(shape, mirrorT(1, 0)), ap(ap(shape, mirrorT(1, 0)), mirrorT(0, 1)), ap(shape, mirrorT(0, 1))];
   }
 
+  /**
+   * Stück der Fläche surf (Bereich [u0, u1, v0, v1]) zwischen Randkanten in beliebiger Reihenfolge. Angepasste Kanten liegen bis EPS_FORM neben ihr: sie
+   * bekommen hier ihre Kurve auf der Fläche und diesen Abstand als Toleranz.
+   */
+  function boundedBy(surf, range, edges) {
+    const list = new oc.NCollection_List_TopoDS_Shape(), w = new oc.BRepBuilderAPI_MakeWire();
+    for (const e of edges) list.Append(e);
+    w.Add(list);
+    if (!w.IsDone()) throw new Error("Fläche: Rand nicht geschlossen");
+    const fix = new oc.ShapeFix_Wire(w.Wire(), new oc.BRepBuilderAPI_MakeFace(surf, ...range, 1e-9).Face(), 1e-7);
+    fix.FixEdgeCurves();
+    const face = new oc.BRepBuilderAPI_MakeFace(surf, fix.Wire(), true).Face();
+    if (!new oc.BRepCheck_Analyzer(face, true, false).IsValid()) throw new Error("Fläche: Rand ungültig");
+    return face;
+  }
+
+  /** Stück des Zylinders über dem Mundbogen (Radius R um die Fokusachse) zwischen Randkanten. Seine Naht liegt hinten: vorn läuft der Rand über die Mittelebene. */
+  const onMouth = (zF, R, edges) => boundedBy(new oc.Geom_CylindricalSurface(new oc.gp_Ax3(new oc.gp_Pnt(0, 0, zF), new oc.gp_Dir(0, 1, 0), new oc.gp_Dir(0, 0, -1)), R), [Math.PI / 2, 3 * Math.PI / 2, -10000, 10000], edges);
+
   /** Ebene Deckelfläche aus Randkanten (beliebige Reihenfolge). */
   function capOf(edges) {
     const list = new oc.NCollection_List_TopoDS_Shape();
@@ -329,7 +383,7 @@ export function createSurfaces(kit) {
     // eine offene Schale gibt trotzdem einen „Körper“, den jedes Vereinen still verliert (gemessen 2026-12-23): offene Kanten nennen
     const open = Array.from({ length: sw.NbFreeEdges() }, (_, i) => sw.FreeEdge(i + 1));
     const place = e => { const c = new oc.BRepAdaptor_Curve(e), a = c.FirstParameter(), b = c.LastParameter(); return [a, (a + b) / 2, b].map(t => { const p = c.Value(t); return [p.X(), p.Y(), p.Z()].map(v => v.toFixed(2)).join(" "); }).join(" – "); };
-    const where = open.length ? `${open.length} offene Kanten nach dem Nähen (${open.slice(0, 4).map(place).join("; ")})` : "";
+    const where = open.length ? `${open.length} offene Kanten nach dem Nähen (${open.slice(0, 8).map(place).join("; ")})` : "";
     if (shells.length !== 1) throw new Error(`Körper: ${shells.length} Schalen nach dem Nähen${where && `, ${where}`}`);
     if (open.length) throw new Error(`Körper: ${where}`);
     let solid = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shells[0])).Solid();
@@ -337,5 +391,5 @@ export function createSurfaces(kit) {
     return solid;
   }
 
-  return { interpAt, tensorInterp, fitPatches, fitParam, ruledFace, rayHitsMany, rayHits, bandAt, faceOfSurface, fourQuarters, capOf, isoEdgeU, extendRuled, joinV, joinU, solidOf };
+  return { interpAt, tensorInterp, fitPatches, fitParam, clamped, ruledFace, rayHitsMany, rayHits, bandAt, faceOfSurface, fourQuarters, onMouth, capOf, isoEdgeU, extendRuled, joinV, joinU, solidOf };
 }
