@@ -938,10 +938,12 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   // Oben und unten im selben Bündel (gespiegelt an der Mittelebene, sie kreuzen sich nicht): jeder Schnitt mit dem Horn hält rund 270 MB wasm-Speicher fest,
   // gleich ob 11 oder 66 Strahlen (gemessen 2026-12-31); mit sechs Bündeln kam die Prüfung bei dicker Wand an die 4 GB einer Instanz
   const batches = [[], [], []], at = (f, o, lam) => [0, 1, 2].map(k => f.P[k] + o * f.B[k] + lam * f.N[k]);
-  const shoot = (k, ray, what, take) => batches[k].push({ ray, what, take });
+  const shoot = (k, ray, what, take, empty = false) => batches[k].push({ ray, what, take, empty });
   const where = q => `${q.rib.id} bei x ${q.x.toFixed(1)}, z ${q.z.toFixed(1)}`;
   const fr = G.tilt ? spots.map(q => G.frame(q.sp, q.t)) : null;
-  const deckY = new Map();
+  const deckY = new Map(), upright = q => [[q.x, -BIG, q.z], [q.x, BIG, q.z]];
+  // |h| oben, unten; negativ: auf dieser Seite der Mittelebene kein Stück (ohne jedes Stück auf beiden), das klärt die Nachmessung unten
+  const edge = hs => hs.length ? [hs.at(-1)[1] - BIG, BIG - hs[0][0]] : [-BIG, -BIG];
   for (const sg of sides) {
     const my = p => [p[0], sg * p[1], p[2]];
     spots.forEach((q, i) => {
@@ -962,9 +964,8 @@ export function wallRibCheck(kit, d0, b, dense = true) {
         // senkrecht ein Strahl durch das ganze Horn (Deckel und Boden auf derselben Geraden): Oberkante oben = Ende des letzten Stücks,
         // unten = Beginn des ersten; dieselben Strahlen an der Schale ohne Rippen (zweiter Schnitt) geben die Fläche. Quer auf halber Höhe
         // die Breite – die Querstrahlen hängen von der Fläche ab und folgen im dritten Schritt.
-        const edge = hs => [hs.at(-1)[1] - BIG, BIG - hs[0][0]];   // |h| oben, unten
-        shoot(0, [[q.x, -BIG, q.z], [q.x, BIG, q.z]], `senkrecht ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), top: edge(hs) }); });
-        shoot(1, [[q.x, -BIG, q.z], [q.x, BIG, q.z]], `Fläche ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), deck: edge(hs) }); });
+        shoot(0, upright(q), `senkrecht ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), top: edge(hs) }); }, true);
+        shoot(1, upright(q), `Fläche ${where(q)}`, hs => { deckY.set(i, { ...deckY.get(i), deck: edge(hs) }); }, true);
       }
     });
   }
@@ -977,7 +978,7 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   };
   let body0 = null;
   const run = (body, list) => list.length && S.rayHitsMany(body, list.map(x => x.ray)).forEach((hs, k) => {
-    if (!hs.length) {
+    if (!hs.length && !list[k].empty) {
       body0 = body;
       // Nachbarn im selben Bündel: kürzester Abstand der Strecken < 1 mm
       const seg = (a, b) => { const d = (p, q) => Math.hypot(...p.map((v, i) => v - q[i])); let m = Infinity;
@@ -991,6 +992,25 @@ export function wallRibCheck(kit, d0, b, dense = true) {
   run(G.tilt ? b.body : b.plain ?? b.body, batches[1]);
   if (G.tilt) run(b.body, batches[2]);
   if (!G.tilt) {
+    // OpenCascade übersieht das Stück einer Seite manchmal ganz (2027-01-01: Ellipsenrampe an den Mundecken, ein 0,03 mm breiter Streifen, FreeCAD
+    // misst dort die volle Rippe; wie bei den Seitenrippen, longBands). Ob das Material dort fehlt, sagt ein Quader an derselben Stelle (bandAt; er
+    // mittelt über 0,1 mm und liegt in einer gekrümmten Rampe um einige 1e-5 mm daneben), die Höhe misst der Strahl 0,5 mm weiter gegen den
+    // Sollwert dort. Ist der Quader leer oder fehlt das Stück auch daneben, ist es ein Fehler.
+    const lost = (v, k) => v[k] < 0;
+    spots.slice().forEach((q, i) => {
+      const { top, deck } = deckY.get(i), ks = sides.map(sg => sg > 0 ? 0 : 1);
+      if (!ks.some(k => lost(top, k) || lost(deck, k))) return;
+      const plain = b.plain ?? b.body;
+      for (const k of ks) for (const [body, v] of [[b.body, top], [plain, deck]]) {
+        if (lost(v, k) && !S.bandAt(body, q.x, q.z, ...(k ? [-BIG, 0] : [0, BIG]))) throw new Error(`Wandrippenprüfung: ${where(q)} kein Material ${k ? "unten" : "oben"}`);
+      }
+      const n = spots.length, l = Math.hypot(...q.sp.D(q.t));
+      for (const ds of [0.5, -0.5]) if (spots.length === n) spot(q.rib, q.sp, q.t + ds / l);
+      if (spots.length === n) throw new Error(`Wandrippenprüfung: neben ${where(q)} keine Stelle zum Nachmessen`);
+      const next = spots.pop(), again = { top: edge(S.rayHits(b.body, ...upright(next))), deck: edge(S.rayHits(plain, ...upright(next))) };
+      if (ks.some(k => lost(again.top, k) || lost(again.deck, k))) throw new Error(`Wandrippenprüfung: ${where(next)} auch neben der ersten Stelle kein Stück`);
+      spots[i] = next; deckY.set(i, again); r.wandrippeNachgemessen = (r.wandrippeNachgemessen ?? 0) + 1;
+    });
     const across = [];
     for (const sg of sides) spots.forEach((q, i) => {
       const k = sg > 0 ? 0 : 1, top = deckY.get(i).top[k], deck = deckY.get(i).deck[k], want = w.cap !== null ? Math.max(deck, Math.min(deck + H * q.f, w.cap)) : deck + H * q.f;
