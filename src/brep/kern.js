@@ -80,7 +80,8 @@ export function createKit(oc) {
   const fuseMany = (a, tools) => {
     if (!tools.length) return a;
     const args = new oc.NCollection_List_TopoDS_Shape(), tl = new oc.NCollection_List_TopoDS_Shape();
-    args.Append(a); for (const t of tools) tl.Append(t);
+    args.Append(a);
+    for (const t of tools) tl.Append(t);
     const op = new oc.BRepAlgoAPI_Fuse();
     op.SetArguments(args); op.SetTools(tl); op.Build(new oc.Message_ProgressRange());
     if (!op.IsDone()) { op.delete(); throw new Error("Vereinen mehrerer Körper gescheitert"); }
@@ -91,6 +92,22 @@ export function createKit(oc) {
     const out = [], ex = new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum[type], oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
     for (; ex.More(); ex.Next()) out.push(ex.Current());
     return out;
+  }
+  /**
+   * Ecke mit der größten Toleranz, höchstens reach von einer der Stellen near entfernt (ohne: überall): { tol, at }. Liegen zwei Kanten fast aufeinander, hält das Vereinen sie je nach Entwurf für zwei, die sich in einem Punkt
+   * berühren. Die Ecken bekommen dann die halbe Kantenlänge als Toleranz oder werden zu einer, und der Körper gilt trotzdem als gültig (2027-01-01: 2 mm
+   * am Ende einer Seitenlängsrippe, Volumen dabei je nach Weg richtig oder 1200 mm³ daneben).
+   */
+  function looseCorner(shape, near = null, reach = 0) {
+    let worst = { tol: 0, at: "" };
+    for (const v of parts(shape, "TopAbs_VERTEX")) {
+      const w = oc.TopoDS.Vertex(v), tol = oc.BRep_Tool.Tolerance(w);
+      if (!(tol > worst.tol)) continue;
+      const q = oc.BRep_Tool.Pnt(w), p = [q.X(), q.Y(), q.Z()];
+      q.delete();
+      if (!near || near.some(n => Math.hypot(...p.map((c, k) => c - n[k])) <= reach)) worst = { tol, at: p.map(c => c.toFixed(1)).join(", ") };
+    }
+    return worst;
   }
   /**
    * Was von a in b fehlt: die Reststücke von a − b (leer = nichts verloren). Für Kontrollen: der Schnitt lässt a und b unverändert. Ohne
@@ -534,7 +551,7 @@ export function createKit(oc) {
   }
 
   return {
-    oc, P, pnt, segment, arcEdge, mouthArc, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, missing, parts, revolve,
+    oc, P, pnt, segment, arcEdge, mouthArc, wireOf, faceOf, polygon, faceOfAny, cut, common, fuse, fuseMany, fuseConnected, looseCorner, missing, parts, revolve,
     volumeOf, sameVolume, areaOf, slivers, report, meshTriangles, distToFaces, stepText, readStep, toCad, fromCad, hermite, distTo, fitForm, offsetSmooth, endsOf, offsetStrip,
     mouthPlate, mouthHoles, withMouthFlange,
   };

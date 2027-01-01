@@ -1,6 +1,6 @@
 // Seitliche Wandrippen (flank-ribs.js): Lage auf der Kontur, geschlossene Körper, Wandlage, verbundene Querrippen
 import { describe, it, expect } from "vitest";
-import { solveHorn, makeProfile, throatMorph } from "./horn-math.js";
+import { solveHorn, makeProfile, throatMorph, wavefrontAtAxis } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
 import { crossAxes, crowdedOverlap, pieceOverlap } from "./flank-ribs.js";
@@ -198,6 +198,28 @@ describe("seitliche Wandrippen", () => {
     expect(edgeCheck(only[0].triangles)).toEqual({ open: 0, flipped: 0 });
     expect(Math.min(...only[0].triangles.flat().map(p => p[1]))).toBeLessThan(-50);
   }, 120000);
+
+  // Seitenrippe und Ring sollen an derselben Stelle stehen: ab der Innenwand läuft die Querrippe gerade auf der Wandnormalen. Auf dem Bogen der
+  // Wellenfront lag ihr Ende hier bis 5 mm (Wand 26) neben der Normalen. Referenz: Wandpunkt und Winkel der Wellenfront, ohne ribCurve
+  it.each([10, 26])("verbinden: Querrippe trifft die Außenkante auf der Wandnormalen (Wand %i)", wall => {
+    const out = shellPlanOutline(s, RT, wall, 0);
+    for (const z of [40, 60, 90, 250]) {
+      const spec = { ...SPEC, cross: { count: 1, from: z, to: z, span: "wall" }, flank: { height: HS, corner: 0, connect: true, long: null, cross: null } };
+      const r = resolveWallRibs(s, spec, out, 0), [rib] = r.ribs, w = wavefrontAtAxis(s, z), sn = Math.sin(w.halfAngle), cs = Math.cos(w.halfAngle);
+      const q = rib.path.at(-1), d = [q[0] - w.radius * sn, q[1] - w.zCenter - w.radius * cs], along = d[0] * cs - d[1] * sn, across = d[0] * sn + d[1] * cs;
+      expect(r.ribs).toHaveLength(1);
+      expect(Math.abs(across)).toBeLessThan(1e-9);
+      expect(Math.abs(along - wall)).toBeLessThan(0.05);   // Streckenzug der Außenkontur
+      const p = rib.path.at(-2), l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      expect(Math.abs((q[0] - p[0]) / l * sn + (q[1] - p[1]) / l * cs)).toBeLessThan(1e-9);
+      expect(rib.path[0][0]).toBeCloseTo(-q[0], 9);
+    }
+  });
+  // ohne „Verbinden“ bleibt der Weg auf dem Bogen
+  it("nicht verbunden: Querrippe bis zum Ende auf der Wellenfront", () => {
+    const [rib] = resolve({ cross: { count: 1, from: 60, to: 60, span: "wall" } }).ribs, w = wavefrontAtAxis(s, 60);
+    for (const p of rib.path.slice(1, -1)) expect(Math.hypot(p[0], p[1] - w.zCenter)).toBeCloseTo(w.radius, 9);
+  });
 
   // Unabhängige Referenz: senkrechte Strahlen durch den fertigen Ringkörper – über dem Deckel seine Oberkante − Schale, neben der Wand die
   // ganze Säule. Die Summe zählte den ersten Abschnitt neben der Wand nur halb (−0,6 %, 2026-12-22)

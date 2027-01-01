@@ -1190,8 +1190,8 @@ export function flankRibCheck(kit, d, b, dense = true) {
     bands.forEach(([lo, hi], i) => { r.seiteLaengs = Math.max(r.seiteLaengs, Math.abs(lo - (want[i] - t / 2)), Math.abs(hi - (want[i] + t / 2))); });
   };
   const reach = Math.max(t, ...G.bosses.map(b => 2 * b.R)) + 4;
-  // Querrippen, wo sie wirklich stehen: eine mit der Deckelrippe durchgehende steht neben c.P und schräg zur Wandnormalen (bei Wand 26 und 147° 5 mm und
-  // 20°: ein Strahl auf die Längsrippe lief in sie, gemessen 2026-12-31), bei ihr zählt darum auch der Abstand außen in der Höhe Hs
+  // Querrippen, wo sie wirklich stehen: eine durchgehende ohne „Verbinden“ folgt dem Bogen der Wellenfront, steht also neben c.P und schräg zur
+  // Wandnormalen (bei Wand 26 und 147° 5 mm und 20°: ein Strahl auf die Längsrippe lief in sie, gemessen 2026-12-31), bei ihr zählt darum auch der Abstand außen in der Höhe Hs
   const mid = (a, b) => a.map((v, k) => (v + b[k]) / 2), seats = G.cross.map(c => { const j = round.joined.find(x => x.c.id === c.id); return j ? { P: mid(j.faces[0].P, j.faces[1].P), N: mid(j.faces[0].N, j.faces[1].N), hs: [0, Hs] } : { P: c.P, N: c.N, hs: [0] }; });
   const near = tau => { const { P, N } = frame(tau); return seats.some(s => s.hs.some(h => Math.hypot(...[0, 1].map(k => P[k] + h * N[k] - s.P[k] - h * s.N[k])) < reach)); };
   // voll hoch (nicht in einer Rampe): dort die Höhe Hs

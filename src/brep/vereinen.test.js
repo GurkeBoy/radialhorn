@@ -4,6 +4,7 @@ import initOC from "replicad-opencascadejs";
 import { createKit } from "./kern.js";
 import { keepCheck } from "./pruefung.js";
 import { createSurfaces } from "./flaeche.js";
+import { sewRibs } from "./rippennetz.js";
 
 describe("Vereinen untereinander", () => {
   let kit;
@@ -71,5 +72,37 @@ describe("Vereinen untereinander", () => {
     expect(lost(drill(50, 7))).toBe(0);
     expect(lost(drill(51, 7))).toBeGreaterThan(0);
     expect(lost(drill(50, 5))).toBeGreaterThan(0);
+  });
+
+  describe("Vernähen (rippennetz.js)", () => {
+    // Querrippe 4 mm dick, Längsrippen enden an ihren Seitenflächen, außen gleich hoch
+    const ring = (y0, y1) => box([0, y0, 0], [4, y1, 15]), before = (y, z = 5) => box([-50, y, z], [0, y + 4, 15]), behind = (y, z = 5) => box([4, y, z], [50, y + 4, 15]);
+    const one = (b, want) => { expect(kit.parts(b, "TopAbs_SOLID").length).toBe(1); expect(kit.volumeOf(b)).toBeCloseTo(want, 6); expect(new kit.oc.BRepCheck_Analyzer(b, true, false).IsValid()).toBe(true); expect(kit.looseCorner(b).tol).toBeLessThan(1e-5); };
+    it("je eine Längsrippe davor und dahinter: ein Körper, keine gemeinsame Fläche mehr", () => {
+      const r = sewRibs(kit, [ring(5, 40)], [before(10), behind(10)]);
+      expect([r.corners.length, r.rest.length, r.bodies.length]).toEqual([2, 0, 1]);
+      one(r.bodies[0], 35 * 4 * 15 + 50 * 40 + 46 * 40);
+    });
+    it("zwei Längsrippen an derselben Seitenfläche", () => {
+      const r = sewRibs(kit, [ring(5, 40)], [behind(20), behind(10)]);
+      expect([r.corners.length, r.bodies.length]).toEqual([2, 1]);
+      one(r.bodies[0], 35 * 4 * 15 + 2 * 46 * 40);
+    });
+    it("eine Querrippe oben, eine unten: getrennt bleiben zwei Körper, über eine Seitenrippe verbunden wird es einer ohne Fläche in y = 0", () => {
+      const rings = [ring(0, 40), ring(-40, 0)], apart = sewRibs(kit, rings, [behind(10), behind(-14)]);
+      expect(apart.bodies.length).toBe(2);
+      for (const b of apart.bodies) one(b, 40 * 4 * 15 + 46 * 40);
+      const net = kit.fuseConnected([behind(10), behind(-14), box([30, -20, 5], [34, 20, 12])]), whole = sewRibs(kit, rings, net);
+      expect([net.length, whole.corners.length, whole.bodies.length]).toEqual([1, 2, 1]);
+      one(whole.bodies[0], 80 * 4 * 15 + 2 * 46 * 40 + 32 * 4 * 7);
+    });
+    it("Querrippe ohne Längsrippe und Längsrippe ohne passende Stirn bleiben, wie sie sind", () => {
+      const r = sewRibs(kit, [ring(5, 40)], [box([10, 10, 5], [50, 14, 15])]);
+      expect([r.corners.length, r.rest.length, r.bodies.length]).toEqual([0, 1, 1]);
+      one(r.bodies[0], 35 * 4 * 15);
+    });
+    it("Längsrippe niedriger als die Querrippe: keine gemeinsame Außenkante, mit Grund abgelehnt", () => {
+      expect(() => sewRibs(kit, [ring(5, 40)], [box([4, 10, 5], [50, 14, 14])])).toThrow(/0 gemeinsame Außenkanten/);
+    });
   });
 });

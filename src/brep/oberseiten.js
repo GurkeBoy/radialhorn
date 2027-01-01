@@ -10,6 +10,7 @@
  */
 import { EPS_FORM } from "./formen.js";
 import { freeing } from "./flaeche.js";
+import { SPLIT_MIN } from "./wandrippen-rundung.js";
 
 const bisect = (f, lo, hi, n = 100) => { const s = f(lo) < 0; for (let i = 0; i < n; i++) { const m = (lo + hi) / 2; (f(m) < 0) === s ? (lo = m) : (hi = m); } return (lo + hi) / 2; };
 
@@ -51,11 +52,14 @@ export function topRuns(G, L, plain, joined) {
     while (smooth[a] && plain[a][0] > near[0]) a--;
     while (smooth[z + 1] && plain[z][1] < near[1]) z++;
     const idx = plain.map((_, i) => i).filter(i => i >= a && i <= z);
+    // die Oberseite der Querrippe kann längs geteilt sein (Knicklinie durch die Stirn, wandrippen-rampen.js cutLines): jedes Stück ist mindestens SPLIT_MIN
+    // breit, so dicht liegen die Punkte über ihre Dicke (ein Streifen von 0,5 mm blieb sonst aus, der Rand war nicht geschlossen; 2027-01-01)
+    const n = Math.ceil(t / SPLIT_MIN) + 1, hub = rows.flatMap(({ dy, ends: [a, b] }) => Array.from({ length: n }, (_, i) => [a + (b - a) * (i + 0.5) / n, dy]));
     const seeds = rows.flatMap(({ dy, ends: [a, b] }) => {
       const stops = [Math.max(plain[idx[0]][0], near[0]), ...idx.slice(1).map(i => plain[i][0]), a, b, Math.min(plain[idx.at(-1)][1], near[1])].sort((x, y) => x - y);
       return stops.slice(1).map((x, i) => [(stops[i] + x) / 2, dy]);
     });
-    spots.push({ id: c.id, idx, tau: (lo + hi) / 2, seeds, hub: rows.map(r => [(r.ends[0] + r.ends[1]) / 2, r.dy]) });
+    spots.push({ id: c.id, idx, tau: (lo + hi) / 2, seeds, hub });
   }
   // Kreuzungen, die einen Abschnitt teilen, haben eine gemeinsame Oberseite
   const runs = [];
@@ -146,8 +150,8 @@ export function joinTops(kit, S, body, G, runs) {
     const { surf, gitter } = runSurface(S, G.Hs, run, [Math.min(-G.t / 2, ...across) - BESIDE, Math.max(G.t / 2, ...across) + BESIDE], mir);
     // Rand: Kanten, die nur eine der Teilflächen begrenzt
     const all = idx.flatMap(i => edgesOf(faces[i])), rim = all.filter((e, i) => !all.some((o, j) => j !== i && o.IsSame(e))), whole = S.faceOfSurface(surf);
-    const off = Math.max(...rim.flatMap(e => samples(e, 8)).map(p => distance(p, whole)));
-    if (off > ON_FORM) { keep(`Rand liegt ${off.toExponential(1)} mm neben der Formel`); continue; }
+    const [off, where] = rim.flatMap(e => samples(e, 8)).map(p => [distance(p, whole), p]).reduce((a, b) => b[0] > a[0] ? b : a);
+    if (off > ON_FORM) { keep(`Rand liegt ${off.toExponential(1)} mm neben der Formel, bei ${where.map(x => x.toFixed(1)).join(", ")}`); continue; }
     // erst an Kopien der Randkanten: das Begrenzen ändert die Kanten (Kurven, Toleranzen), und sie gehören auch den Nachbarn – bleibt die Teilung, muss der Körper unberührt sein
     const trial = bounded(surf, whole, copies(rim));
     if (!trial) { keep("Rand ist nicht ein geschlossener Zug"); continue; }

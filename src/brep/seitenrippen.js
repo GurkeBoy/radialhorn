@@ -49,6 +49,9 @@ const EMBED_MAX = 3, EMBED_FRACTION = 0.4;   // wie wall-ribs.js
 // Längsrippen stecken tiefer in der Wand als alle Querrippen (die höchstens e tief). Gleich tief lagen beide Unterseiten an der Kreuzung aufeinander,
 // je für sich angenähert: auf gekrümmter Wand fand OpenCascade den Schnitt je nach Lage nicht und verlor Stücke (2026-12-26). Höchstens 0,6 der Wand
 const LONG_EMBED = 1.5;
+// Enden sie an der Seitenfläche einer angeglichenen Querrippe, muss die Stirn ganz in dieser Fläche liegen (rippennetz.js): dann reichen sie nur so weit
+// wie dieser Teil der Einbettung der Querrippe, also flacher als alle Querrippen
+const SEWN_EMBED = 0.7;
 // Rampe der Längsrippe auf der Rundung: so weit hinter ihrem Anfang kommt sie aus der Wand [mm]
 const FOOT_GAP = 0.3;
 // Faltung nur an der Innenkante der Außenwand: sie beginnt so knapp davor (Stelle τ), damit die Richtung dort noch die von links ist
@@ -89,6 +92,7 @@ export function flankRibsCovered(d) {
  */
 export function flankGeometry(d, through = []) {
   const w = d.wallRibs, fl = w.flank, sp = shellPlan(d), t = w.thickness, Hs = fl.height, e = Math.min(EMBED_MAX, EMBED_FRACTION * d.wall);
+  const ending = through.filter(x => x.cut), deepest = ending.length ? SEWN_EMBED * Math.min(...ending.map(x => x.end?.depth ?? e)) : LONG_EMBED * e;
   const frame = tau => {
     // Richtung der Parallele = Richtung der Innenwand, aus der Ableitung der Formel (bis 2026-12-17 zentrale Differenz mit 1e-6: das
     // Rauschen der Wandformel um 1e-9 gab in N bis 2,5e-5 rad, die Außenfläche bei Hs = 10 lag bis 2,6e-4 mm daneben)
@@ -409,7 +413,7 @@ export function flankGeometry(d, through = []) {
       // übereinander (fünf Rippen: oben 0,04 mm daneben)
       const X = O(t1), Yx = Y(a1), low = dy => {
         const W = seamAt(mo, frame, F.te, Math.abs(L.f) * Yx + (L.f < 0 ? -dy : dy)), l = Math.hypot(W[0] - X[0], W[1] - X[1]);
-        return [0, 1].map(k => W[k] + LONG_EMBED * e * (W[k] - X[k]) / l);
+        return [0, 1].map(k => W[k] + deepest * (W[k] - X[k]) / l);
       };
       delete F.ramp;
       // rest(τ): Anteil der Verschiebung des Fußes und des Rücksprungs hinter ℓ, von 1 bei t2 weich auf 0 bei b0
@@ -435,7 +439,7 @@ export function flankGeometry(d, through = []) {
     // Teilung ohne Faltung: auf der Rundung liegt die der Wand schräg, die Zeile der Rippe liefe bis 0,13 mm daneben (Kanten ab 0,002 mm, 2026-12-27).
     // drift(τ, dy): Verschiebung ihres Fußes entlang T, damit sie die Teilung an der Wand trifft; klingt nach beiden Seiten aus
     if (L.seam) {
-      const k = L.seam, { P, N, T } = frame(k), { P: C, N: n } = L.base(k), c = n[0] * N[0] + n[1] * N[1], q = n[0] * T[0] + n[1] * T[1], deep = LONG_EMBED * e;
+      const k = L.seam, { P, N, T } = frame(k), { P: C, N: n } = L.base(k), c = n[0] * N[0] + n[1] * N[1], q = n[0] * T[0] + n[1] * T[1], deep = deepest;
       const at = [-1, 1].map(m => {
         const W = seamAt(mo, frame, k, Math.abs(L.yc(k) + m * t / 2)), v = [W[0] - C[0], W[1] - C[1]], h = (v[0] * N[0] + v[1] * N[1]) / c;   // Höhe auf der Zeile, in der sie die Wand dort trifft
         return (v[0] * T[0] + v[1] * T[1] - h * q) * (Hs + deep) / (Hs - h);
@@ -465,7 +469,7 @@ export function flankGeometry(d, through = []) {
     throw new Error("Seitenrippen: Querrippe an einer Längsrippe am Ende der Wand (nicht abgedeckt)");
   };
   /**
-   * Dasselbe für eine mit der Deckelrippe durchgehende Querrippe c (roundEnds): sie steht bis 2,8 mm neben c.P und bis 16° schräg zu c.N, darum an
+   * Dasselbe für eine mit der Deckelrippe durchgehende Querrippe c (roundEnds): ohne „Verbinden“ steht sie bis 2,8 mm neben c.P und bis 16° schräg zu c.N, darum an
    * ihren eigenen Seitenflächen gerechnet. face(vq): Fuß P und Richtung N an der Seitenwand im Grundriss, Querlage vq.
    * @returns {{ top(vq), reach }}  top: Höhe entlang N; null: Längsrippe endet dort, hat eine Rampe oder einen Zylinder
    */
@@ -560,7 +564,7 @@ export function flankGeometry(d, through = []) {
   // nicht dort, wo an der Kreuzung ein Zylinder steht: er deckt sie ab, und die Rippe soll nicht über seine Oberseite steigen
   const raise = r => long.forEach((L, i) => { if (Math.abs(Math.abs(L.f) - r.f) < 1e-9 && !bosses.some(b => b.cross === r.cross && b.long === i)) L.raises.push(r); });
   for (const x of through) for (const r of x.raises ?? []) raise(r);
-  return { sp, Hs, t, e, frame, Y, long, cross, bosses, meetAt, raiseAt, raise, arcOf, tauAtArc, knicks, tauOf, rho };
+  return { sp, Hs, t, e, deepest, frame, Y, long, cross, bosses, meetAt, raiseAt, raise, arcOf, tauAtArc, knicks, tauOf, rho };
 }
 
 /**
@@ -628,13 +632,13 @@ export function fadeOut(c, room, t) {
   return { a, b, part: y => { const x = Math.min(1, Math.max(0, (b - Math.abs(y)) / (b - a))); return x * x * x * (x * (6 * x - 15) + 10); } };
 }
 /**
- * Werkzeug, das eine Längsrippe an einer gekippten durchgehenden Querrippe auf der Rundung enden lässt (levelEnds, wandrippen-rundung.js): dieselben
- * Seitenflächen wie die der Querrippe (end.sides), nur über ihre Oberseite hinaus verlängert, so liegt dort keine zweite Außenfläche. Innen reicht es bis in
- * die halbe Tiefe: darunter läuft die Längsrippe in der Wand durch, ihre Unterseite trifft die der Querrippe nicht.
+ * Werkzeug, das eine Längsrippe an einer durchgehenden Querrippe auf der Rundung enden lässt (levelEnds, wandrippen-rundung.js): dieselben Seitenflächen wie
+ * die der Querrippe (end.sides), nach außen und innen verlängert. Die Stücke davor und dahinter sind danach getrennt und berühren die Querrippe nur
+ * (rippennetz.js vernäht sie).
  */
 function sideTool(F, kit, end, { from, to }, { t, Hs }, below) {
   const { oc } = kit, run = Array.from({ length: to - from + 1 }, (_, i) => from + i), rim = (s, v) => new oc.BRepBuilderAPI_MakeEdge(s.VIso(v)).Edge();
-  const whole = end.depth + Hs, up = 3 * t / whole, low = end.depth / 2 / whole;
+  const whole = end.depth + Hs, up = 3 * t / whole, low = -up;
   // v: 0 unten, 1 oben; die Seite − läuft im Bau von oben nach unten
   const minus = run.map(m => F.extendRuled(end.sides.minus[m], 1 - low, -up)), plus = run.map(m => F.extendRuled(end.sides.plus[m], low, 1 + up));
   const tool = F.solidOf([...minus, ...plus].map(F.faceOfSurface).concat(run.flatMap((_, i) => [0, 1].map(v => F.ruledFace(rim(minus[i], v), rim(plus[i], v)))),
@@ -671,7 +675,7 @@ export function rampCurve(shape, L, H) {
  */
 export function flankRibSolids(kit, d, round = { own: [], skip: new Set(), joined: [] }) {
   const { oc, pnt, segment, arcEdge, faceOfAny, fitForm } = kit;
-  const F = createSurfaces(kit), G = flankGeometry(d, round.joined), { Hs, t, e, frame, Y } = G, eL = LONG_EMBED * G.e;
+  const F = createSurfaces(kit), G = flankGeometry(d, round.joined), { Hs, t, e, frame, Y } = G, eL = G.deepest;
   const log = { laengs: G.long.length, quer: G.cross.length, anpassung: 0, gitter: [] };
   const solids = [], longs = [], tops = [];
 
