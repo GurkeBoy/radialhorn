@@ -294,24 +294,37 @@ export function flankRibBodies(flank, probe, wall, o) {
   const has = (p, y) => { const hs = probe(p[0], p[1]); return !!hs && (y >= 0 ? hs.top >= y : hs.bottom <= y); };
   // Radius der Rundung (runder Throat, Mundecke) an der Innenwand gegenüber von P
   const roundAt = (P, N) => o.wallRound?.(P[1] - wall * N[1]) ?? 0;
-  // Lage der Wand auf der Höhe y entlang der Normalen (0 = Kontur bei h = 0): äußerste Stelle mit Schale auf dieser Höhe
+  // Lage der Wand auf der Höhe y entlang der Normalen (0 = Kontur bei h = 0): äußerste Stelle mit Schale auf dieser Höhe, von außen nach innen gesucht.
+  // Bis 2027-01-02 musste die tiefste Stelle selbst in der Schale liegen; sie liegt am Mund aber vor dem Mundbogen (Tiefe d hinter der Mundkante:
+  // um d²/2R), mit verrundeten Mundecken endeten die Längsrippen dadurch Millimeter vor dem Mund
   const wallAt = (P, N, y) => {
     const pt = d => [P[0] + d * N[0], P[1] + d * N[1]];
-    let lo = -2 * wall - roundAt(P, N), hi = 1;   // in der Kantenrundung weicht die Wand bis um die Wandstärke zurück, am runden Throat um dessen Radius mehr
-    if (!has(pt(lo), y)) return null;
+    const deepest = -2 * wall - roundAt(P, N);   // in der Kantenrundung weicht die Wand bis um die Wandstärke zurück, am runden Throat um dessen Radius mehr
+    let lo = 0, hi = 1;
     if (has(pt(hi), y)) return hi;
+    while (!has(pt(lo), y)) {
+      if (lo <= deepest) return null;
+      hi = lo;
+      lo = Math.max(deepest, lo - wall / 2);   // die Seitenwand ist am Mund noch um die Wandstärke tief
+    }
     for (let i = 0; i < BISECTIONS; i++) { const mid = (lo + hi) / 2; has(pt(mid), y) ? (lo = mid) : (hi = mid); }
     return lo;
   };
   // Höhe des Deckels bzw. Bodens an der Innenwand (dort ist die Schale voll dick, auch mit gerundeten Kanten); am runden Throat und an
-  // Mundecken erst hinter der Rundung – in ihr gemessen lagen die Rippen bei 8 mm Wand bis 3 mm zu nah an der Mitte (2026-12-27)
+  // Mundecken erst hinter der Rundung – in ihr gemessen lagen die Rippen bei 8 mm Wand bis 3 mm zu nah an der Mitte (2026-12-27). Liegt die Stelle vor
+  // dem Mundbogen oder dem Throat, gilt die nächste auf dem Deckel entlang der Wand
   const deckAt = (P, N, T) => {
     const depth = wall + roundAt(P, N);
-    for (const shift of [0, 1, -1, 2, -2]) {
-      const hs = probe(P[0] - depth * N[0] + shift * T[0], P[1] - depth * N[1] + shift * T[1]);
-      if (hs) return { top: hs.top, bottom: -hs.bottom };
+    const at = shift => probe(P[0] - depth * N[0] + shift * T[0], P[1] - depth * N[1] + shift * T[1]);
+    let hs = at(0);
+    for (let d = 1; !hs && d < 2 * depth; d *= 2) for (const sign of [-1, 1]) {
+      hs = at(sign * d);
+      if (!hs) continue;
+      let out = d > 1 ? d / 2 : 0, on = d;
+      for (let i = 0; i < BISECTIONS; i++) { const mid = (out + on) / 2, h = at(sign * mid); if (h) { on = mid; hs = h; } else out = mid; }
+      break;
     }
-    return null;
+    return hs ? { top: hs.top, bottom: -hs.bottom } : null;
   };
   const push = (name, faces, path, rows, ruled, widths = t, along = false) => {
     for (const [suffix, f, r] of [["R", faces, ruled], ["L", mirrorFaces(faces), mirrorRuled(ruled)]]) {

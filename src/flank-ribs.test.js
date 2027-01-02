@@ -1,6 +1,6 @@
 // Seitliche Wandrippen (flank-ribs.js): Lage auf der Kontur, geschlossene Körper, Wandlage, verbundene Querrippen
 import { describe, it, expect } from "vitest";
-import { solveHorn, makeProfile, throatMorph, wavefrontAtAxis } from "./horn-math.js";
+import { solveHorn, makeProfile, throatMorph, mouthRounding, wavefrontAtAxis } from "./horn-math.js";
 import { buildShellGeometry, triangulate, shellPlanOutline } from "./horn-mesh.js";
 import { resolveWallRibs } from "./wall-ribs.js";
 import { crossAxes, crowdedOverlap, pieceOverlap } from "./flank-ribs.js";
@@ -69,6 +69,23 @@ describe("seitliche Wandrippen", () => {
       const g = build(resolve({}, { long: FLANK_LONG }), edgeR);
       const pts = flankSurfaces(g).filter(f => f.name.endsWith("R")).flatMap(f => f.triangles.flat());
       expect(Math.max(...pts.map(p => arcPosition(outline, [p[0], p[2]])))).toBeCloseTo(total, 1);
+    }
+  }, 120000);
+
+  // Mundecken: hinter der Rundung liegt die Abfrage vor dem Mundbogen; die Rippen endeten bis 2027-01-02 deshalb Millimeter vor dem Mund
+  it.each([[30, 1], [60, 1], [60, 3]])("Längsrippen enden mit Mundecken R %i genau am Mund (%i je Seite), die Rampe läuft auf der Wand aus", (R, count) => {
+    const morph = mouthRounding(s, profile, null, R), total = arcPosition(outline, outline.at(-1));
+    const ribs = ramps => flankSurfaces(buildShellGeometry(s, RT, profile, null, W, null, 0, morph, undefined, null, resolve({}, { long: { ...FLANK_LONG, count }, ...ramps })));
+    for (const ramps of [{}, { ramps: { long: { end: 20 } } }]) {
+      const list = ribs(ramps);
+      expect(list.length).toBe(2 * count);
+      for (const f of list) {
+        expect({ name: f.name, ...edgeCheck(f.triangles) }).toEqual({ name: f.name, open: 0, flipped: 0 });
+        const pts = f.triangles.flat().map(p => ({ s: arcPosition(outline, [Math.abs(p[0]), p[2]]), d: outside(p) }));
+        expect(Math.max(...pts.map(p => p.s))).toBeCloseTo(total, 1);
+        // Stirn am Mund: volle Höhe, mit Rampe keine
+        if (count === 1) expect(Math.max(...pts.filter(p => p.s > total - 0.05).map(p => p.d))).toBeCloseTo(ramps.ramps ? 0 : HS, 1);
+      }
     }
   }, 120000);
 
