@@ -16,7 +16,7 @@
  * Throat-Flansch: flansch.js. Gerundete Längskanten: kanten.js (Außenkörper von dort, die Luft von hier). Nicht abgedeckt (brepUncovered in
  * export.js): Morph, Radial-Ellipse. Wandrippen: wandrippen.js (mit deck von hier).
  */
-import { flareStart, makeProfile } from "../horn-math.js";
+import { flareStart, makeProfile, profileDerivatives } from "../horn-math.js";
 import { outerCrease } from "./kehle.js";
 import { EPS_FORM, angleForm, LS_APP, mouthEdgeOuter } from "./formen.js";
 import { wallEdges } from "./rund.js";
@@ -46,15 +46,14 @@ export function sideProfile(d) {
 /**
  * Klothoiden-Verrundung im Seitenriss als Formel [h, z]. Die App (computeFilletClothoid) behält nur eine Tabelle mit 400 Punkten und
  * verbindet sie in der Höhenfunktion linear (Polygon bis 4·10⁻⁵ mm neben der Klothoide, gemessen im Prototyp) – den Tangentenwinkel θ baut
- * diese Funktion aus denselben Schritten nach: θ₂ = atan f′(z₂), κe = Krümmung von f an z₂ (Ableitungen wie dort mit Schritt
- * max(1e-3, 1e-4·(z₁ − z₀))), κa = 2θ₂/ℓ − κe/2, Krümmung 0 → κa → κe linear. Gemessen: der Nachbau trifft die App-Tabelle exakt.
+ * diese Funktion aus denselben Schritten nach: θ₂ = atan f′(z₂), κe = Krümmung von f an z₂ (Ableitungen wie dort,
+ * profileDerivatives), κa = 2θ₂/ℓ − κe/2, Krümmung 0 → κa → κe linear. Gemessen: der Nachbau trifft die App-Tabelle exakt.
  * Befund (Review 2026-12): die Verrundung sollte ihre Parameter (ℓ, κa, κe) mitgeben, statt dass Verbraucher sie nachbauen.
  */
 export function filletClothoidForm(d) {
   const { s, rt, fillet: F } = d, f = makeProfile(s, rt, d.hMouth, d.curve, d.hypexT), z0 = flareStart(s), z1 = s.zApex;
-  const dd = Math.max(1e-3, (z1 - z0) * 1e-4), slope = z => (f(z + dd) - f(z - dd)) / (2 * dd);
-  const curv = z => { const m = slope(z); return (f(z + dd) - 2 * f(z) + f(z - dd)) / dd ** 2 / (1 + m * m) ** 1.5; };
-  const l = F.length, kE = curv(F.zT2), ka = 2 * Math.atan(slope(F.zT2)) / l - kE / 2, half = l / 2;
+  const { slope, curvature } = profileDerivatives(f, z0, z1);
+  const l = F.length, kE = curvature(F.zT2), ka = 2 * Math.atan(slope(F.zT2)) / l - kE / 2, half = l / 2;
   const theta = u => u <= half ? ka * u * u / l : ka * l / 4 + ka * (u - half) + (kE - ka) * (u - half) ** 2 / l;
   const dtheta = u => u <= half ? 2 * ka * u / l : ka + 2 * (kE - ka) * (u - half) / l;
   // θ von der z-Achse zur Höhe: h += sin θ, z += cos θ – in der Reihenfolge [h, z] wie angleForm

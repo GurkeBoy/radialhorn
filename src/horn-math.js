@@ -635,7 +635,17 @@ export function computeFillet(s, rt, hMouth, curve, hypexT, R) {
   };
 
   const full = solve(R);
-  if (full) return { ...full, limited: false };
+  if (full) return { ...full, limited: false, atEnd: false };
+
+  // Prüfen, ob das Profilende z1 die aktive Grenze ist (zT2 === z1, geschlossene Lösung rEnd):
+  // g(z1) = f(z1) + r / hypot(1, m1) − h0 − r = 0 ⇒ rEnd = (f(z1) − h0) / (1 − 1 / hypot(1, m1))
+  const m1 = df(z1), denom = 1 - 1 / Math.hypot(1, m1);
+  if (denom > 0) {
+    const rEnd = (f(z1) - h0) / denom, zcEnd = z1 - rEnd * m1 / Math.hypot(1, m1);
+    if (rEnd > 0.1 && rEnd <= R && zcEnd >= 0) {
+      return { R: rEnd, zc: zcEnd, hc: h0 + rEnd, zT1: zcEnd, zT2: z1, hT2: f(z1), limited: true, atEnd: true };
+    }
+  }
 
   let lo = 0, hi = R, best = null;
   for (let i = 0; i < 40; i++) {
@@ -643,7 +653,7 @@ export function computeFillet(s, rt, hMouth, curve, hypexT, R) {
     const sol = solve(mid);
     if (sol) { lo = mid; best = sol; } else hi = mid;
   }
-  return lo > 0.1 ? { ...best, limited: true } : null;
+  return lo > 0.1 ? { ...best, limited: true, atEnd: false } : null;
 }
 
 /** Höhe der Klothoiden-Verrundung bei z (lineare Interpolation in der dichten Tabelle zs/hs, z aufsteigend). */
@@ -654,6 +664,17 @@ function tableHeight({ zs, hs }, z) {
 }
 
 const BLEND_STEPS = 400;   // Stützstellen der Klothoiden-Verrundung (Simpson-Integration und Tabelle)
+
+/**
+ * Steigung und Krümmung der Aufweitung f auf z0 … z1 (Differenzen, Schritt d). Hinter z1 ist f gekappt: am Ende einseitig von innen, zentrale Differenzen
+ * ergäben dort die halbe Steigung.
+ */
+export function profileDerivatives(f, z0, z1) {
+  const d = Math.max(1e-3, (z1 - z0) * 1e-4), inside = z => z + d <= z1;
+  const slope = z => inside(z) ? (f(z + d) - f(z - d)) / (2 * d) : (3 * f(z) - 4 * f(z - d) + f(z - 2 * d)) / (2 * d);
+  const second = z => (inside(z) ? f(z + d) - 2 * f(z) + f(z - d) : 2 * f(z) - 5 * f(z - d) + 4 * f(z - 2 * d) - f(z - 3 * d)) / (d * d);
+  return { d, slope, curvature: z => { const m = slope(z); return second(z) / Math.pow(1 + m * m, 1.5); } };
+}
 
 /**
  * Krümmungsstetige Verrundung (Klothoide) zwischen dem waagerechten Throat (h = rt, Krümmung 0) und der
@@ -670,12 +691,7 @@ export function computeFilletClothoid(s, rt, hMouth, curve, hypexT, length) {
   if (!s || !hasThroatSection(s) || !(length > 0)) return null;
   const z0 = flareStart(s), z1 = s.zApex;
   const f = makeProfile(s, rt, hMouth, curve, hypexT);
-  const d = Math.max(1e-3, (z1 - z0) * 1e-4);
-  const slope = z => (f(z + d) - f(z - d)) / (2 * d);
-  const curvature = z => {
-    const m = slope(z);
-    return (f(z + d) - 2 * f(z) + f(z - d)) / (d * d) / Math.pow(1 + m * m, 1.5);
-  };
+  const { d, slope, curvature } = profileDerivatives(f, z0, z1);
   // Verlauf der Klothoide: Tangentenwinkel θ(u), Krümmung 0 → κa (Mitte) → κe (Ende)
   const profileOf = (l, theta2, kEnd) => {
     const ka = 2 * theta2 / l - kEnd / 2, half = l / 2;
@@ -710,15 +726,31 @@ export function computeFilletClothoid(s, rt, hMouth, curve, hypexT, length) {
     return z2 - x >= 0 ? { l, z2, theta, zStart: z2 - x } : null;
   };
 
-  let used = length, sol = trial(length), limited = false;
+  let used = length, sol = trial(length), limited = false, atEnd = false;
   if (!sol) {
     limited = true;
-    let lo = 0, hi = length;
-    for (let i = 0; i < 40; i++) {
-      const mid = (lo + hi) / 2, t = trial(mid);
-      if (t) { lo = mid; sol = t; used = mid; } else hi = mid;
+    // Prüfen, ob das Profilende z1 die aktive Grenze ist (z2 === z1): Länge direkt aus rt + y(l) = f(z1) bestimmen
+    const th1 = Math.atan(slope(z1)), k1 = curvature(z1);
+    const resEnd = l => rt + integrate(l, profileOf(l, th1, k1)).y - f(z1);
+    if (resEnd(length) >= 0) {
+      let lo = Math.min(1e-6, length * 1e-6), hi = length;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        resEnd(mid) > 0 ? (hi = mid) : (lo = mid);
+      }
+      const lEnd = (lo + hi) / 2, thEnd = profileOf(lEnd, th1, k1), { x: xEnd } = integrate(lEnd, thEnd);
+      if (lEnd >= 0.1 && z1 - xEnd >= 0) {
+        used = lEnd; sol = { l: lEnd, z2: z1, theta: thEnd, zStart: z1 - xEnd }; atEnd = true;
+      }
     }
-    if (!sol || lo < 0.1) return null;
+    if (!sol) {
+      let lo = 0, hi = length;
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2, t = trial(mid);
+        if (t) { lo = mid; sol = t; used = mid; } else hi = mid;
+      }
+      if (!sol || lo < 0.1) return null;
+    }
   }
   const zs = [sol.zStart], hs = [rt];
   const h = sol.l / BLEND_STEPS;
@@ -730,7 +762,7 @@ export function computeFilletClothoid(s, rt, hMouth, curve, hypexT, length) {
     zs.push(sol.zStart + x); hs.push(rt + y);
   }
   zs[BLEND_STEPS] = sol.z2; hs[BLEND_STEPS] = f(sol.z2);   // Ende exakt auf der Aufweitung
-  return { kind: "clothoid", length: used, limited, zT1: sol.zStart, zT2: sol.z2, hT2: f(sol.z2), zs, hs };
+  return { kind: "clothoid", length: used, limited, atEnd, zT1: sol.zStart, zT2: sol.z2, hT2: f(sol.z2), zs, hs };
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -933,6 +965,11 @@ function mouthCornerRadius(sWall, { R, S, from, bend }) {
  * am Throat) v/(1 + k·(1 − v)), beginnt mit einer Steigung – ohne sie lägen die Ränder der Rundung am Throat aufeinander. k = 0 ist die Gerade.
  */
 const bendShare = (u, { u0, k, flat }) => { const v = Math.max(0, (u - u0) / (1 - u0)); return v === 0 ? 0 : flat ? v * v / (v + k * (1 - v)) : v / (1 + k * (1 - v)); };
+/** Erste und zweite Ableitung des Eckradius nach der Bogenlänge am Mund (Ableitungen von bendShare bei v = 1): damit geht er außen über die Mundkante hinaus weiter. */
+export function mouthRadiusSlopes({ R, S, from, bend: { u0, k, flat } }) {
+  const l = S * (1 - u0);
+  return [(R - from) * (1 + k) / l, (R - from) * (flat ? 2 * k * k : 2 * k * (1 + k)) / l ** 2];
+}
 /**
  * Verlauf des Eckradius unter den Obergrenzen lim (an den Stellen us, 0 … 1): die Gerade, wo sie passt; sonst bis u0 (so weit lassen die Grenzen
  * nur den Throatradius zu) gleich bleibend, danach mit der kleinsten Biegung k, die alle Grenzen einhält, mindestens u0/(1 − u0) (Biegung so

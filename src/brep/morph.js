@@ -26,10 +26,10 @@
  * innere Kanten (joinV, joinU in flaeche.js; Ende: schalennaht.js), die ebene Seite dahinter eine Ebene: neben einer Rippe bleibt kein Streifen.
  *
  * Nicht abgedeckt (wirft, der Export nimmt das Netz): ohne Traktrix (Linse), ohne gerade Wand, Wand nicht radial, Wand,
- * Klothoiden-Verrundung im Seitenriss (außer in der scharfen Schale, shellPlan), Deckel steigt schon hinter dem Fokus, Radius größer als die halbe Breite oder Höhe.
+ * Deckel steigt schon hinter dem Fokus, Radius größer als die halbe Breite oder Höhe.
  */
 import { outerCrease, cornerStays } from "./kehle.js";
-import { hasTraktrix, flareStart, cornerRadius, hasRounding, makeProfile } from "../horn-math.js";
+import { hasTraktrix, flareStart, cornerRadius, mouthRadiusSlopes, hasRounding, makeProfile } from "../horn-math.js";
 import { entrancePieces, wallFold, LS_APP, EPS_FORM, mouthEdgeOuter } from "./formen.js";
 import { sideProfile, buildRadial, filletClothoidForm } from "./radial.js";
 import { createSurfaces, finegrid, mouthRoundGrid } from "./flaeche.js";
@@ -93,9 +93,11 @@ export function morphPlan(d, opts = {}) {
   if (d.wall > 0 && !opts.shell) throw new Error("Morph: mit Wand nicht abgedeckt");
   if (!hasTraktrix(s)) throw new Error("Morph: ohne Traktrix (Linse) nicht abgedeckt");
   if (!(s.Ls > LS_APP)) throw new Error("Morph: ohne gerade Wand nicht abgedeckt");
-  if (d.fillet?.kind === "clothoid" && !(opts.shell && sharp)) throw new Error("Morph: Klothoiden-Verrundung im Seitenriss nicht abgedeckt");
   if (!(a2 < Math.PI / 2)) throw new Error("Morph: Öffnungswinkel ab 180° nicht abgedeckt");
   const hp = sideProfile(d), flatEnd = d.fillet ? d.fillet.zT1 : flareStart(s);
+  // Stellen der Verrundung, an denen der Deckel nicht glatt genug für eine Fläche ist: Beginn, Ende, bei der Klothoide auch die Mitte (Ableitung der Krümmung springt)
+  const fc = d.fillet?.kind === "clothoid" ? filletClothoidForm(d) : null, zKn = fc ? fc.P(fc.uKnick)[1] : null;
+  const filletW = d.fillet ? [d.fillet.zT1, ...(fc ? [zKn] : []), d.fillet.zT2] : [];
   // Deckel über der Meridiankoordinate w (Abstand zum Fokus + zFocus vor dem Fokus, z + |x| dahinter); am Mundbogen w = zApex
   const deck = w => hp(w);
   const wOf = (x, z) => z >= zF ? zF + Math.hypot(x, z - zF) : z + Math.abs(x);
@@ -155,8 +157,8 @@ export function morphPlan(d, opts = {}) {
     if (p.sOf(0) < L && L < p.sOf(1)) cuts.push(bisect(u => p.sOf(u) - L, 0, 1, "Ende des Übergangs"));
     for (const [kl, u] of law) if (kl === k && u > 1e-7 && u < 1 - 1e-7) cuts.push(u);
     if (k === kStraight) {
-      for (const w of [flatEnd, ...(d.fillet ? [d.fillet.zT1, d.fillet.zT2] : [])]) { const u = (w - zF - rhoS) / len; if (u > 1e-12 && u < 1 - 1e-12) cuts.push(u); }
-    } else if (d.fillet) cuts.push(...[d.fillet.zT1, d.fillet.zT2].map(w => wallCut(k, w)).filter(u => u !== null));
+      for (const w of [flatEnd, ...filletW]) { const u = (w - zF - rhoS) / len; if (u > 1e-12 && u < 1 - 1e-12) cuts.push(u); }
+    } else cuts.push(...filletW.map(w => wallCut(k, w)).filter(u => u !== null));
     const cs = cuts.sort((x, y) => x - y).filter((x, i, a) => i === 0 || x - a[i - 1] > 1e-7);
     for (let i = 0; i + 1 < cs.length; i++) sections.push({ k, u0: cs[i], u1: cs[i + 1] });
   });
@@ -188,10 +190,13 @@ export function morphPlan(d, opts = {}) {
   // scharf: ohne den Rundungsstreifen (Fs, strips in derselben Reihenfolge wie die Flächen von buildRadialMorph)
   const used = anyRounded ? strips : [strips[0], strips[2]];
   const Fs = used.map(F => sections.map(sc => (w, v) => F(gk(sc, w), v)));
-  /** Radius am Stück k, Parameter u; auf der Geraden über den Mund hinaus gerade verlängert, wenn er sich dort noch ändert (sonst knickte er in der Fläche). */
-  const past = mouth ? (mouth.R - mouth.from) / mouth.S : morph && morph.length >= morph.max ? -morph.r / L : 0;
-  const rAt = (k, u) => k === kStraight && u > 1 ? row(k, 1).r + past * len * (u - 1) : row(k, u).r;
-  return { Fs, sections, law, noSide, mouth, rAt, rounded, anyRounded, sharp, gk, strips: used, pieces, zF, arcR: s.arcR, rt, kappaOf, deck, wOf, L, sSeam, rhoS, kStraight, len, dir, flatEnd, hp, deckPt };
+  /**
+   * Radius am Stück k, Parameter u; auf der Geraden über den Mund hinaus mit Steigung und Krümmung am Mund fortgesetzt, wenn er sich dort noch ändert. Ein
+   * Sprung läge bei Kantenradius < Wand mitten in der letzten Fläche, ihr Gitter wuchs daran auf 448 × 373 Stützstellen und füllte den Speicher (2027-01-02).
+   */
+  const [past1, past2] = mouth ? mouthRadiusSlopes(mouth) : [morph && morph.length >= morph.max ? -morph.r / L : 0, 0];
+  const rAt = (k, u) => { if (!(k === kStraight && u > 1)) return row(k, u).r; const x = len * (u - 1); return row(k, 1).r + past1 * x + past2 * x * x / 2; };
+  return { Fs, sections, law, noSide, mouth, rAt, rounded, anyRounded, sharp, gk, strips: used, pieces, zF, arcR: s.arcR, rt, kappaOf, deck, wOf, L, sSeam, rhoS, kStraight, len, dir, flatEnd, hp, deckPt, fc, zKn };
 }
 
 /**
@@ -376,7 +381,7 @@ export function shellPlan(d, opts = {}) {
   const t = d.wall;
   if (!(t > 0)) throw new Error("Schale genäht: ohne Wand");
   if (d.edgeR > 0) throw new Error("Schale genäht: gerundete Längskanten nicht abgedeckt");
-  const p = morphPlan(d, { shell: true }), { s, rt, hMouth, fillet } = d, { pieces, zF, kStraight, hp, flatEnd } = p;
+  const p = morphPlan(d, { shell: true }), { s, rt, hMouth, fillet } = d, { pieces, zF, kStraight, hp, flatEnd, fc, zKn } = p;
   const cap = hMouth / 2 + t, z1 = s.zApex, arcR = s.arcR, K = pieces.length;
 
   // ── Profil, hinter dem Scheitel gerade verlängert (Steigung wie radial.js: einseitig vierter Ordnung, Schritt 0,01 mm, am Profil ohne
@@ -386,9 +391,9 @@ export function shellPlan(d, opts = {}) {
   const h1 = hp(z1), hpExt = b => b <= 0 ? rt : b <= z1 ? hp(b) : h1 + slope1 * (b - z1);
   const z0 = flareStart(s);
   // Verrundung: Kreis (R) oder Klothoide (kleinster Radius 1/κmax; in der Mitte springt die Ableitung ihrer Krümmung: Abschnittsgrenze)
-  const fc = fillet?.kind === "clothoid" ? filletClothoidForm(d) : null, Rf = fc ? 1 / fc.kappaMax : fillet?.R;
+  const Rf = fc ? 1 / fc.kappaMax : fillet?.R;
   if (fillet && !(Rf > t)) throw new Error(`Schale genäht: Verrundung R ${Rf} nicht größer als die Wand ${t}`);
-  const zKn = fc ? fc.P(fc.uKnick)[1] : null, sinEnd = fc ? (D => D[0] / Math.hypot(D[0], D[1]))(fc.D(1)) : fillet ? (fillet.zT2 - fillet.zc) / fillet.R : 0;
+  const sinEnd = fc ? (D => D[0] / Math.hypot(D[0], D[1]))(fc.D(1)) : fillet ? (fillet.zT2 - fillet.zc) / fillet.R : 0;
   const brk = fillet ? [fillet.zT1, ...(fc ? [zKn] : []), fillet.zT2, z1] : [z0, z1];
   const parts = [-Infinity, ...brk, Infinity].slice(0, -1).map((a, i, arr) => [a, i + 1 < arr.length ? arr[i + 1] : Infinity]);
   const envPart = ([a, b], w) => { const lo = Math.max(a, w - t), hi = Math.min(b, w + t); return hi < lo ? -Infinity : maxOn(x => hpExt(x) + Math.sqrt(Math.max(0, t * t - (x - w) ** 2)), lo, hi); };

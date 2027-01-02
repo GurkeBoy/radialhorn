@@ -26,7 +26,7 @@ export function innerSide(s, profile, fillet = null) {
   const z1 = s.zApex, hq = 1e-2, hp = profile;
   const slope1 = (-25 * hp(z1) + 48 * hp(z1 - hq) - 36 * hp(z1 - 2 * hq) + 16 * hp(z1 - 3 * hq) - 3 * hp(z1 - 4 * hq)) / (-12 * hq);
   const h = z => z <= z1 ? hp(z) : hp(z1) + slope1 * (z - z1);
-  const zK = flareStart(s), flatEnd = fillet ? fillet.zT1 : zK, breaks = fillet ? [fillet.zT1, fillet.zT2, z1] : [zK, z1];
+  const zK = flareStart(s), flatEnd = fillet ? fillet.zT1 : zK, breaks = fillet ? [fillet.zT1, ...(fillet.atEnd ? [] : [fillet.zT2]), z1] : [zK, z1];
   const dh = z => {
     if (z <= flatEnd) return 0;
     if (z >= z1) return slope1;

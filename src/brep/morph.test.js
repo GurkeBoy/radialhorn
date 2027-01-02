@@ -26,6 +26,7 @@ const CASES = [
   // der Deckel steigt schon im Eingang: Zeilen ab dort Höhenlinien (morph.js, rowBlend)
   ["Verrundung im Seitenriss", { morphOn: true, filletOn: true }],
   ["Verrundung im Seitenriss, Übergang 200 mm", { morphOn: true, filletOn: true, morphLength: 200 }],
+  ["Klothoiden-Verrundung im Seitenriss", { morphOn: true, filletClothoidOn: true }],
   ["luft-uebergang-doppelt (Netz mit doppelten Kanten)", known("luft-uebergang-doppelt")],
 ];
 

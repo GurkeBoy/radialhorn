@@ -46,5 +46,5 @@ describe("fromFormulas", () => {
     expect(await fromFormulas(designOf({}), async () => { throw new Error("Naht offen"); })).toEqual({ source: { kind: "failed", msg: "Naht offen" } }));
   it("Bauform nur als Netz: run läuft nicht", async () => expect(await fromFormulas(designOf({ crossShape: "ellipse" }), never)).toEqual({ source: { kind: "mesh" } }));
   it("Entwurf nicht abgedeckt: Gründe, run läuft nicht", async () =>
-    expect(await fromFormulas(designOf({ morphOn: true, filletClothoidOn: true }), never)).toEqual({ source: { kind: "uncovered", why: expect.arrayContaining(["morph"]) } }));
+    expect(await fromFormulas(designOf({ morphOn: true, filletClothoidOn: true, filletClothoidLength: 80 }), never)).toEqual({ source: { kind: "uncovered", why: expect.arrayContaining(["morph"]) } }));
 });

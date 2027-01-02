@@ -47,7 +47,16 @@ Datum und Commit: erster Commit, mit dem der Text in CLAUDE.md kam (`git log -S`
   - Abstand der inneren Rundung zum Netz bei vier Entwürfen höchstens 0,39 mm; ohne Verrundung sind es 0,44 mm. Das Netz mischt die Zeilen im Eingang nach seinem Gitter.
   - Planung an 1600 Zufallsentwürfen (Standard ± 30 %, Kreisbogen): Luftvolumen 94 %, scharfe Schale 38 %. Der Rest der Schale scheitert an „Höhenkoordinate wächst nicht entlang der Wand“ und „Höhenlinie reicht hinter den Fokus“.
   - Gebaut: acht ausgewählte (auch mit Throat-Flansch und Wandrippen) und 43 zufällige Hörner, alle bestehen die Formelprüfung nach dem Zurücklesen.
-  - Offen: Deckel, der schon hinter dem Fokus steigt; Klothoiden-Verrundung; gerundete Längskanten mit Verrundung im Seitenriss.
+  - Offen: Deckel, der schon hinter dem Fokus steigt. Klothoiden-Verrundung und gerundete Längskanten: siehe nächster Punkt.
+- **Runder Throat: Klothoiden-Verrundung, gerundete Längskanten mit Verrundung** (2027-01-02): Beides nahm bisher immer das Netz und war der häufigste Grund dafür (je 720 Zufallsentwürfe).
+  - Die Konstruktion mit Höhenlinien (`rowBlend`) trägt auch hier. Die Klothoide braucht eine Abschnittsgrenze in ihrer Mitte, dort springt die Ableitung der Krümmung. Gerundete Kanten beginnen die Drehung am Beginn der Verrundung, wo sonst die Kehle beginnt.
+  - Planung aus den Formeln, vorher und nachher: Luft 543 und 674, scharfe Schale 455 und 547, gerundete Kanten 277 und 529, Wandrippen 392 und 455. Zwölf Entwürfe gebaut, alle gültig. Strenge BOP-Prüfung in FreeCAD ohne Befund, außer am Entwurf mit Rippen (`InvalidCurveOnSurface`, dort auch ohne Verrundung).
+  - **Eckradius über die Mundkante hinaus:** Mit rundem Throat, Mundecken und Kantenradius < Wand lief er hinter der Mundkante mit falscher Steigung weiter. Der Knick lag mitten in der letzten Fläche, ihr Gitter wuchs auf 448 × 373 Stützstellen, der Speicher lief voll. Jetzt setzen ihn Steigung und Krümmung am Mund fort (`mouthRadiusSlopes`): 9 × 37 Stützstellen, Bau 7 s statt 217 s.
+  - Liegt eine Abschnittsgrenze zufällig dicht am Ende des Übergangs, bleibt an der Spitze der Rundung eine kleine Fläche (gemessen 0,016 mm², 0,1 mm breit).
+  - Offen: Beginnt der Deckel hinter dem Fokus oder vor dem Throat zu steigen, nimmt der Export weiter das Netz; das trifft auch den Standardentwurf mit Klothoide 60.
+- **Gerundete Längskanten: Verrundung bis zum Profilende, steigender Deckel am Throat** (2027-01-02):
+  - Passt die Verrundung nicht ganz, endet sie jetzt genau am Profilende (`atEnd`, geschlossene Lösung), nicht mehr einen Rest der Suche davor. Die zwei fast gleichen Abschnittsgrenzen meldeten sich als „läuft nicht vorwärts“. Steigung und Krümmung am Profilende werden einseitig von innen genommen (`profileDerivatives`), dahinter ist das Profil gekappt.
+  - Steigt der Deckel schon am Throat, schließt eine Drehflächenkappe dort ab (`capRev`). Sie wird mit den Deckelstreifen zusammen angepasst; einzeln angepasst blieb die Naht offen.
 
 - **Senkrechte Rampen: Stoßkante vorgeben statt schneiden** (2026-12-30, `cutAtJoints` in `wandrippen-rampen.js`): Die Oberkante der Stirnfläche, an die eine Rampe stößt, war eine Schnittkurve von OpenCascade, auf der gekrümmten Oberseite nur angenähert (Kantentoleranz 1,2 bis 1,6·10⁻⁴ mm, 1,7 bis 4,2·10⁻⁵ mm neben der Formel, erlaubt 1·10⁻⁵).
   - Folge: Bei rundem Throat fielen sieben von acht Lagen der Querrippe (z 98 bis 120) auf das Netz zurück. Jetzt bestehen alle acht die Formelprüfung am zurückgelesenen STEP.

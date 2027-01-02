@@ -211,14 +211,14 @@ export function edgePlan(d) {
     return res;
   }
   // runder Throat: die Rundung der Rollkugel wird je Zeile gedreht und gesenkt (morph.js, morphTurn); q: dort verlässt der Fußpunkt T den
-  // flachen Deckel (kx.m0). Bogenlänge und Wandpunkt je Stück; die Gerade läuft hier über den Mund hinaus
+  // flachen Deckel (Beginn der Kehle, mit Verrundung im Seitenriss deren Beginn zT1: sie schließt tangential an, die Kugel steht dort senkrecht darunter). Bogenlänge und Wandpunkt je Stück; die Gerade läuft hier über den Mund hinaus
   let mo = null;
   if (hasRounding(d.morph)) {
-    if (!kx) throw new Error("Kanten: runder Throat mit Verrundung im Seitenriss nicht abgedeckt");
+    const mRise = kx ? kx.m0 : d.fillet.zT1 - zF;
     const p = morphPlan(d, { shell: true }), kG = pieces.length - 1, perLen = (p.pieces[kG].sOf(1) - p.sSeam) / p.len;
     const sOf = (k, u) => k < kG ? p.pieces[k].sOf(u) : p.sSeam + perLen * len * u;
-    const kq = pieces.findIndex((_, k) => { const b = ball(k, 1); return b.front && b.m > kx.m0; });
-    const uq = bisect(u => { const b = ball(kq, u); return b.front ? b.m - kx.m0 : -1; }, 0, 1, "Beginn der Kehle an der Bahn");
+    const kq = pieces.findIndex((_, k) => { const b = ball(k, 1); return b.front && b.m > mRise; });
+    const uq = bisect(u => { const b = ball(kq, u); return b.front ? b.m - mRise : -1; }, 0, 1, "Beginn des steigenden Deckels an der Bahn");
     mo = { p, sOf, r: (k, u) => k < kG ? p.rAt(k, u) : p.rAt(p.kStraight, u * len / p.len), ...morphTurn(p, { s: sOf(kq, uq), W: pieces[kq].P(uq), D: pieces[kq].D(uq) }) };
     // Ende des Übergangs als Abschnittsgrenze (bis zum Mund: keine, der Radius läuft dort gerade durch 0)
     mo.cuts = k => {
@@ -233,7 +233,7 @@ export function edgePlan(d) {
 
   // ── Abschnitte: Bruchstellen der Bahn aus der Konstruktion, in der Meridiankoordinate m des Mittelpunkts: Krümmungssprünge des Seiten-
   // profils (zApex, Verrundungsgrenzen, außen bei w = z − (t − r)·h′/√(1 + h′²)) und die Ränder der Ausrundung ──
-  const mBreaks = [z1, ...(d.fillet ? [d.fillet.zT1, d.fillet.zT2] : [])].map(z => { const q = par(z); return z - del * q.m * q.n - zF; });
+  const mBreaks = [z1, ...(d.fillet ? [d.fillet.zT1, ...(d.fillet.atEnd ? [] : [d.fillet.zT2])] : [])].map(z => { const q = par(z); return z - del * q.m * q.n - zF; });
   if (kx) mBreaks.push(kx.m0, kx.m1);
   // Beginn vor dem Throat: analytisch aus der linearen Verlängerung, sodass C_z(uStart) = −(r + 2) (immer uStart < 0)
   const uStart = (() => {
@@ -347,30 +347,47 @@ export function edgePlan(d) {
       { F: (b, v) => deckPt(b, v, filletPt(b, 1)), end: () => endCap(1) },                                 // Deckel
     ];
   const kTop = strips.length - 2, kDeck = strips.length - 1;
-  // Querparameter v → Längsparameter: erster Abschnitt beginnt je v in z = 0 (außer bei throatCross: Schnitt an z = 0 in buildRadialEdges), letzter endet je v an seinem Ende
+  // Deckel als Streifen ab dem Ende des flachen Teils (davor eine Ebene); steigt der Deckel schon am Throat z = 0 (zF <= 0 und
+  // w(T_throat) > wFlat), entfällt der flache Teil an der Kugelbahn (noFlat), und buildRadialEdges schließt zwischen z = 0 und DK[0]
+  // mit der Drehflächenkappe capRev und dem ebenen Throat-Dreieck ab.
+  const Tw = b => { const T = filletPt(b, 1); return zF + Math.hypot(T[0], T[2] - zF); };
+  const uT0 = throatCross ? 0 : startZ0(b => filletPt(b, 1));
+  const bT0 = gk(secs[0], uT0), tStart0 = filletPt(bT0, 1);
+  const noFlat = !throatCross && bT0.T[2] >= zF && tStart0[2] >= zF && Tw(bT0) > wFlat + 1e-9;
+  if (noFlat && mo) throw new Error("Kanten: steigender Deckel am runden Throat nicht abgedeckt");
+  if (noFlat && !(wFlat > 1e-6)) throw new Error("Kanten: flacher Deckel endet vor z = 0 (nicht abgedeckt)");
+  // Querparameter v → Längsparameter: erster Abschnitt beginnt je v in z = 0 (außer bei throatCross: Schnitt an z = 0 in buildRadialEdges;
+  // bei noFlat beginnt DK[0] auf dem Höhenkreis durch tStart0 bei uT0), letzter endet je v an seinem Ende
   const ends = new Map();
   const uOf = (si, k, w, v) => {
     if ((si !== 0 || throatCross) && si !== last) return w;
+    if (si === 0 && k === kDeck && noFlat) return uT0 + w * (1 - uT0);
     const key = si + ":" + k + ":" + v;
     if (!ends.has(key)) ends.set(key, si === 0 ? startZ0(b => strips[k].F(b, v)) : strips[k].end(v));
     const e = ends.get(key);
     return si === 0 ? e + w * (1 - e) : w * e;
   };
-  // Deckel als Streifen ab dem Ende des flachen Teils (davor eine Ebene); nur, wenn T im Meridian streng vorwärts läuft
-  const Tw = b => { const T = filletPt(b, 1); return zF + Math.hypot(T[0], T[2] - zF); };
   const Tat = si => gk(secs[si], si === last ? uOf(si, kTop, 1, 1) : 1);   // Fußpunkt am Ende des Abschnitts si
-  const iFlat = secs.findIndex((_, si) => { const b = Tat(si); return b.T[2] >= zF && filletPt(b, 1)[2] >= zF && Math.abs(Tw(b) - wFlat) < 1e-9; });
-  if (iFlat < 0) throw new Error("Kanten: keine Abschnittsgrenze am Ende des flachen Deckels");
+  const iFlat = noFlat ? -1 : secs.findIndex((_, si) => { const b = Tat(si); return b.T[2] >= zF && filletPt(b, 1)[2] >= zF && Math.abs(Tw(b) - wFlat) < 1e-9; });
+  if (!noFlat && iFlat < 0) throw new Error("Kanten: keine Abschnittsgrenze am Ende des flachen Deckels");
   for (let si = iFlat + 1; si <= last; si++) {
-    const uE = si === last ? uOf(si, kDeck, 1, 0) : 1;
+    const uA = si === 0 && noFlat ? uT0 : 0, uE = si === last ? uOf(si, kDeck, 1, 0) : 1;
     let prev = null;
     for (let i = 0; i <= 400; i++) {
-      const b = gk(secs[si], uE * i / 400), w = Tw(b);
+      const b = gk(secs[si], uA + (uE - uA) * i / 400), w = Tw(b);
       if (b.T[2] < zF) throw new Error("Kanten: Fußpunkt des gedrehten Deckels hinter dem Fokus");
       if (prev !== null && !(w > prev)) throw new Error("Kanten: Fußpunkt läuft im Meridian nicht vorwärts (Deckel überdeckt sich)");
       prev = w;
     }
   }
+  const capRev = noFlat ? (() => {
+    const rho0 = Math.hypot(tStart0[0], tStart0[2] - zF), rhoStart = wFlat - zF;
+    return (u, v) => {
+      const rho = rhoStart + (rho0 - rhoStart) * u, h = outerAt(zF + rho).h;
+      const ph = (1 - v) * Math.acos(Math.min(1, -zF / rho));
+      return [rho * Math.sin(ph), h, zF + rho * Math.cos(ph)];
+    };
+  })() : null;
   const Fs = strips.map((st, k) => secs.map((sc, si) => k === kDeck && si <= iFlat
     ? (w, v) => { const T = filletPt(gk(sc, uOf(si, kTop, w, 1)), 1); return [T[0] - v, T[1], T[2]]; }   // Platzhalter: flacher Teil ist eine Ebene
     : (w, v) => st.F(gk(sc, uOf(si, k, w, v)), v)));
@@ -407,7 +424,7 @@ export function edgePlan(d) {
   let rimBend = null;
   if (rimOuter && rimOuter(1)[0] > 0) { rimBend = bisect(v => rimOuter(v)[0], 0, 1, "Übergang von der Stirn zum Mundbogen"); for (const F of Fs[1]) F.vb = rimBend; }
   return {
-    rimPlan: mouth, rimBend, rimGrid: rimBend ? mouthRoundGrid(s.arcR, mo.r(kG, uM) + r) : null, rimOuter, capSide, throatCross, throatEndSi, throatXCross, Fs, secs, last, gk, uOf, iFlat, wFlat, hFlat: P0, M, Emd, hcap, apexZ, zF, arcR: s.arcR, sideInLast: capSide ? uCapSide > 0 : locM > 0, kx, glatt,
+    rimPlan: mouth, rimBend, rimGrid: rimBend ? mouthRoundGrid(s.arcR, mo.r(kG, uM) + r) : null, rimOuter, capSide, throatCross, throatEndSi, throatXCross, noFlat, capRev, Fs, secs, last, gk, uOf, iFlat, wFlat, hFlat: P0, M, Emd, hcap, apexZ, zF, arcR: s.arcR, sideInLast: capSide ? uCapSide > 0 : locM > 0, kx, glatt,
     tStart: filletPt(gk(secs[0], uOf(0, kTop, 0, 1)), 1), mo: moOut, inMorph: b => !!mo && mo.r(b.k, b.u) !== 0,
   };
 }
@@ -417,9 +434,15 @@ export function edgePlan(d) {
  * @returns {{ body, log, air }}
  */
 export function buildRadialEdges(kit, d) {
-  const { oc } = kit, S = createSurfaces(kit), p = edgePlan(d), { secs, last, zF } = p;
+  const { oc } = kit, S = createSurfaces(kit), p = edgePlan(d), { last, zF } = p;
   const grid = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1], vgrid = [0, 0.25, 0.5, 0.75, 1];
-  const vb = p.rimBend, fit = S.fitPatches(p.Fs, secs.map(() => grid), p.Fs.map((_, k) => k === 1 && vb ? [...[...vgrid.filter(v => v < vb), ...p.rimGrid.filter(v => v > vb)].filter(v => Math.abs(v - vb) > 1e-3 || v === 0 || v === 1), vb].sort((x, y) => x - y) : vgrid), EPS_FORM);
+  const vb = p.rimBend;
+  // ohne flachen Teil: die Kappe am Throat als Abschnitt vor den Deckelstreifen mit anpassen (die anderen Streifen: Platzhalter). Nur mit denselben
+  // Stützstellen in v ist ihr Rand derselbe wie der des ersten Streifens (einzeln angepasst blieb dort eine offene Naht, 2027-01-02)
+  const rows = p.noFlat ? p.Fs.map((row, k) => [k === p.Fs.length - 1 ? p.capRev : (u, v) => [v, 0, u], ...row]) : p.Fs;
+  const fit = S.fitPatches(rows, rows[0].map(() => grid), p.Fs.map((_, k) => k === 1 && vb ? [...[...vgrid.filter(v => v < vb), ...p.rimGrid.filter(v => v > vb)].filter(v => Math.abs(v - vb) > 1e-3 || v === 0 || v === 1), vb].sort((x, y) => x - y) : vgrid), EPS_FORM);
+  const capSurf = p.noFlat ? fit.surfaces.at(-1)[0] : null;
+  if (p.noFlat) fit.surfaces = fit.surfaces.map(row => row.slice(1));
   const SS = fit.surfaces[0], DK = fit.surfaces.at(-1);
   const RL = p.capSide ? null : fit.surfaces[1], RH = p.capSide ? fit.surfaces[1] : fit.surfaces[2];
   const sh = sf => sf.get ? sf.get() : sf;
@@ -450,12 +473,21 @@ export function buildRadialEdges(kit, d) {
   (p.sideInLast ? SS : SS.slice(0, last)).forEach((sf, si) => pushFace(S.faceOfSurface(sf), si <= p.throatEndSi));
   if (RL) RL.forEach((sf, si) => pushFace(S.faceOfSurface(sf), si <= p.throatEndSi));
   RH.forEach((sf, si) => pushFace(S.faceOfSurface(sf), si <= p.throatEndSi));
-  // Deckel: flacher Teil (Ebene) aus Throat-Strecke, T-Kette, Anfang des Deckel-Streifens, Mittellinie; dann die Streifen
-  const Tchain = RH.map(sf => isoV(sf, 1)), dStart = isoU(DK[p.iFlat + 1], 0);
-  // am runden Throat mit Kantenradius = Wandstärke beginnt der Deckelrand auf der Achse: dann gibt es die Throat-Strecke nicht
+  // Deckel: flacher Teil (Ebene) aus Throat-Strecke, T-Kette, Anfang des Deckel-Streifens, Mittellinie; dann die Streifen.
+  // Bei noFlat beginnt der steigende Deckel schon vor dem Throat: Drehflächenkappe capSurf (z = 0 bis DK[0]) + ebenes Dreieck am Throat.
   const throatZ = p.throatCross ? p.tStart[2] : 0;
-  const throatSeg = Math.hypot(p.tStart[0], p.tStart[2] - throatZ) > 1e-9 ? [E3(p.tStart, [0, p.hFlat, throatZ])] : [];
-  pushFace(planeFace([...throatSeg, E3([0, p.hFlat, throatZ], vEnd(dStart, false)), ...Tchain.slice(0, p.iFlat + 1), dStart]), true);
+  let throatDeck;
+  if (p.noFlat) {
+    quarter.push(S.faceOfSurface(capSurf));
+    const capStart = isoU(capSurf, 0), pFlatX = vEnd(capStart, true), pFlatZ = vEnd(capStart, false);
+    quarter.push(planeFace([E3([0, p.hFlat, 0], pFlatX), capStart, E3(pFlatZ, [0, p.hFlat, 0])]));
+    throatDeck = [E3([0, p.hFlat, 0], pFlatX), isoV(capSurf, 0)];
+  } else {
+    const Tchain = RH.map(sf => isoV(sf, 1)), dStart = isoU(DK[p.iFlat + 1], 0);
+    // am runden Throat mit Kantenradius = Wandstärke beginnt der Deckelrand auf der Achse: dann gibt es die Throat-Strecke nicht
+    throatDeck = Math.hypot(p.tStart[0], p.tStart[2] - throatZ) > 1e-9 ? [E3(p.tStart, [0, p.hFlat, throatZ])] : [];
+    pushFace(planeFace([...throatDeck, E3([0, p.hFlat, throatZ], vEnd(dStart, false)), ...Tchain.slice(0, p.iFlat + 1), dStart]), true);
+  }
   DK.slice(p.iFlat + 1).forEach((sf, idx) => pushFace(S.faceOfSurface(sf), p.iFlat + 1 + idx <= p.throatEndSi));
   // Mund: Kanten der Stirn und der Kappe
   const dEnd = isoU(DK[last], 1), capPt = vEnd(dEnd, false), M = p.M, hcap = p.hcap;
@@ -473,7 +505,7 @@ export function buildRadialEdges(kit, d) {
     capEdges = [isoU(RH[last], 1), dEnd, E3(capPt, [0, hcap, p.apexZ]), capArc, E3(Mhi, pC)].filter(nonDeg);
     stirn = [E3(Mhi, pC), isoU(RL[last], 1), isoU(SS[p.sideInLast ? last : last - 1], 1)].filter(nonDeg);
   }
-  const throat = p.throatCross ? throatTrim : [...throatSeg, isoU(RH[0], 0), ...(RL ? [isoU(RL[0], 0)] : []), isoU(SS[0], 0)].filter(nonDeg);
+  const throat = p.throatCross ? throatTrim : [...throatDeck, isoU(RH[0], 0), ...(RL ? [isoU(RL[0], 0)] : []), isoU(SS[0], 0)].filter(nonDeg);
   const throatX = p.throatCross ? p.throatXCross : vEnd(isoU(SS[0], 0), true)[0];
   if (p.rimOuter) {
     const outer = { faces: quarter, throat, throatX, l1: p.rimOuter(1)[0], E: p.Emd,
