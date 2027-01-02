@@ -16,7 +16,7 @@
  * Zylinder (zylinder.js): Achse senkrecht oder entlang der Wandnormalen, Bohrung von oben; Bauhöhe: Rippen mit h ≤ cap geschnitten. Mit der Schale vereint,
  * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
  * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
- * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
+ * Radien (flankRibsCovered), Mantelrippen (eigenes Modul, mantelrippen.js), Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { hasRounding, flareStart } from "../horn-math.js";

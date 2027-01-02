@@ -41,9 +41,10 @@ function buildRoundAir(kit, d, log) {
 
 /**
  * Körper des runden Horns in App-Koordinaten: mit Wand (d.wall > 0) die Schale, sonst das Luftvolumen. log: Kennzahlen des Aufbaus
- * (Abweichung der Kurven gegen die Formel, Ecken des Versatzes).
+ * (Abweichung der Kurven gegen die Formel, Ecken des Versatzes). open (Mantelrippen bis an die Mundstirn, mantelrippen.js): Die Wand reicht
+ * noch über die Stirn hinaus; meridian.cutMouth schneidet Wand und Rippen danach zusammen ab, so bleibt die Stirn eine Fläche.
  */
-export function buildRound(kit, d) {
+export function buildRound(kit, d, open = false) {
   const { s, rt, wall: t } = d, log = {};
   if (!(t > 0)) return { body: buildRoundAir(kit, d, log), log };
   const { wall: edges, forms, M, dir, nrm } = wallEdges(kit, s, rt, log);
@@ -60,7 +61,8 @@ export function buildRound(kit, d) {
   let shell2d = common(kit.offsetStrip([...edges, segment(M, Mx)], 0, t, log.versatz, new Set(), [...forms, null], info), polygon([[-B, 0], [B, 0], [B, B], [-B, B]]));
   // Beginn S der äußeren Geraden: Versatz der geraden Wand, bei Faltung die Ecke; ohne gerade Wand die Verlängerung
   const S = info.outer.startOf(s.Ls > LS_APP ? edges.length - 1 : edges.length) ?? info.outer.startOf(edges.length);
-  const mf = d.mouthFlange;
+  const mf = d.mouthFlange, allEdges = [...edges, segment(M, Mx)], allForms = [...forms, null];
+  const meridian = { edges: allEdges, forms: allForms, M, Ee: M, dir, rim: nrm, B, cutMouth: null };
   if (mf) {
     // Wand endet in der Mundebene; die Platte überlappt sie auf ganzer Dicke (Durchdringung statt Berührung)
     shell2d = common(shell2d, polygon([[-B, -B], [B, -B], [B, mf.z1], [-B, mf.z1]]));
@@ -71,7 +73,13 @@ export function buildRound(kit, d) {
     // die Wand ein zweites Mal, wo sie sich vor der Geraden krümmt – gemessen im Prototyp: Lₜ 400, Winkel 80°)
     const Ee = mouthEdgeOuter(s, M, S, t), q = (P, u, v) => [P[0] + u * nrm[0] + v * dir[0], P[1] + u * nrm[1] + v * dir[1]];
     log.mundAufS = Ee.isS ?? false;
-    shell2d = cut(shell2d, polygon([q(M, -t, 0), M, Ee, q(Ee, t, 0), q(Ee, t, B), q(M, -t, B)]));
+    const l = Math.hypot(Ee[0] - M[0], Ee[1] - M[1]), rim = [(Ee[0] - M[0]) / l, (Ee[1] - M[1]) / l];
+    Object.assign(meridian, { Ee, rim });
+    if (open && Math.abs(rim[0] * dir[0] + rim[1] * dir[1]) < 1e-12) {   // Stirn senkrecht zur Wand; gekippt enden die Rippen davor (mantelrippen.js)
+      const H = d.wallRibs.height + 10, on = (P, u) => [P[0] + u * rim[0], P[1] + u * rim[1]], a = on(M, -t), b = on(Ee, H / (rim[0] * nrm[0] + rim[1] * nrm[1]));   // bis über die Rippen
+      shell2d = cut(shell2d, polygon([q(M, -t, 10), q(M, B, 10), q(M, B, B), q(M, -t, B)]));
+      meridian.cutMouth = body => cut(body, revolve(polygon([a, b, q(b, 0, B), q(a, 0, B)])));
+    } else shell2d = cut(shell2d, polygon([q(M, -t, 0), M, Ee, q(Ee, t, 0), q(Ee, t, B), q(M, -t, B)]));
   }
   // Kein ShapeUpgrade_UnifySameDomain: im Prototyp war das Ergebnis mit Mundflansch im Speicher gültig, zurückgelesen ungültig
   const turn = face => mf ? kit.withMouthFlange(revolve(face), mf, revolve(air2d), B) : revolve(face);
@@ -87,5 +95,5 @@ export function buildRound(kit, d) {
     if (outside.length !== 1) throw new Error(`Throat-Flansch: Platte außerhalb der Schale aus ${outside.length} Stücken`);
     return turn(cut(half, cut(cut(half, shell2d), outside[0])));
   };
-  return { body, log, air: () => revolve(air2d), turned };
+  return { body, log, air: () => revolve(air2d), turned, meridian };
 }

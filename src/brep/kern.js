@@ -7,6 +7,7 @@
  * Enum-Werte sind in diesem Build Zeichenketten.
  */
 import { EPS_FORM } from "./formen.js";
+import { freeing } from "./flaeche.js";
 
 /**
  * Prüft den geschriebenen STEP-Text, nicht den Körper in OpenCascade: CONICAL_SURFACE hat in STEP (wie in Parasolid/NX) nur einen Ast,
@@ -138,8 +139,10 @@ export function createKit(oc) {
   /**
    * Körper untereinander vereinen: je zusammenhängender Gruppe ein Körper. Getrennte Gruppen bleiben getrennt – als ein Verbund (Compound)
    * weiter vereint, fehlten danach Stücke (gemessen 2026-12-24, drei Seitenlängsrippen mit Querrippen). Verlorenes wirft.
+   * control false: ohne Kontrollschnitt, wenn die Formelprüfung danach jedes Stück am fertigen Körper nachmisst (Mantelrippen). Bei deckungsgleichen
+   * Flächen liefert der Kontrollschnitt selbst Falsches: „fehlend“ 188 710 mm³ von einem Ring mit 88 406 mm³ (gemessen 2027-01-02).
    */
-  function fuseConnected(solids) {
+  function fuseConnected(solids, control = true) {
     let groups = [];
     for (const so of solids) {
       let cur = { shape: so, members: [so] };
@@ -150,7 +153,7 @@ export function createKit(oc) {
       }
       groups = [...rest, cur];
     }
-    for (const g of groups) if (g.members.length > 1) {
+    if (control) for (const g of groups) if (g.members.length > 1) {
       const lost = g.members.map(m => missing(m, g.shape).length);
       if (lost.some(n => n > 0)) throw new Error(`Vereinen: Stücke gehen verloren (${lost.join(", ")})`);
     }
@@ -208,9 +211,10 @@ export function createKit(oc) {
    * OpenCascade schreibt Koordinaten über Interface_FloatWriter mit 13 geltenden Ziffern (halber ULP = 5·10⁻¹³ relativ),
    * verschiebt Flächen also um höchstens 5·10⁻¹³ · R_max (R_max = größte Koordinate der Hüllbox), was das Volumen um höchstens
    * 5·10⁻¹³ · R_max · Oberfläche ändert; dazu 2·Number.EPSILON für die Gleitkomma-Rundung des Quotienten b.volume / a.volume.
+   * Dazu der Rand der Flächen (rimSlack, beider Körper): beim Lesen berechnet OpenCascade die Randkurven auf den Flächen neu.
    */
   const STEP_COORD_EPS = 5e-13;
-  const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError + (a.stepRound ?? 0);
+  const sameVolume = (a, b) => Math.abs(b.volume / a.volume - 1) <= a.volumeError + b.volumeError + (a.stepRound ?? 0) + (a.rimSlack ?? 0) + (b.rimSlack ?? 0);
   function areaOf(shape) {
     const props = new oc.GProp_GProps();
     oc.BRepGProp.SurfaceProperties(shape, props, 1e-7, false);
@@ -239,6 +243,33 @@ export function createKit(oc) {
     }
     return r;
   }
+  /**
+   * Wie genau das Volumen durch die Ränder der Flächen festliegt [mm³]: Das Volumenintegral begrenzt jede Fläche mit der Randkurve auf ihr, und die weicht von
+   * der Raumkurve der Kante ab. Gemessen je Fläche und Kante (33 Stellen) als größter Abstand δ; der Streifen δ · Länge zählt mit dem Hebel zum Bezugspunkt
+   * des Integrals (in der Hüllbox, also höchstens deren Diagonale) / 3. Messung 2027-01-02: Unterschied vor und nach STEP 5e-4 mm³ bei sonst gleichen Flächen.
+   */
+  function rimSlackOf(shape, diagonal) {
+    let strip = 0;
+    for (const f of parts(shape, "TopAbs_FACE")) freeing(tmp => {
+      const face = tmp(oc.TopoDS.Face(f)), p = tmp(new oc.gp_Pnt()), q = tmp(new oc.gp_Pnt());
+      for (const e of parts(face, "TopAbs_EDGE")) {
+        const edge = tmp(oc.TopoDS.Edge(e));
+        if (oc.BRep_Tool.Degenerated(edge)) continue;
+        const c = tmp(new oc.BRepAdaptor_Curve(edge)), on = tmp(new oc.BRepAdaptor_Curve(edge, face)), u0 = c.FirstParameter(), u1 = c.LastParameter();
+        let gap = 0, length = 0, last = null;
+        for (let i = 0; i <= 32; i++) {
+          const u = u0 + (u1 - u0) * i / 32;
+          c.D0(u, p); on.D0(u, q);
+          gap = Math.max(gap, p.Distance(q));
+          const P = [p.X(), p.Y(), p.Z()];
+          if (last) length += Math.hypot(P[0] - last[0], P[1] - last[1], P[2] - last[2]);
+          last = P;
+        }
+        strip += gap * length;
+      }
+    });
+    return strip * diagonal / 3;
+  }
   function report(shape) {
     const types = {};
     for (const f of parts(shape, "TopAbs_FACE")) {
@@ -249,9 +280,10 @@ export function createKit(oc) {
     const bb = new oc.Bnd_Box(); oc.BRepBndLib.Add(shape, bb, false);
     const mn = bb.CornerMin(), mx = bb.CornerMax();
     const maxCoord = Math.max(Math.abs(mn.X()), Math.abs(mn.Y()), Math.abs(mn.Z()), Math.abs(mx.X()), Math.abs(mx.Y()), Math.abs(mx.Z()));
+    const diagonal = Math.hypot(mx.X() - mn.X(), mx.Y() - mn.Y(), mx.Z() - mn.Z());
     mn.delete(); mx.delete(); bb.delete();
     const stepRound = Math.abs(volume) > 0 ? STEP_COORD_EPS * maxCoord * areaOf(shape) / Math.abs(volume) + 2 * Number.EPSILON : 0;
-    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, volume, volumeError: error, stepRound, faces: types };
+    return { valid: new oc.BRepCheck_Analyzer(shape, true, false).IsValid(), solids: parts(shape, "TopAbs_SOLID").length, volume, volumeError: error, stepRound, rimSlack: rimSlackOf(shape, diagonal) / Math.abs(volume), faces: types };
   }
   /** STEP (AP214, mm) als Text; Kegelflächen auf dem zweiten Ast sind ein Fehler (stepConeCheck). */
   function stepText(shape, fileName) {
@@ -515,7 +547,9 @@ export function createKit(oc) {
     }
     const first = pieces[0], last = pieces.at(-1);
     const startOf = e => { const q = pieces.find(x => x.e === e); return q ? (q.p0 ?? at(q.e, q.u0).p) : null; };
-    return { edges: out, start: first.p0 ?? at(first.e, first.u0).p, end: last.p1 ?? at(last.e, last.u1).p, startOf };
+    // formel: die behaltenen Stücke als Grundkurve (Formel bzw. Gerade/Bogen) mit Bereich – Richtung und Lauflänge ohne den Fehler der Näherung
+    const formel = pieces.map(q => ({ u0: q.u0, u1: q.u1, P: ev[q.e].P, D: ev[q.e].D, D2: ev[q.e].D2 }));
+    return { edges: out, formel, start: first.p0 ?? at(first.e, first.u0).p, end: last.p1 ?? at(last.e, last.u1).p, startOf };
   }
   /** Erster bzw. letzter Punkt [x, z] eines Kantenzugs. */
   const endsOf = edges => {
