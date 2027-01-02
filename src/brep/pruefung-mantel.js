@@ -13,7 +13,7 @@ import { rampShape } from "../plate-body.js";
 import { EPS_FORM, mouthEdgeOuter } from "./formen.js";
 import { createSurfaces } from "./flaeche.js";
 import { envelope, outerParallelStart, planCurve } from "./pruefung.js";
-import { boreFloor, bossFits, rampLengths, ribBounds, ringFits } from "./mantelrippen.js";
+import { boreFloor, bossFits, headOf, rampLengths, ribBounds, ringFits } from "./mantelrippen.js";
 
 const limit = d => 2 * EPS_FORM + 0.02 ** 2 / (8 * d.wall);   // Kurve der Wand und Kurve der Rampe darauf je EPS_FORM, dazu der Streckenzug (Δ ≤ 0,02 mm)
 export const MANTLE_LIMITS = d => ({ mantelAbweichung: limit(d), mantelFalsch: 0 });
@@ -96,6 +96,13 @@ function target(d) {
     const H = y => Hs * Math.min(rampShape(shape, y - l.f0.s, l.la, Hs), rampShape(shape, l.f1.s - y, l.lb, Hs)), g = 1e-4;
     return [H(x), 1 / Math.hypot(1, (H(x + g) - H(x - g)) / (2 * g * stretch))];
   };
+  const rL = headOf(w, "long"), rR = headOf(w, "ring");
+  /** Abstand zum Rand eines Querschnitts mit gerundetem Kopf: side, up Abstände zu Seite und Oberkante, steep: 1/cos der Neigung der Oberkante (Ellipse statt Kreis). */
+  const capped = (side, up, r, steep = 1) => {
+    if (!(side < r && up < r)) return Math.min(side, up / steep);
+    const a = r - side, b = r - up, l = Math.hypot(a, b);
+    return (r - l) * l / Math.hypot(a, b * steep);
+  };
   const along = (q, f, phi) => {   // Lage zur Achse eines Zylinders: [Höhe über der Wand, Abstand von der Achse]
     const c = Math.cos(phi), sn = Math.sin(phi), v = [q[0] - f.P[0] * c, q[1] - f.P[0] * sn, q[2] - f.P[1]], h = (v[0] * c + v[1] * sn) * f.N[0] + v[2] * f.N[1];
     return [h, Math.sqrt(Math.max(0, v[0] ** 2 + v[1] ** 2 + v[2] ** 2 - h * h))];
@@ -108,20 +115,20 @@ function target(d) {
       const c = Math.cos(l.phi), sn = Math.sin(l.phi), u = p[0] * c + p[1] * sn, v = Math.abs(p[1] * c - p[0] * sn);
       if (v > h2 + 30) continue;
       const [H, cs] = topOf(l, x, stretch);
-      let g = Math.min(h2 - v, u, (H - h) * cs, dw, lo);
+      let g = Math.min(capped(h2 - v, H - h, rL, 1 / cs), u, dw, lo);
       if (!l.atStart && stepped(l.la)) g = Math.min(g, dot(sub([u, z], l.f0.P), l.f0.T));
       if (l.atStart && l.la > 0 && stepped(l.la)) g = Math.min(g, x - l.f0.s);
       if (stepped(l.lb) && !(l.atEnd && mf)) g = Math.min(g, -dot(sub([l.atEnd ? r : u, z], l.f1.P), l.f1.T));
       ribs = Math.max(ribs, g);
     }
-    for (const q of rings) ribs = Math.max(ribs, q.mode === "plane" ? Math.min(h2 - Math.abs(z - q.z), q.f.P[0] + Hs - r, dw) : Math.min(h2 - Math.abs(dot(sub([r, z], q.f.P), q.f.T)), Hs - h, dw, lo));
+    for (const q of rings) ribs = Math.max(ribs, q.mode === "plane" ? Math.min(capped(h2 - Math.abs(z - q.z), q.f.P[0] + Hs - r, rR), dw) : Math.min(capped(h2 - Math.abs(dot(sub([r, z], q.f.P), q.f.T)), Hs - h, rR), dw, lo));
     const ax = bosses.map(k => along(p, k.f, k.l.phi));
     bosses.forEach((k, i) => { if (k.b.h < Hs) ribs = Math.min(ribs, Math.max(ax[i][1] - k.R, k.b.h - ax[i][0])); });
     bosses.forEach((k, i) => { ribs = Math.max(ribs, Math.min(k.R - ax[i][1], k.b.h - ax[i][0], h + e, ax[i][0] + Math.min(k.R + e, k.f.P[0]))); });
     const shell = Math.min(dw, -h, z, mf ? Infinity : dot(sub([r, z], M), front)), bore = g => bosses.reduce((m, k, i) => k.floor === null ? m : Math.min(m, Math.max(ax[i][1] - k.b.bore / 2, k.floor - ax[i][0])), g);
     return [bore(Math.max(shell, ribs)), bore(ribs)];
   };
-  return { f: p => parts(p)[0], ribs: p => parts(p)[1], F, longs, rings, bosses, zStart, zEnd, Hs, h2 };
+  return { f: p => parts(p)[0], ribs: p => parts(p)[1], F, longs, rings, bosses, zStart, zEnd, Hs, h2, rL, rR };
 }
 
 /** Liegt der Punkt in einer Mantelrippe? (für die Prüfung der Stützrippen) */
@@ -144,7 +151,7 @@ function near([A, B], [C, D]) {
 }
 
 export function mantleRibCheck(kit, d, b, dense = false) {
-  const K = target(d), { F, longs, rings, bosses, zStart, zEnd, Hs, h2 } = K, t = d.wall, rays = [], tol = limit(d);
+  const K = target(d), { F, longs, rings, bosses, zStart, zEnd, Hs, h2, rL, rR } = K, t = d.wall, rays = [], tol = limit(d);
   const p3 = (phi, q, o = 0) => [q[0] * Math.cos(phi) - o * Math.sin(phi), q[0] * Math.sin(phi) + o * Math.cos(phi), q[1]];
   const line = (f, a, v) => [f.P[0] + a * f.T[0] + v * f.N[0], f.P[1] + a * f.T[1] + v * f.N[1]];
   const far = F.at(zEnd).P[0] + 2 * Hs + 60, free = gaps(longs).slice(0, dense ? 3 : 1), r0 = 0.5 * d.rt;
@@ -161,12 +168,14 @@ export function mantleRibCheck(kit, d, b, dense = false) {
       const f = at(x), h = Hs * Math.min(rampAt(d, x, l.la), rampAt(d, len - x, l.lb));
       normal(l.phi, f, Hs);
       if (dense) normal(l.phi, f, Hs, 0.8 * h2);
+      if (rL > 0) normal(l.phi, f, Hs, 0.3 * rL - h2);   // durch die Kopfrundung
       rays.push([p3(l.phi, line(f, 0, h / 2), -h2 - 3), p3(l.phi, line(f, 0, h / 2), h2 + 3)]);
     }
     for (const f of [l.f0, l.f1]) for (const v of dense ? [0.25, 0.75] : [0.5]) rays.push([p3(l.phi, line(f, -4, v * Hs), 0.2 * h2), p3(l.phi, line(f, 4, v * Hs), 0.2 * h2)]);
   }
   for (const q of rings) for (const phi of free) {
     normal(phi, q.f, Hs);
+    if (rR > 0) { const a = h2 - 0.3 * rR; rays.push(q.mode === "plane" ? [p3(phi, [q.f.P[0] + Hs + 8, q.z + a]), p3(phi, [q.f.P[0] - t / 2, q.z + a])] : [p3(phi, line(q.f, a, Hs + 8)), p3(phi, line(q.f, a, -t / 2))]); }
     radial(phi, q.z, 0.1);
     const m = q.mode === "plane" ? [q.f.P[0] + Hs / 2, q.z] : line(q.f, 0, Hs / 2), dir = q.mode === "plane" ? [0, 1] : q.f.T;
     rays.push([p3(phi, [m[0] - (h2 + 3) * dir[0], m[1] - (h2 + 3) * dir[1]]), p3(phi, [m[0] + (h2 + 3) * dir[0], m[1] + (h2 + 3) * dir[1]])]);

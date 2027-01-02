@@ -43,6 +43,12 @@ const CASES = {
   "Radialhorn, Randrundung 4": { roundOn: true, roundR: 4 },
   "Radialhorn, Klothoide 150": { clothoidOn: true, clothoidLength: 150 },
   "Radialhorn, Länge 200 (seitlich läuft die Wand weiter nach außen)": { ribLength: 200 },
+  // gerundeter Kopf: Kanten mit Radius, vollrund, verjüngt (Regelflächen statt Zylinder)
+  "Radialhorn, Kopf 1": { ribHeadR: 1 },
+  "rund, Kopf vollrund": { hornShape: "round", ribThickness: 8, ribHeadR: 4 },
+  "oval, Kopf 2, verjüngt": { hornShape: "oval", ribThickness: 8, ribHeadR: 2, ribTaperOn: true, ribEndRim: 3, ribEndTip: 5 },
+  "rechteckig, Kopf vollrund, verjüngt": { hornShape: "box", ribHeadR: 2, ribTaperOn: true, ribEndRim: 1, ribEndTip: 2 },
+  "Radialhorn, Länge 200, Kopf vollrund": { ribLength: 200, ribHeadR: 2 },
 };
 
 /** Ein it je genanntem Fall. */

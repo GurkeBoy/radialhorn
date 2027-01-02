@@ -11,10 +11,18 @@ import { envelope, planCurve } from "./pruefung.js";
 const four = [{ angle: 0, from: 0, to: 400, mirror: "lr" }, { angle: 90, from: 0, to: 400, mirror: "tb" }], rings = { wallRibCrossCount: 2, wallRibCrossFrom: 100, wallRibCrossTo: 200 };
 
 describe("Mantelrippen am runden Horn: Längsrippen", () => {
-  it("abgedeckt: scharfkantig mit Rampen und Zylindern, nicht mit Kopfrundung oder Kehle", () => {
+  it("abgedeckt: scharfkantig oder mit Kopfrundung, mit Rampen und Zylindern, nicht mit Kehle", () => {
     expect(brepUncovered(makeDesign({}))).toEqual([]);
     expect(brepUncovered(makeDesign({ wallRibLongRampStartOn: true, wallRibLongRampStart: 20, wallRibLongRampThrough: true, wallRibCrossBossOn: true, wallRibCrossBossAll: true }))).toEqual([]);
-    expect(mantleRibsCovered(makeDesign({ wallRibLongHeadR: 1 }))).toBe(false);
+    expect(mantleRibsCovered(makeDesign({ wallRibLongHeadR: 1 }))).toBe(true);
+    // gerundeter Kopf: Fuß der Rampe nicht genau am Wandende; ein Kreisbogen trifft die Wand dahinter bzw. endet mit Stufe
+    const ramp = (shape, from) => makeDesign({ wallRibLongHeadR: 1, wallRibMantleLong: [{ angle: 0, from, to: 200, mirror: "lr" }], wallRibLongRampStartOn: true, wallRibLongRampStart: 40, wallRibLongRampShape: shape });
+    expect(["linear", "ellipse", "round"].map(shape => mantleRibsCovered(ramp(shape, 0)))).toEqual([false, false, true]);
+    expect(["linear", "ellipse", "round"].map(shape => mantleRibsCovered(ramp(shape, 40)))).toEqual([true, true, true]);
+    // … ein Kreisbogen kürzer als die Rippe hoch ist, am freien Ende zum Mund hin (stepAtFreeEnd)
+    const step = (end, to) => makeDesign({ wallRibLongHeadR: 1, wallRibMantleLong: [{ angle: 0, from: 40, to, mirror: "lr" }], wallRibLongRampEndOn: true, wallRibLongRampEnd: end, wallRibLongRampShape: "round" });
+    expect([step(9, 200), step(40, 200), step(9, 400)].map(mantleRibsCovered)).toEqual([false, true, true]);
+    expect(mantleRibsCovered(makeDesign({ wallRibLongRootR: 1 }))).toBe(false);
     expect(mantleRibsCovered(makeDesign({ wallRibCrossEdgesLikeLong: false, wallRibCrossRootR: 2 }))).toBe(false);
   });
 

@@ -20,9 +20,15 @@
  * Verjüngung (ribs.end): Dicke affin in (ρ, z) wie die App (taperOf), voll an der Ecke Wand ↔ Platte R, Endbreiten an E und an der
  * Spitze T – die Seiten sind Ebenen, die Rippe entsteht als voller Strang, von dem außerhalb der Seitenebenen abgeschnitten wird.
  *
+ * Gerundeter Kopf (ribs.edges.head, Radius r ≤ halbe Dicke, dann vollrund): Viertelbögen längs der Schräge statt der Kanten Schräge/Seite, wie die
+ * App (roundedRib). Sie gehören von Anfang an zum Rippenkörper (headSolid) und laufen in Platte und Wand hinein; wo sie dort enden, legt das
+ * Vereinen fest. Gleich dicke Rippe: Zylinderflächen. Verjüngt: quer mit der Dicke gestaucht (die App rechnet ebenso), in der Höhe r; jeder
+ * Punkt des Bogens läuft dann längs der Schräge auf einer Geraden, die Kopfflächen sind Regelflächen zwischen den Bögen der beiden Enden.
+ *
  * Koordinaten wie die App: [x, h, z], OpenCascade (X, Y, Z) = (x, h, z).
  */
 import { flangeRim, openingTools } from "./flansch.js";
+import { createSurfaces, finegrid } from "./flaeche.js";
 import { RIB_TOP_MARGIN, RIB_EMBED_PLATE, taperOf } from "../flange-ribs.js";
 
 const SCAN = 24;   // Höhenstufen für die Suche nach der ersten Höhe, an der die Wand dem Rand zu nahe kommt (danach Bisektion)
@@ -72,13 +78,13 @@ export function wallSections(kit, body, phis, zMax, far) {
 
 /**
  * Lage der Rippen (ohne OpenCascade-Körper): je Rippe φ, Fußpunkt E am Rand, Spitze T auf der Wand, Ecke R (Wand auf der Plattenfläche),
- * Boden zb in der Platte, Dicke w und Verjüngung (taper: Dicke a·ρ + b·z + c, oder null).
+ * Boden zb in der Platte, Dicke w, Kopfradius head (0: scharf) und Verjüngung (taper: Dicke a·ρ + b·z + c, oder null).
  * @param shell  Schale ohne Flansch (Außenwand ab z = 0)
  * @param fl     aufgelöster Flansch (flangeLayout) mit ribs
  * @param wall   Wandstärke: höchstens so weit läuft die Schräge über die Spitze hinaus nach innen
  */
 export function ribPlan(kit, shell, fl, wall) {
-  const { ribs, holes, thickness: th } = fl, w = ribs.thickness, count = holes.count;
+  const { ribs, holes, thickness: th } = fl, w = ribs.thickness, count = holes.count, head = Math.min(ribs.edges?.head ?? 0, w / 2);
   const rim = fl.diameter / 2 - flangeRim(fl), rEnd = Math.sqrt(Math.max(0, rim ** 2 - (w / 2) ** 2)) - 0.05;   // wie die App: Ecken im Rand
   const top = rEnd - RIB_TOP_MARGIN, far = 2 * fl.diameter, zb = th - Math.min(RIB_EMBED_PLATE, th / 2);
   const endOf = v => v == null ? w : Math.max(0, Math.min(w, v));
@@ -111,7 +117,7 @@ export function ribPlan(kit, shell, fl, wall) {
     if (shallow(wall)) q0 = wall;
     else for (let j = 0; j < 40; j++) { const m = (q0 + q1) / 2; if (shallow(m)) q0 = m; else q1 = m; }
     const inner = Math.max(0, rhoAlong(q0));
-    out.push({ phi, E, T, R, zb, w, inner, taper: tapered ? taperOf(R, E, T, w, wRim, wTip) : null });
+    out.push({ phi, E, T, R, zb, w, head, inner, taper: tapered ? taperOf(R, E, T, w, wRim, wTip) : null });
   }
   return out;
 }
@@ -129,8 +135,50 @@ function planar(kit, pts) {
   return new oc.BRepBuilderAPI_MakeFace(w.Wire(), true).Face();
 }
 
+/**
+ * Körper einer Rippe mit gerundetem Kopf vor dem Abzug der Öffnung. Lage im Strang: s längs der Schräge ab E, h senkrecht zu ihr (oben h = 0, innen
+ * negativ), quer der Anteil q der halben Dicke. Der Strang reicht unter Boden und Achse hinaus, ein Quader schneidet ihn auf Boden, Rand und Achse zu.
+ */
+function headSolid(kit, rib) {
+  const { oc } = kit, { phi, E, T, zb, w, head: r } = rib, hw = w / 2, len = Math.hypot(T[0] - E[0], T[1] - E[1]), full = hw - r < 1e-9;
+  const u = [(T[0] - E[0]) / len, (T[1] - E[1]) / len], m = [u[1], -u[0]], zIn = slopeAt(rib, rib.inner);
+  const at = (s, h, q) => { const P = [E[0] + s * u[0] + h * m[0], E[1] + s * u[1] + h * m[1]]; return ribPoint(phi, ...P, q * ribThickness(rib, P) / 2); };
+  const deep = E[0] * u[1] + (E[1] - zb) * -u[0] + 10;   // der Quader liegt ganz darüber
+  const s0 = -1.2 * (E[1] - zb) * u[1];                  // knapp vor der Ecke Rand/Boden
+  const box = top => {
+    const face = planar(kit, [[0, zb], [E[0], zb], [E[0], top], [0, top]].map(p => ribPoint(phi, ...p, -w))), v = ribPoint(phi, 0, 0, 2 * w);
+    return new oc.BRepPrimAPI_MakePrism(face, new oc.gp_Vec(...v), false, true).Shape();
+  };
+  const line = (a, b) => new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Pnt(...a), new oc.gp_Pnt(...b)).Edge(), bow = a => [hw - r + r * Math.cos(a), r * (Math.sin(a) - 1)];   // Bogen ab der Seite: [quer, h]
+  if (!rib.taper) {
+    const p = (o, h) => at(s0, h, o / hw), arc = sg => { const [a, b, c] = [0, Math.PI / 4, Math.PI / 2].map(x => { const [o, h] = bow(x); return new oc.gp_Pnt(...p(sg * o, h)); }); return new oc.BRepBuilderAPI_MakeEdge(new oc.GC_MakeArcOfCircle(a, b, c).Value()).Edge(); };
+    const wire = new oc.BRepBuilderAPI_MakeWire();
+    for (const e of [line(p(-hw, -deep), p(hw, -deep)), line(p(hw, -deep), p(hw, -r)), arc(1), ...full ? [] : [line(p(hw - r, 0), p(r - hw, 0))], arc(-1), line(p(-hw, -r), p(-hw, -deep))]) wire.Add(e);
+    const far = 2 * (len + E[0] + zIn), v = ribPoint(phi, far * u[0], far * u[1]);
+    return kit.common(new oc.BRepPrimAPI_MakePrism(new oc.BRepBuilderAPI_MakeFace(wire.Wire(), true).Face(), new oc.gp_Vec(...v), false, true).Shape(), box(zIn));
+  }
+  // Verjüngt: das obere Ende liegt waagerecht in der Höhe zIn (weiter oben könnte die Dicke schon null sein)
+  const S = createSurfaces(kit), s1 = (zIn - E[1]) / u[1], ends = [() => s0, h => s1 + h * u[0] / u[1]];
+  if (Math.min(...[s0, s1].map(s => ribThickness(rib, [E[0] + s * u[0], E[1] + s * u[1]]))) <= 0) throw new Error("Stützrippe: am Ende der Schräge keine Dicke mehr");
+  const grid = finegrid(Math.max(r, hw) * (Math.PI / 2) ** 4);
+  const curve = (end, sg) => new oc.BRepBuilderAPI_MakeEdge(S.interpAt(grid.map(x => { const [o, h] = bow(x * Math.PI / 2); return at(end(h), h, sg * o / hw); }), grid)).Edge();
+  const p = (end, h, q) => at(end(h), h, q), [A, B] = ends, faces = [];
+  for (const sg of [1, -1]) {
+    faces.push(S.ruledFace(curve(A, sg), curve(B, sg)));
+    faces.push(planar(kit, [p(A, -r, sg), p(B, -r, sg), p(B, -deep, sg), p(A, -deep, sg)]));
+  }
+  if (!full) { const q = (hw - r) / hw; faces.push(planar(kit, [p(A, 0, q), p(B, 0, q), p(B, 0, -q), p(A, 0, -q)])); }
+  faces.push(planar(kit, [p(A, -deep, 1), p(B, -deep, 1), p(B, -deep, -1), p(A, -deep, -1)]));
+  for (const end of ends) {
+    const q = (hw - r) / hw, P = (h, k) => p(end, h, k);
+    faces.push(S.capOf([curve(end, 1), curve(end, -1), ...full ? [] : [line(P(0, q), P(0, -q))], line(P(-r, 1), P(-deep, 1)), line(P(-r, -1), P(-deep, -1)), line(P(-deep, 1), P(-deep, -1))]));
+  }
+  return kit.common(S.solidOf(faces), box(zIn + 10));
+}
+
 /** Körper einer Rippe vor dem Abzug der Öffnung: Vieleck bis zur Achse, um die Dicke ausgedehnt (mit Verjüngung beschnitten). */
 export function ribSolid(kit, rib) {
+  if (rib.head > 0) return headSolid(kit, rib);
   const { oc } = kit, { phi, E, zb, w } = rib, v = [-Math.sin(phi), Math.cos(phi), 0];
   const zIn = slopeAt(rib, rib.inner), poly = [[0, zb], [E[0], zb], E, [rib.inner, zIn], ...rib.inner > 0 ? [[0, zIn]] : []];
   const face = planar(kit, poly.map(([rho, z]) => ribPoint(phi, rho, z, -w / 2)));

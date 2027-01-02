@@ -854,6 +854,13 @@ function wallRibPlan(d) {
  * oben auf der Schräge (senkrecht zur Schräge gemessen; darüber kann seitlich die Wand liegen). Dass der Körper ohne
  * Rippen (b.plain, gegen den die übrigen Prüfungen laufen) ganz im Körper mit Rippen liegt, prüft keepCheck.
  */
+/** Halbe Dicke der Stützrippe im Punkt [ρ, z] ihrer Ebene, mit gerundetem Kopf: in der Tiefe t < r unter der Schräge um r − √(r² − (r − t)²) schmaler, verjüngt im Verhältnis der Dicke. */
+function ribHalf(rib, p) {
+  const { E, T, w, head: r } = rib, l = Math.hypot(E[0] - T[0], T[1] - E[1]);
+  const t = ((E[0] - p[0]) * (T[1] - E[1]) - (p[1] - E[1]) * (E[0] - T[0])) / l, lost = t < r ? r - Math.sqrt(Math.max(0, r * r - (r - t) ** 2)) : 0;
+  return ribThickness(rib, p) * (0.5 - lost / w);
+}
+
 export function ribCheck(kit, d, b, dense = true) {
   const r = { rippenStrahlen: 0, rippenSeiten: 0, rippenSchraege: 0, rippenBoden: 0 };
   const rays = [], th = d.flange.thickness;
@@ -867,7 +874,7 @@ export function ribCheck(kit, d, b, dense = true) {
     for (const f of pick(dense, [0.03, 0.25, 0.5, 0.75], [0.25, 0.6])) {
       const z = th + f * (T[1] - th), rS = E[0] + (T[0] - E[0]) * (z - th) / (T[1] - th), rW = T[0];
       if (rS - rW < 1.5) continue;
-      const rho = (rW + 0.5 + rS - 0.5) / 2, h = ribThickness(rib, [rho, z]) / 2;
+      const rho = (rW + 0.5 + rS - 0.5) / 2, h = ribHalf(rib, [rho, z]);
       // nur 0,5 mm über die Seiten hinaus (weiter draußen kann seitlich die Wand liegen); ein Strahl je Gerade (rayHitsMany ordnet die
       // Ergebniskanten der Geraden zu)
       rays.push({ what: `Querstrahl φ ${(phi * 180 / Math.PI).toFixed(0)}° ρ ${rho.toFixed(1)} z ${z.toFixed(1)}`, ray: [ribPoint(phi, rho, z, -h - 0.5), ribPoint(phi, rho, z, h + 0.5)],
@@ -876,7 +883,9 @@ export function ribCheck(kit, d, b, dense = true) {
     // von unten (unter der Platte ist frei): zwischen Spitze und Rand, das erste Stück (Platte und Rippe) endet auf der Schräge; darüber
     // kann seitlich der Rippenmitte die Wand liegen (sie läuft dort weiter nach außen als in der Mitte) – nur das erste Stück zählt
     for (const f of pick(dense, [0.1, 0.4, 0.7, 0.95], [0.3, 0.8])) for (const g of pick(dense, [-0.4, 0, 0.4], [0])) {
-      const rho = T[0] + f * (E[0] - T[0]), zs = slopeAt(rib, rho), o = g * ribThickness(rib, [rho, zs]);
+      const rho = T[0] + f * (E[0] - T[0]), zTop = slopeAt(rib, rho), o = g * ribThickness(rib, [rho, zTop]);
+      let lo = th, zs = zTop;   // gerundeter Kopf: so hoch, wie die Rippe noch |o| breit ist
+      if (rib.head > 0 && ribHalf(rib, [rho, zTop]) < Math.abs(o)) for (let j = 0; j < 60; j++) { const m = (lo + zs) / 2; if (ribHalf(rib, [rho, m]) < Math.abs(o)) zs = m; else lo = m; }
       rays.push({ what: `Strahl von unten φ ${(phi * 180 / Math.PI).toFixed(0)}° ρ ${rho.toFixed(1)} quer ${o.toFixed(1)}`, first: true, to: (zs + 1) / (T[1] + 2), ray: [ribPoint(phi, rho, -1, o), ribPoint(phi, rho, T[1] + 1, o)], take: ([s0, s1]) => {
         r.rippenSchraege = Math.max(r.rippenSchraege, Math.abs(s1 - 1 - zs) * cb); r.rippenBoden = Math.max(r.rippenBoden, Math.abs(s0 - 1));
       } });

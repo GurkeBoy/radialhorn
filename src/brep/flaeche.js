@@ -146,39 +146,50 @@ export function createSurfaces(kit) {
    * bei gleichen Parametern geprüft, gab das 45 statt 5 Stützstellen quer und eine wellige Fläche (gemessen 2026-12-25).
    */
   function fitPatches(Fs, wss, vss, eps = EPS_FORM, shapeOnly = []) {
-    wss = wss.map(ws => [...ws]); vss = vss.map(vs => [...vs]);
-    const epsOf = m => Array.isArray(eps) ? eps[m] : eps;
-    // Fehler je Zelle in Vielfachen der Grenze ihres Abschnitts
-    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > 1 ? [(xs[i - 1] + x) / 2, x] : [x]);
-    let worstAt = null;
+    const W = m => `w${m}`, V = k => `v${k}`, n = wss.length;
+    const list = Fs.flatMap((row, k) => row.map((F, m) => ({ F, w: W(m), v: V(k), eps: Array.isArray(eps) ? eps[m] : eps, shapeOnly: shapeOnly[m], name: `Stück ${k}, Abschnitt ${m}` })));
+    const { surfaces, maxDev, grids } = fitNet(list, Object.fromEntries([...wss.map((ws, m) => [W(m), ws]), ...vss.map((vs, k) => [V(k), vs])]));
+    const out = vss.map((_, k) => grids[V(k)]);
+    return { surfaces: Fs.map((_, k) => surfaces.slice(k * n, (k + 1) * n)), maxDev, gitter: { w: wss.map((_, m) => grids[W(m)].length), v: out.map(vs => vs.length) }, vss: out };
+  }
+
+  /**
+   * Netz aus Flächen, das nicht als Stücke × Abschnitte aufgeht (fitPatches ist der regelmäßige Fall): jede Fläche { F, w, v } nennt ihre beiden Gitter
+   * beim Namen (start: Name → Stellen). Flächen, die sich an einem Rand treffen, nennen dort dasselbe Gitter und haben so dieselbe Randkurve, auch wenn
+   * der Rand bei der einen längs und bei der anderen quer läuft. Je Fläche dazu eps, shapeOnly und name (für die Meldung).
+   */
+  function fitNet(list, start) {
+    let grids = Object.fromEntries(Object.entries(start).map(([k, xs]) => [k, [...xs]])), worstAt = null;
+    // Fehler je Zelle in Vielfachen der Grenze ihrer Fläche
+    const refine = (xs, d) => xs.flatMap((x, i) => i && d[i - 1] > 1 ? [(xs[i - 1] + x) / 2, x] : [x]), longest = () => Math.max(...Object.values(grids).map(xs => xs.length));
     for (let it = 0; it < 20; it++) {
-      const surfs = Fs.map((row, k) => row.map((F, m) => tensorInterp(F, wss[m], vss[k])));
-      const dws = wss.map(ws => new Array(ws.length - 1).fill(0)), dvs = vss.map(vs => new Array(vs.length - 1).fill(0));
+      const surfaces = list.map(q => tensorInterp(q.F, grids[q.w], grids[q.v]));
+      const devs = Object.fromEntries(Object.entries(grids).map(([k, xs]) => [k, new Array(xs.length - 1).fill(0)]));
       let maxDev = 0, over = false;
       worstAt = null;
-      const note = (d, k, m, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, k, m, w, v, P: Fs[k][m](w, v) }; };
-      surfs.forEach((row, k) => row.forEach((S, m) => {
-        const F = Fs[k][m], ws = wss[m], vs = vss[k], dw = dws[m], dv = dvs[k], lim = epsOf(m);
+      list.forEach((q, n) => {
+        const { F, eps: lim = EPS_FORM } = q, S = surfaces[n], ws = grids[q.w], vs = grids[q.v], dw = devs[q.w], dv = devs[q.v];
+        const note = (d, w, v) => { if (!worstAt || d > worstAt.d) worstAt = { d, lim, name: q.name, w, v, P: F(w, v) }; };
         const err = (w, v) => {
-          const p = read(S.Value(w, v)), q = F(w, v), e = p.map((x, i) => x - q[i]), l = Math.hypot(...e);
-          if (!shapeOnly[m] || l <= lim) return l;
+          const p = read(S.Value(w, v)), f = F(w, v), e = p.map((x, i) => x - f[i]), l = Math.hypot(...e);
+          if (!q.shapeOnly || l <= lim) return l;
           const D = (a, b) => a.map((x, i) => x - b[i]), h = 1e-4, n = cross3(D(F(Math.min(1, w + h), v), F(Math.max(0, w - h), v)), D(F(w, Math.min(1, v + h)), F(w, Math.max(0, v - h)))), ln = Math.hypot(...n);
           return ln > 0 ? Math.abs(e[0] * n[0] + e[1] * n[1] + e[2] * n[2]) / ln : l;
         };
         for (let i = 0; i + 1 < ws.length; i++) for (let j = 0; j + 1 < vs.length; j++) {
           const wm = (ws[i] + ws[i + 1]) / 2, vm = (vs[j] + vs[j + 1]) / 2, ew = err(wm, vs[j]), ev = err(ws[i], vm);
-          dw[i] = Math.max(dw[i], ew / lim); dv[j] = Math.max(dv[j], ev / lim); over ||= ew > lim || ev > lim; maxDev = Math.max(maxDev, ew, ev); note(ew, k, m, wm, vs[j]); note(ev, k, m, ws[i], vm);
+          dw[i] = Math.max(dw[i], ew / lim); dv[j] = Math.max(dv[j], ev / lim); over ||= ew > lim || ev > lim; maxDev = Math.max(maxDev, ew, ev); note(ew, wm, vs[j]); note(ev, ws[i], vm);
           if (ew <= lim && ev <= lim) { const ec = err(wm, vm); maxDev = Math.max(maxDev, ec); if (ec > lim) { over = true; dw[i] = Math.max(dw[i], ec / lim); dv[j] = Math.max(dv[j], ec / lim); } }
         }
-      }));
-      if (!over) return { surfaces: surfs, maxDev, gitter: { w: wss.map(ws => ws.length), v: vss.map(vs => vs.length) }, vss };
-      for (const row of surfs) for (const S of row) S.delete();
-      wss = wss.map((ws, m) => refine(ws, dws[m])); vss = vss.map((vs, k) => refine(vs, dvs[k]));
+      });
+      if (!over) return { surfaces, maxDev, grids };
+      for (const S of surfaces) S.delete();
+      grids = Object.fromEntries(Object.entries(grids).map(([k, xs]) => [k, refine(xs, devs[k])]));
       // Rauscht oder knickt die Formel, wächst das Gitter mit jedem Schritt, ohne genauer zu werden: melden statt Stunden zu rechnen (2026-12-29)
-      if (Math.max(...wss.map(ws => ws.length), ...vss.map(vs => vs.length)) > GRID_MAX) break;
+      if (longest() > GRID_MAX) break;
     }
-    const wa = worstAt;   // wo der Fehler blieb (Stück k, Abschnitt m, Parameter, Punkt): ein Knick der Formel zeigt sich so
-    throw new Error(`Fläche: Genauigkeit ${wa ? epsOf(wa.m) : eps} mm nicht erreicht, Gitter ${Math.max(...wss.map(ws => ws.length), ...vss.map(vs => vs.length))}` + (wa ? ` (${wa.d.toExponential(2)} bei Stück ${wa.k}, Abschnitt ${wa.m}, w ${wa.w.toFixed(6)}, v ${wa.v.toFixed(6)}, Punkt ${wa.P.map(c => c.toFixed(3)).join(", ")})` : ""));
+    const { d, lim, name, w, v, P } = worstAt;   // wo der Fehler blieb (Fläche, Parameter, Punkt): ein Knick der Formel zeigt sich so
+    throw new Error(`Fläche: Genauigkeit ${lim} mm nicht erreicht, Gitter ${longest()} (${d.toExponential(2)} bei ${name}, w ${w.toFixed(6)}, v ${v.toFixed(6)}, Punkt ${P.map(c => c.toFixed(3)).join(", ")})`);
   }
 
   /** Eine Fläche bzw. Abschnitte mit gemeinsamem v (Sonderfall von fitPatches mit einem Stück). */
@@ -391,5 +402,5 @@ export function createSurfaces(kit) {
     return solid;
   }
 
-  return { interpAt, tensorInterp, fitPatches, fitParam, clamped, ruledFace, rayHitsMany, rayHits, bandAt, faceOfSurface, fourQuarters, onMouth, capOf, isoEdgeU, extendRuled, joinV, joinU, solidOf };
+  return { interpAt, tensorInterp, fitPatches, fitNet, fitParam, clamped, ruledFace, rayHitsMany, rayHits, bandAt, faceOfSurface, fourQuarters, onMouth, capOf, isoEdgeU, extendRuled, joinV, joinU, solidOf };
 }

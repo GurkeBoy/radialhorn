@@ -33,13 +33,13 @@ import { meshVolume } from "../volume.js";
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
  * Wandrippen (wallRibsCovered), mit rundem Throat (morphCovered), rund mit Mantelrippen (mantleRibsCovered). Die Netze (bodies.js) nehmen außerdem
- * Stützrippen mit gerundeten Kanten, die übrigen Wand- und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
+ * Stützrippen mit Kehlen, die übrigen Wand- und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
  * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
-  if (d.flange?.ribs?.edges) why.push("flangeRibs");   // Stützrippen mit gerundeten Kanten (Kopf, Kehlen) nur über das Netz
+  if (d.flange?.ribs?.edges?.root > 0) why.push("flangeRibs");   // Kehlen der Stützrippen nur über das Netz
   if (d.wallRibs && !(d.wallRibs.mantle ? mantleRibsCovered(d) : wallRibsCovered(d))) why.push("ribs");   // wandrippen.js / mantelrippen.js
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)

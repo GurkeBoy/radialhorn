@@ -1,6 +1,6 @@
 /**
  * Mantelrippen am runden Horn aus den Formeln (STEP-Export „Formel statt Netz“; Regeln wie mantle-ribs.js): Längsrippen, Ringe, Zylinder, Rampen;
- * scharfkantig, ohne Kopfrundung und Kehlen.
+ * Kopf scharf oder gerundet, ohne Kehlen.
  *
  * Aufbau: Alles, was auf der Wand steht, ist ein Ausschnitt aus Drehkörpern um die Hornachse.
  * - Band: Meridianstreifen von der Wand (EMBED tief darin) bis zur Rippenhöhe, einmal gedreht. Längsrippen ohne Rampen (Platten der Dicke t) und Ringe
@@ -12,20 +12,43 @@
  *   Flansch enden Längsrippen wie im Netz auf der Wandnormalen durch die Außenkante (gedreht: ein Kegel). Steht die Stirn senkrecht zur Wand, ist das
  *   ihre Fortsetzung; dann schneidet rund.js Wand und Rippen zusammen ab (mouthOpen, cutMouth). Ebene Ringe und Zylinder dürfen darüber hinausragen
  *   und kommen danach dazu.
+ * - Gerundeter Kopf: Längsrippen und die Ringe auf der Wellenfront, die sie in voller Höhe kreuzen, als geschlossener Körper aus eigenen Flächen (roundNet);
+ *   andere Ringe auf der Wellenfront und ebene Ringe mit gerundetem Querschnitt gedreht.
  */
 import { EPS_FORM } from "./formen.js";
-import { freeing } from "./flaeche.js";
+import { createSurfaces, finegrid, freeing } from "./flaeche.js";
 
 const EMBED_MAX = 3, EMBED_FRACTION = 0.4;   // so tief stehen Rippen in der Wand (wie mantle-ribs.js)
 const FLANGE_OVERLAP = 0.5;                  // … so weit darf ihr Querschnitt dort in einen Flansch reichen
 const MIN_HEIGHT = 0.5, MIN_BORE = 0.3;      // … Zylinder über der Wand, Bohrung
 const BEYOND = 5;                            // Werkzeuge reichen so weit über das Geschnittene hinaus [mm]
+const GRID = [0, 0.25, 0.5, 0.75, 1];         // Stützstellen zu Beginn der Flächenanpassung
+const RAISE = 1;                             // so weit über der Oberseite gerundeter Rippen endet das Band, das ihre Enden abschneidet [mm]
 export const embedOf = wall => Math.min(EMBED_MAX, EMBED_FRACTION * wall);
 
-/** Was die Rippen aus den Formeln können: rundes Horn mit Wand, scharfkantig. */
+/** Kopfradius der Längsrippen (long) bzw. Ringe (ring): höchstens die halbe Dicke (dann vollrund), 0: scharfkantig. */
+export const headOf = (w, kind) => Math.min(Math.max(0, w.edges?.[kind]?.head ?? 0), w.thickness / 2);
+/**
+ * Liegt der Fuß einer Rampe an einer Rippe mit gerundetem Kopf genau am Ende der Wand (Throat, Flansch, Mund)? Dort berührt die Fußlinie des Kopfs die
+ * Endfläche, statt sie zu schneiden: eine Spitze mit Winkel null. Von sechs solchen Entwürfen scheiterten drei (Vereinen, Vernetzen; gemessen 2027-01-02).
+ */
+function footAtWallEnd(d) {
+  const w = d.wallRibs, { shape, start, end } = rampOf(w), { zStart } = ribBounds(d, 0), onWall = L => L > 0 && (shape !== "round" || L === w.height);
+  return headOf(w, "long") > 0 && w.long.some(l => (l.from <= zStart && onWall(start)) || (l.to >= w.L && onWall(end)));
+}
+/**
+ * Kreisbogen-Rampe kürzer als die Rippe hoch ist (Stufe am Fuß), am freien Ende zum Mund hin, an einer gerundeten Rippe? Das ebene Ende liegt neben der
+ * Rippenmitte jenseits des Rampenfußes (o²/2R), die Oberkante dazwischen läuft in der Mitte auf die Breite null zu: vorgegeben schließt der Körper nicht,
+ * geschnitten bleibt eine Fläche, die sich nicht vernetzen lässt (gemessen 2027-01-02).
+ */
+function stepAtFreeEnd(d) {
+  const w = d.wallRibs, { shape, end } = rampOf(w);
+  return (headOf(w, "long") > 0) && end > 0 && hasStep(shape, end, w.height) && w.long.some(l => l.to < w.L);
+}
+/** Was die Rippen aus den Formeln können: rundes Horn mit Wand, Kopf scharf oder gerundet (nicht mit footAtWallEnd, stepAtFreeEnd), ohne Kehlen. */
 export function mantleRibsCovered(d) {
   const w = d.wallRibs;
-  return !!w?.mantle && !!d.s?.round && d.wall > 0 && ["long", "ring"].every(k => !(w.edges?.[k]?.head > 0) && !(w.edges?.[k]?.root > 0));
+  return !!w?.mantle && !!d.s?.round && d.wall > 0 && ["long", "ring"].every(k => !(w.edges?.[k]?.root > 0)) && !footAtWallEnd(d) && !stepAtFreeEnd(d);
 }
 
 const rampOf = w => w.ramps?.long ?? { start: 0, end: 0, through: false, shape: "linear" };
@@ -109,7 +132,7 @@ function trackOf(formel, dist) {
     const i = Math.min(NS - 1, Math.floor((lo - g.u0) / g.h));
     return g.cum[i] + g.arc(g.u0 + i * g.h, lo);
   };
-  return { at, sOf, breaks: segs.slice(1).map(x => x.s0) };
+  return { at, sOf, breaks: segs.slice(1).map(x => x.s0), total };
 }
 
 /**
@@ -199,17 +222,18 @@ export function withMantleRibs(kit, d, body, m, air, opts = {}) {
 
 function build(kit, tmp, d, body, m, air, opts) {
   const { oc, polygon, faceOfAny, common, cut, revolve, parts, fitForm, fuseConnected, fuseMany } = kit, w = d.wallRibs, { wall, mouthFlange: mf } = d;
-  const t = w.thickness, Hs = w.height, e = opts.embed ?? embedOf(wall), ramp = rampOf(w), { edges, forms, Ee, B } = m;
+  const rL = headOf(w, "long"), rR = headOf(w, "ring"), t = w.thickness, Hs = w.height, e = opts.embed ?? embedOf(wall), ramp = rampOf(w), { edges, forms, Ee, B } = m;
   const log = { long: 0, waveRings: 0, planeRings: 0, droppedRings: 0, bosses: 0, droppedBosses: 0, limitedBores: 0, versatz: [] };
   const solids = x => parts(x, "TopAbs_SOLID"), box = (x0, z0, x1, z1) => polygon([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
   const strip = (d0, d1, info) => kit.offsetStrip(edges, d0, d1, log.versatz, new Set(), forms, info);
 
   // Wand außen nach der Lauflänge, Ober- und Unterkante des Bands
-  const wallInfo = {}, topInfo = {}, lowInfo = {};
+  const wallInfo = {}, topInfo = {}, lowInfo = {}, upInfo = {};
   strip(0, wall, wallInfo); strip(0, wall - e, lowInfo);
   strip(wall - e, wall + Hs, topInfo);
   const outer = trackOf(wallInfo.outer.formel, wall);
-  const [wallC, topC, lowC] = [wallInfo, topInfo, lowInfo].map(x => chainOf(kit, tmp, x.outer.edges));
+  const [wallC, topAt, lowC] = [wallInfo, topInfo, lowInfo].map(x => chainOf(kit, tmp, x.outer.edges));
+  const upC = rL > 0 || rR > 0 ? (strip(wall - e, wall + Hs + RAISE, upInfo), chainOf(kit, tmp, upInfo.outer.edges)) : null;
   const bounds = { ...ribBounds(d, mf ? mf.z0 : Ee[1]), e }, { zStart, zEnd } = bounds, at = z => outer.at(outer.sOf(z));
   const line = (f, a, v) => [f.P[0] + a * f.T[0] + v * f.N[0], f.P[1] + a * f.T[1] + v * f.N[1]];
 
@@ -265,7 +289,7 @@ function build(kit, tmp, d, body, m, air, opts) {
     }
     longs.push(cur);
   }
-  for (const l of longs) {
+  if (!(rL > 0)) for (const l of longs) {   // (gerundete Rippen: roundNet)
     let zone = box(x0, -B, far, B);
     // freies Ende ohne Rampe (oder mit Stufe): eben, senkrecht zur Wand
     if (!l.atStart && hasStep(ramp.shape, l.la, Hs)) { const f = outer.at(l.s0); zone = common(zone, polygon([line(f, 0, -B), line(f, B, -B), line(f, B, B), line(f, 0, B)])); }
@@ -273,20 +297,198 @@ function build(kit, tmp, d, body, m, air, opts) {
     l.plate = plate(zone, l.phi);
   }
 
+  /**
+   * Oberkante einer Rampe der Länge L nach dem Parameter x (linear die Strecke, sonst der Winkel des Bogens): d(x) Abstand vom Fuß längs der Wand, h(x) Höhe,
+   * je mit Ableitung; of(d) → x; end: volle Höhe. Unter der Wand (x < foot, bis dive) läuft sie weiter, damit der Fuß ihr Schnitt mit der Wand ist.
+   */
+  const rampLaw = L => {
+    const { shape } = ramp, lin = shape === "linear", h0 = shape === "round" ? Hs - L : 0, amp = shape === "round" ? L : Hs, depth = e / 4;
+    return { step: hasStep(shape, L, Hs), lin, h0, amp, foot: lin ? 0 : Math.asin(Math.max(0, -h0) / amp), dive: lin ? -depth * L / Hs : Math.asin(Math.max(-1, (-depth - h0) / amp)),
+      ...lin ? { d: x => [x, 1], h: x => [Hs * x / L, Hs / L], of: y => y, end: L } : {
+        d: x => x > 0 ? [L * (1 - Math.cos(x)), L * Math.sin(x)] : [0, 0], h: x => [h0 + amp * Math.sin(x), amp * Math.cos(x)], of: y => Math.acos(Math.max(-1, 1 - y / L)), end: Math.PI / 2 } };
+  };
+  /** Lage eines Rings auf der Wellenfront: Lauflänge, an der der Versatz der Wand um h den Abstand a von der Ringmitte hat (längs der Wand an der Ringmitte). */
+  const ringS = (q, a, h) => {
+    let lo = q.s - t, hi = q.s + t;
+    for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2, g = outer.at(m); if ((g.P[0] + h * g.N[0] - q.f.P[0]) * q.f.T[0] + (g.P[1] + h * g.N[1] - q.f.P[1]) * q.f.T[1] < a) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  /**
+   * Gerundeter Kopf: ein Rippennetz als geschlossener Körper aus Flächen mit gemeinsamen Rändern, ohne einen Schnitt an Oberseite oder Seiten.
+   *
+   * Quer liegt der Viertelbogen bei Längsrippen und Ringen in der Höhe entlang der Wandnormalen, wie im Netz der App: drop unter der Oberseite im Abstand
+   * o(drop) von der Rippenmitte, ab drop = Kopfradius die ebene Seite. An einer Kreuzung liegt die Stoßkante der Rundungen, wo beide gleich hoch sind, auch
+   * bei verschiedenen Radien: Sie wird vorgegeben, nicht geschnitten (am Scheitel vollrunder Rippen berühren sich die Flächen nur, OpenCascade findet den
+   * Schnitt nicht). Ein Punkt im Abstand o von der Mitte der Längsrippe liegt auf dem Drehkreis seines Meridianpunkts (r, z): x = √(r² − o²).
+   * Nach unten reicht der Körper unter das Band, an Throat, Flansch und Mund über das Ende hinaus; das schneidet der Aufrufer am Band ab. Freie Enden ohne
+   * Rampe (oder mit Stufe) sind eben und liegen hier schon in ihrer Ebene.
+   * Verworfen (gemessen 2027-01-02): Rundungen oder ganze Oberseite von höheren Rippen abschneiden. Die Ränder liegen dabei bis EPS_FORM neben den Seiten der
+   * Ringe, der Schnitt zerfällt dort in Bruchstücke.
+   * @param net   { ls: Längsrippen, rs: Ringe, die jede davon in voller Höhe kreuzen oder gar nicht }
+   */
+  const roundNet = ({ ls, rs }) => {
+    const S = createSurfaces(kit), T = outer.total, yL = t / 2 - rL, yR = t / 2 - rR, fullL = yL < 1e-9, fullR = yR < 1e-9, deep = -(e + 2), low = deep - rL, patches = [], flats = [];
+    const grids = { tief: GRID, boden: GRID, ...fullL ? {} : { flach: GRID }, ...fullR ? {} : { quer: GRID } };
+// Jenseits der Wand mit der Krümmung ihres Endes weiter. Am Ende selbst beginnt keine neue Fläche: deren Rand läge genau in der Fläche, an der das Band abschneidet
+    const frame = s => {
+      const q = Math.min(T, Math.max(0, s)), f = outer.at(q), x = s - q;
+      if (x === 0) return f;
+      const k = f.k, a = k * x, c = Math.cos(a), n = Math.sin(a), along = Math.abs(a) > 1e-9 ? n / k : x, up = Math.abs(a) > 1e-9 ? (1 - c) / k : 0;
+      return { P: [0, 1].map(i => f.P[i] + along * f.T[i] - up * f.N[i]), N: [0, 1].map(i => c * f.N[i] + n * f.T[i]) };
+    };
+    const meridian = (s, h) => { const f = frame(s); return [f.P[0] + h * f.N[0], f.P[1] + h * f.N[1]]; };
+    // Halbe Breite eines Kopfs, drop unter der Oberseite. Streifen des Querschnitts von unten (v = 0) nach oben, geteilt beim kleineren der beiden Radien
+    const halfWidth = (r, drop) => { const a = Math.min(drop, r); return t / 2 - r + Math.sqrt(a * (2 * r - a)); }, oL = drop => halfWidth(rL, drop), oR = drop => halfWidth(rR, drop);
+    const small = Math.min(rL, rs.length ? rR : rL), big = Math.max(rL, rs.length ? rR : rL), split = big > 0 ? Math.asin(1 - small / big) : 0;
+    const strips = [...big > small + 1e-9 ? [{ v: "bogenUnten", r: big, at: v => 2 * big * Math.sin((Math.PI / 2 - v * split) / 2) ** 2 }] : [], ...small > 0 ? [{ v: "bogen", r: small, at: v => 2 * small * Math.sin((1 - v) * Math.PI / 4) ** 2 }] : []];
+    for (const q of strips) grids[q.v] = GRID;
+    const stripsL = strips.filter(q => q.r <= rL + 1e-9);   // die übrigen gehören zur ebenen Seite der Längsrippe
+    const cached = fn => { const m = new Map(); return (...k) => { const key = k.join(); if (!m.has(key)) m.set(key, fn(...k)); return m.get(key); }; };
+    const add = (w, v, name, F) => patches.push({ w, v, name, F }) - 1;
+    for (const q of rs) { q.at = cached((a, h) => ringS(q, a, h)); q.rim = [-1, 1].map(sg => drop => q.at(sg * oR(drop), Hs - drop)); q.arms = []; }
+    const crossing = (l, q) => q.s > l.s0 && q.s < l.s1;
+    for (const q of rs) ringFaces(q);
+    for (const l of ls) longFaces(l);
+    const { surfaces } = S.fitNet(patches, grids);
+    const edge = ([n, dir, at]) => new oc.BRepBuilderAPI_MakeEdge(dir === "u" ? surfaces[n].UIso(at) : surfaces[n].VIso(at)).Edge();
+    return S.solidOf([...surfaces.map(S.faceOfSurface), ...flats.map(list => S.capOf(list.map(k => k.line ? new oc.BRepBuilderAPI_MakeEdge(...k.line.map(p => new oc.gp_Pnt(...p))).Edge() : edge(k))))]);
+
+    /** Ring zwischen den Längsrippen, die er kreuzt: Rundungen, Oberseite, Seiten und Unterseite je von Stoßkante zu Stoßkante. */
+    function ringFaces(q) {
+      const at = ls.filter(l => crossing(l, q)).map(l => ({ l, phi: ((l.phi % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) })).sort((a, b) => a.phi - b.phi), [s0, s1] = q.rim.map(f => f(0));
+      at.forEach(({ l, phi }, i) => {
+        const to = at[(i + 1) % at.length], next = to.phi + (i + 1 < at.length ? 0 : 2 * Math.PI), w = `ring${rs.indexOf(q)}-${i}`, n = Math.max(4, Math.ceil((next - phi) / 0.2));
+        const point = (u, s, h, o) => { const [R, z] = meridian(s, h), d = Math.asin(o / R), a = phi + d + (next - phi - 2 * d) * u; return [R * Math.cos(a), R * Math.sin(a), z]; };
+        grids[w] = Array.from({ length: n + 1 }, (_, k) => k / n);
+        const sides = [-1, 1].map((sg, k) => [
+          ...strips.map(q0 => ({ strip: q0, n: add(w, q0.v, "Ring, Rundung", (u, v) => { const drop = q0.at(v); return point(u, q.rim[k](drop), Hs - drop, oL(drop)); }) })).filter(x => !stripsL.includes(x.strip)).map(x => x.n),
+          add(w, "tief", "Ring, Seite", (u, v) => { const h = Hs - big + (low - Hs + big) * v; return point(u, q.at(sg * t / 2, h), h, t / 2); }),
+        ]);
+        if (!fullR) add(w, "quer", "Ring, Oberseite", (u, v) => point(u, s0 + (s1 - s0) * v, Hs, yL));
+        const [b0, b1] = [-1, 1].map(sg => q.at(sg * t / 2, low));
+        add(w, "boden", "Ring, Unterseite", (u, v) => point(u, b0 + (b1 - b0) * v, low, t / 2));
+        // Kanten in den Seitenebenen der Längsrippen: [Rippe, Seite, Ringseite] → Kanten
+        q.arms.push({ l, sg: 1, edges: sides.map(list => list.map(k => [k, "u", 0])) }, { l: to.l, sg: -1, edges: sides.map(list => list.map(k => [k, "u", 1])) });
+      });
+    }
+    /** Längsrippe: Abschnitte von Ende zu Ende; an einem Ring enden die Rundungen an der Stoßkante. from, to: Stelle im Querschnitt → Parameter, at(Parameter) → [s, h]. */
+    function longFaces(l) {
+      const c = Math.cos(l.phi), sn = Math.sin(l.phi), local = (s, h, o) => { const [R, z] = meridian(s, h); return [Math.sqrt(R * R - o * o), z]; };
+      const point = (s, h, o) => { const [x, z] = local(s, h, o); return [x * c - o * sn, x * sn + o * c, z]; };
+      // so weit reichen die Flächen über ein Ende hinaus: am Mundflansch bis hinter dessen Ebene (die Wandnormale zeigt zum Throat, oben liegt das Ende weiter vorn)
+      const past = sg => {
+        let x = 2 * BEYOND;
+        if (sg < 0 && l.atEnd && mf) for (const top = y => { const f = frame(l.s1 + y); return f.P[1] + (Hs + RAISE) * f.N[1]; }; top(x) < zEnd + 1; x += BEYOND) if (x > 100 * BEYOND) throw new Error("Mantelrippen: Oberkante erreicht den Mundflansch nicht");
+        return x;
+      };
+      const fix = s => () => s, { breaks } = outer;
+      /** Ein freies Ende liegt in der Ebene senkrecht zur Wand: Parameter, an dem at(p), um drop abgesenkt, im Abstand o von der Rippenmitte auf sie trifft. */
+      const onPlane = (sE, at, p0, p1) => {
+        const f = outer.at(sE), off = (p, o, drop) => { const [s, h] = at(p), [x, z] = local(s, h - drop, o); return (x - f.P[0]) * f.T[0] + (z - f.P[1]) * f.T[1]; };
+        return cached((drop, y = oL(drop)) => { const o = Math.abs(y); let lo = p0, hi = p1; const up = off(hi, o, drop) > off(lo, o, drop); for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (off(m, o, drop) < 0 === up) lo = m; else hi = m; } return (lo + hi) / 2; });
+      };
+      /** Abschnitte { from, to, at } eines Endes mit Rampe, von außen zur vollen Höhe; x wächst nach innen. free: in der Ebene des freien Endes. */
+      const side = (sg, sE, L, free) => {
+        const F = rampLaw(L), at = x => [sE + sg * (F.lin ? x : L * (1 - Math.cos(x))), F.h(x)[0]], out = [];
+        // unter der Wand läuft der Bogen selbst weiter, ohne Stoß in Höhe der Wand: auf einer Kante genau in der Wandfläche scheitert das Vereinen
+        let from = 0, first = null;
+        if (F.step && free) { const p = onPlane(sE, at, 0, Math.PI / 4); first = p; }
+        else if (F.step) {
+          const a = -past(sg), cuts = [a, ...breaks.map(s => sg * (s - sE)).filter(x => x > a + 1e-6 && x < -1e-6).sort((x, y) => x - y), 0];
+          cuts.slice(1).forEach((b, i) => out.push({ from: fix(cuts[i]), to: fix(b), at: x => [sE + sg * x, F.h0] }));
+        } else if (F.lin) from = -(e + 1) * L / Hs;
+        else {
+          from = Math.asin(Math.max(-0.9, (-e - 1 - F.h0) / F.amp));
+          const [d, h] = [L * (1 - Math.cos(from)), F.h(from)[0]];
+          if (h > -e - 0.9) out.push({ from: fix(-e - 1), to: fix(h), at: x => [sE + sg * d, x] });
+        }
+        const stops = [from, ...breaks.map(s => sg * (s - sE)).filter(y => y > 0 && y < L).map(F.of).filter(x => x > (first ? Math.max(first(0, 0), first(rL)) : from) + 1e-6 && x < F.end - 1e-6).sort((x, y) => x - y), F.end];
+        return [...out, ...stops.slice(1).map((b, i) => ({ from: i === 0 && first ? first : fix(stops[i]), to: fix(b), at }))];
+      };
+      const freeEnd = [!l.atStart && hasStep(ramp.shape, l.la, Hs), !l.atEnd && hasStep(ramp.shape, l.lb, Hs)], level = s => [s, Hs];
+      const plain = (sg, sE, free) => { if (!free) return fix(sE - sg * past(sg)); const p = onPlane(sE, level, sE - t, sE + t); return p; };
+      // volle Höhe: von Stoß zu Stoß der Wandkurve bzw. Ring zu Ring (ein Stoß innerhalb eines Rings bleibt ungeteilt)
+      const on = rs.filter(q => crossing(l, q)).sort((a, b) => a.s - b.s), A = l.la > 0 ? fix(l.a) : plain(1, l.s0, freeEnd[0]), B = l.lb > 0 ? fix(l.b) : plain(-1, l.s1, freeEnd[1]), at0 = f => f(rL);   // (Rand der ebenen Seite)
+      // ein ebenes freies Ende liegt quer nicht überall an derselben Stelle der Wand (x = √(r² − o²)): ganz dahinter bzw. davor
+      const beyond = (f, s) => s > Math.max(f(0, 0), at0(f)) + 1e-6, before = (f, s) => s < Math.min(f(0, 0), at0(f)) - 1e-6;
+      const inRing = s => on.some(q => s > at0(q.rim[0]) - 1e-6 && s < at0(q.rim[1]) + 1e-6);
+      const stops = [A, ...[...breaks.filter(s => beyond(A, s) && before(B, s) && !inRing(s)).map(fix), ...on.flatMap(q => q.rim)].sort((f, g) => at0(f) - at0(g)), B];
+      const level3 = stops.slice(1).map((to, i) => ({ from: stops[i], to, at: level, ring: on.some(q => q.rim[1] === to) }));
+      const pieces = [...l.la > 0 ? side(1, l.s0, l.la, freeEnd[0]) : [], ...level3, ...l.lb > 0 ? side(-1, l.s1, l.lb, freeEnd[1]).map(({ from, to, at }) => ({ from: to, to: from, at })).reverse() : []];
+      const id = ls.indexOf(l), edges = { 1: [], "-1": [] };   // Ränder der beiden ebenen Seiten, [Lage, Kante]
+      const spot = ({ from, to, at }, u, drop, o) => { const a = from(drop, o), [s, h] = at(a + (to(drop, o) - a) * u); return [s, h - drop]; };
+      /** Flächen eines Abschnitts über den ganzen Querschnitt, P(u, drop, o); liefert die Kanten an den ebenen Seiten: Seite → Kante. */
+      const caps = [[], []], across = (w, ends, name, P, top = true) => {
+        const rims = {};
+        for (const sg of [1, -1]) stripsL.forEach((q, i) => {
+          const n = add(w, q.v, name, (u, v) => { const drop = q.at(v); return P(u, drop, sg * oL(drop)); });
+          if (i === 0) rims[sg] = [n, "v", 0];
+          for (const k of ends) caps[k].push([n, "u", k]);
+        });
+        if (top) {
+          const n = add(w, "flach", name, (u, v) => P(u, 0, yL * (1 - 2 * v)));
+          if (!stripsL.length) { rims[1] = [n, "v", 0]; rims[-1] = [n, "v", 1]; }
+          for (const k of ends) caps[k].push([n, "u", k]);
+        }
+        return rims;
+      };
+      pieces.forEach((p, i) => {
+        if (p.ring) { if (!fullL && !fullR) add("quer", "flach", "Kreuzung, Oberseite", (u, v) => { const o = yL * (1 - 2 * v); return point(...spot(p, u, 0), o); }); return; }
+        const w = `lang${id}-${i}`, rims = (grids[w] = GRID, across(w, [[0, 0], [pieces.length - 1, 1]].filter(([k]) => k === i).map(x => x[1]), `Längsrippe, Oberseite ${i}`, (u, drop, o) => point(...spot(p, u, drop, o), o), !fullL));
+        for (const sg of [1, -1]) edges[sg].push([spot(p, 0.5, rL)[0], rims[sg]]);
+      });
+      // Unterseite: derselbe Querschnitt wie oben, nach unten versetzt (eben wäre die Fläche am Rand der Rundung entartet)
+      const foot = [0, 1].map(k => { const sE = k ? l.s1 : l.s0; return freeEnd[k] ? onPlane(sE, s => [s, deep], sE - t, sE + t) : fix(spot(pieces.at(k ? -1 : 0), k, 0)[0]); });
+      const bays = on.map(q => [-1, 1].map(sg => q.at(sg * t / 2, low))), cuts = breaks.filter(s => beyond(foot[0], s) && before(foot[1], s) && !bays.some(([a, b]) => s > a - 1e-6 && s < b + 1e-6));
+      const under = [foot[0], ...[...bays.flat(), ...cuts].sort((a, b) => a - b).map(fix), foot[1]];
+      under.slice(1).forEach((to, i) => {
+        const from = under[i], ring = bays.some(([a]) => a === at0(from)), w = ring ? "boden" : `unten${id}-${i}`;
+        if (!ring) grids[w] = GRID;
+        const rims = across(w, [[0, 0], [under.length - 2, 1]].filter(([k]) => k === i).map(x => x[1]), `Längsrippe, Unterseite ${i}`, (u, drop, o) => { const a = from(drop, o); return point(a + (to(drop, o) - a) * u, deep - drop, o); }, !fullL);
+        if (!ring) for (const sg of [1, -1]) edges[sg].push([(at0(from) + at0(to)) / 2, rims[sg]]);
+      });
+      // Enden: eben in der Ebene des freien Endes, sonst (in der Wand bzw. jenseits des Bands) die gedrehte Wandnormale
+      const posts = { 1: [], "-1": [] };
+      [0, 1].forEach(k => {
+        const upper = drop => spot(pieces.at(k ? -1 : 0), k, drop);
+        if (freeEnd[k]) {
+          const lines = [1, -1].map(sg => ({ line: [point(...upper(rL), sg * t / 2), point(foot[k](rL), low, sg * t / 2)] }));
+          flats.push([...caps[k], ...lines]);
+          posts[1].push(lines[0]); posts[-1].push(lines[1]);
+          return;
+        }
+        const column = (drop, o, v) => { const [s, h] = upper(drop); return point(s, h + (deep - drop - h) * v, o); };
+        for (const sg of [1, -1]) stripsL.forEach((q, i) => {
+          const n = add(q.v, "tief", "Längsrippe, Ende", (u, v) => { const drop = q.at(u); return column(drop, sg * oL(drop), v); });
+          if (i === 0) posts[sg].push([n, "u", 0]);
+        });
+        if (!fullL) {
+          const n = add("flach", "tief", "Längsrippe, Ende", (u, v) => column(0, yL * (1 - 2 * u), v));
+          if (!stripsL.length) { posts[1].push([n, "u", 0]); posts[-1].push([n, "u", 1]); }
+        }
+      });
+      // ebene Seiten: je ein Stück zwischen Ende und Ring bzw. Ring und Ring
+      for (const sg of [1, -1]) {
+        const bounds = on.map(q => ({ s: q.s, edges: q.arms.find(a => a.l === l && a.sg === sg).edges }));
+        for (let i = 0; i <= bounds.length; i++) {
+          const lo = bounds[i - 1]?.s ?? -Infinity, hi = bounds[i]?.s ?? Infinity;
+          flats.push([...edges[sg].filter(([s]) => s > lo && s < hi).map(x => x[1]), ...i === 0 ? [posts[sg][0]] : bounds[i - 1].edges[1], ...i === bounds.length ? [posts[sg][1]] : bounds[i].edges[0]]);
+        }
+      }
+    }
+  };
+
   /** Ende des Streifens, wo die Wand endet: Ebene von Throat oder Flansch, am Mund die Wandnormale durch die Außenkante (gemeinsames Abschneiden: dahinter). */
   const sMouth = outer.sOf(zEnd) + (m.cutMouth ? BEYOND : 0), wallEnd = (c, sg) => sg > 0 ? c.onPlane(zStart) : mf ? c.onPlane(zEnd) : c.onNormal(outer.at(sMouth));
   /**
    * Ein Ende des Umrisses im Meridian, sg +1 am Anfang, −1 am Ende der Rippe: Stellen auf der Oberkante (top) und Unterkante (low) des Streifens und die Kanten
    * dazwischen. Mit Rampe der Länge L ab sE beginnt die Oberkante auf der Wand (bzw. Stufe); held: dort endet die Wand.
    */
-  const ending = (sg, sE, L, held) => {
+  const ending = (sg, sE, L, held, topC = topAt) => {
     if (!(L > 0)) { const top = wallEnd(topC, sg), low = wallEnd(lowC, sg); return { top, low, edges: [generatrix(kit, top.P, low.P)] }; }
-    const { shape } = ramp, depth = e / 4, top = topC.onNormal(outer.at(sE + sg * L)), A = top.P;
+    const top = topAt.onNormal(outer.at(sE + sg * L)), A = top.P;
     // Parameter w: linear die Strecke, sonst der Winkel θ des Bogens; vor dem Fuß läuft die Kante in die Wand hinein (der Fuß ist ihr Schnitt mit der Wand)
-    const lin = shape === "linear", h0 = shape === "round" ? Hs - L : 0, step = hasStep(shape, L, Hs), amp = shape === "round" ? L : Hs;
-    const F = lin ? { d: x => [x, 1], h: x => [Hs * x / L, Hs / L], of: y => y, end: L } : {
-      d: x => x > 0 ? [L * (1 - Math.cos(x)), L * Math.sin(x)] : [0, 0], h: x => [h0 + amp * Math.sin(x), amp * Math.cos(x)], of: y => Math.acos(Math.max(-1, 1 - y / L)), end: Math.PI / 2 };
-    const foot = lin ? 0 : Math.asin(Math.max(0, -h0) / amp), dive = lin ? -depth * L / Hs : Math.asin(Math.max(-1, (-depth - h0) / amp));
+    const F = rampLaw(L), { step, foot, dive } = F;
     const from = step ? 0 : held && !(foot > 0) ? 0 : dive;
     const point = x => { const f = outer.at(sE + sg * F.d(x)[0]), h = F.h(x)[0]; return [f.P[0] + h * f.N[0], f.P[1] + h * f.N[1]]; };
     const slope = x => { const [y, dy] = F.d(x), [h, dh] = F.h(x), f = outer.at(sE + sg * y), g = sg * dy * (1 + h * f.k); if (!(1 + h * f.k > 0)) throw new Error("Mantelrippen: Oberkante einer Rampe faltet sich (Wandkrümmung enger als die Rippe hoch ist)"); return [g * f.T[0] + dh * f.N[0], g * f.T[1] + dh * f.N[1]]; };
@@ -314,29 +516,59 @@ function build(kit, tmp, d, body, m, air, opts) {
   // Nähte der Drehkörper in die breiteste Lücke zwischen den Längsrippen
   const phis = longs.map(l => ((l.phi % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).sort((x, y) => x - y);
   const seam = phis.map((p, i) => [p, (phis[i + 1] ?? phis[0] + 2 * Math.PI) - p]).reduce((x, y) => y[1] > x[1] ? y : x, [0, 0]), spun = face => turned(revolve(face), seam[0] + seam[1] / 2);
-  /** Umriss einer Längsrippe (ohne Rampen: das ganze Band) als Drehkörper. */
-  const outline = l => {
-    const p = ending(1, l.s0, l.la, l.atStart), q = ending(-1, l.s1, l.lb, l.atEnd);
+  /** Umriss einer Längsrippe (ohne Rampen: das ganze Band) als Drehkörper; topC: seine Oberkante. */
+  const outline = (l, topC = topAt) => {
+    const p = ending(1, l.s0, l.la, l.atStart, topC), q = ending(-1, l.s1, l.lb, l.atEnd, topC);
     return spun(faceOfAny([...p.edges, ...topC.slice(p.top, q.top), ...q.edges, ...lowC.slice(p.low, q.low)]));
   };
-  const flat = longs.filter(l => !(l.la > 0 || l.lb > 0)), tools = flat.flatMap(l => solids(l.plate)), turnedOnce = new Map();
-  log.long = longs.length;
-  for (const r of rings) if (r.mode === "wave") { log.waveRings++; tools.push(spun(faceOfAny(generatrices(kit, [[-t / 2, -e - 1], [t / 2, -e - 1], [t / 2, Hs + BEYOND], [-t / 2, Hs + BEYOND], [-t / 2, -e - 1]].map(([a, v]) => line(r.f, a, v)))))); }
+  // Mit gerundetem Kopf (an Längsrippe oder Ring) kommen Längsrippen und die Ringe, die sie in voller Höhe kreuzen, als ein Netz; ein Ring, der eine Rampe trifft, für sich
+  const waves = rings.filter(r => r.mode === "wave"), apart = (l, r) => r.s + t < l.s0 || r.s - t > l.s1;
+  const inFull = (l, r) => (l.atStart && !(l.la > 0) || r.s - t > l.a) && (l.atEnd && !(l.lb > 0) || r.s + t < l.b);
+  const netRings = rL > 0 || rR > 0 ? waves.filter(r => longs.some(l => !apart(l, r)) && longs.every(l => apart(l, r) || inFull(l, r)) && waves.every(o => o === r || Math.abs(o.s - r.s) > 2 * t)) : [];
+  let nets = longs.map(l => ({ ls: [l], rs: [] }));
+  for (const q of netRings) {
+    const mine = nets.filter(n => n.ls.some(l => !apart(l, q)));
+    nets = [...nets.filter(n => !mine.includes(n)), { ls: mine.flatMap(n => n.ls), rs: [...mine.flatMap(n => n.rs), q] }];
+  }
+  nets = nets.filter(n => rL > 0 || n.rs.length);
+  const sharp = longs.filter(l => !nets.some(n => n.ls.includes(l))), flat = sharp.filter(l => !(l.la > 0 || l.lb > 0)), tools = flat.flatMap(l => solids(l.plate)), turnedOnce = new Map(), roundRings = [];
+  log.long = longs.length; log.waveRings = waves.length;
+  for (const r of waves) if (!netRings.includes(r)) {
+    if (rR > 0) roundRings.push(r); else tools.push(spun(faceOfAny(generatrices(kit, [[-t / 2, -e - 1], [t / 2, -e - 1], [t / 2, Hs + BEYOND], [-t / 2, Hs + BEYOND], [-t / 2, -e - 1]].map(([a, v]) => line(r.f, a, v))))));
+  }
   let onWall = [];
   if (tools.length) { const band = outline({ la: 0, lb: 0 }); onWall = fuseConnected(tools, false).flatMap(x => solids(common(band, x))); }
-  for (const l of longs) if (!flat.includes(l)) {
+  /** Fläche im Meridian zwischen der Unterkante des Streifens und dem Radius x (0: bis zur Achse). */
+  const beyondLow = x => { const { start, end } = lowInfo.outer; return faceOfAny([...lowC.edges, ...generatrices(kit, [end, [x, end[1]], [x, start[1]], start])]); };
+  /** Ring auf der Wellenfront als eigener Körper: seine Oberkante (bis top über der Wand) gibt rim, von Seite zu Seite. */
+  const ringBody = (r, rim) => {
+    const deep = [1, -1].map(sg => line(r.f, sg * t / 2, -e - 1)), end = x => { const c = tmp(new oc.BRepAdaptor_Curve(x)); return [c.FirstParameter(), c.LastParameter()].map(u => { const p = tmp(c.Value(u)); return [p.X(), p.Z()]; }); };
+    const face = faceOfAny([...rim, ...generatrices(kit, [end(rim.at(-1))[1], ...deep, end(rim[0])[0]])]);
+    return parts(common(face, beyondLow(far)), "TopAbs_FACE").flatMap(x => solids(spun(x)));
+  };
+  /** Oberkante mit Rundungen (wie roundNet). */
+  const roundRim = r => {
+    const grid = finegrid(t * (Math.PI / 2) ** 4), spot = (sg, x) => { const h = Hs - rR * (1 - Math.sin(x)), g = outer.at(ringS(r, sg * (t / 2 - rR + rR * Math.cos(x)), h)); return [g.P[0] + h * g.N[0], 0, g.P[1] + h * g.N[1]]; };
+    const S = createSurfaces(kit), [p, q] = [-1, 1].map(sg => topAt.onNormal(outer.at(ringS(r, sg * (t / 2 - rR), Hs)))), full = t / 2 - rR < 1e-9;
+    const bow = sg => { const pts = grid.map(v => spot(sg, v * Math.PI / 2)); if (!full) pts[pts.length - 1] = [(sg < 0 ? p : q).P[0], 0, (sg < 0 ? p : q).P[1]]; return new oc.BRepBuilderAPI_MakeEdge(S.interpAt(sg < 0 ? pts : pts.reverse(), sg < 0 ? grid : grid.map(v => 1 - v).reverse())).Edge(); };
+    return [bow(-1), ...full ? [] : topAt.slice(p, q), bow(1)];
+  };
+  for (const r of roundRings) onWall.push(...ringBody(r, roundRim(r)));
+  if (nets.length) { const band = outline({ la: 0, lb: 0 }, upC); for (const n of nets) onWall.push(...solids(common(roundNet(n), band))); }
+  for (const l of sharp) if (!flat.includes(l)) {
     const key = [l.s0, l.s1, l.la, l.lb].join();
     if (!turnedOnce.has(key)) turnedOnce.set(key, outline(l));
     onWall.push(...solids(common(turnedOnce.get(key), l.plate)));
   }
 
-  /** Fläche im Meridian zwischen der Unterkante des Streifens und dem Radius x (0: bis zur Achse). */
-  const beyondLow = x => { const { start, end } = lowInfo.outer; return faceOfAny([...lowC.edges, ...generatrices(kit, [end, [x, end[1]], [x, start[1]], start])]); };
   // ── ebene Ringe: Oberkante ein Zylinder in Rippenhöhe über der Wand an der Ringmitte
   let planes = [];
   for (const r of rings) if (r.mode === "plane") {
     log.planeRings++;
-    const sec = common(beyondLow(far), box(0, r.z - t / 2, r.f.P[0] + Hs, r.z + t / 2));
+    const R = r.f.P[0] + Hs, [z0, z1] = [r.z - t / 2, r.z + t / 2], c = rR * Math.SQRT1_2, y = t / 2 - rR;
+    const rounded = () => faceOfAny([...generatrices(kit, [[0, z1], [0, z0], [R - rR, z0]]), ...y < 1e-9 ? [kit.arcEdge([R - rR, z0], [R, r.z], [R - rR, z1])]
+      : [kit.arcEdge([R - rR, z0], [R - rR + c, z0 + rR - c], [R, z0 + rR]), kit.segment([R, z0 + rR], [R, z1 - rR]), kit.arcEdge([R, z1 - rR], [R - rR + c, z1 - rR + c], [R - rR, z1])], kit.segment([R - rR, z1], [0, z1])]);
+    const sec = common(beyondLow(far), rR > 0 ? rounded() : box(0, z0, R, z1));
     planes.push(...parts(sec, "TopAbs_FACE").flatMap(f => solids(spun(f))));
   }
 
