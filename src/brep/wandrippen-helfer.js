@@ -45,8 +45,9 @@ export const CASES = {
   "Rund: dicke Wand, Seitenlängsrippe": { ...ROUND, wandstaerke: 25, wallRibFlankLongOn: true },
   "Rund: Innenkante": { ...ROUND, wandstaerke: 26, openingAngle: 147 },
   "Rund: Innenkante, Seitenrippen": { ...ROUND, wandstaerke: 26, openingAngle: 147, wallRibFlankLongOn: true, wallRibFlankCrossOn: true },
-  // erste Querrippe bei z 40: bei 30 ragte der Ring vor die Throat-Ebene (entscheidungen.md 2026-12-31, offen), der Export nimmt dann das Netz
-  "Rund: Innenkante, verbunden": { ...ROUND, wallRibCrossFrom: 40, wandstaerke: 26, openingAngle: 147, wallRibFlankLongOn: true, wallRibConnectOn: true, wallRibLongOn: false },
+  // zweite Querrippe (bis 76) abseits der Linien von Außenwand und Deckel, vor der Ausrundung der Innenkante wie vor dem geraden Weg über der Wand: bei 100 endet ihr Fuß 0,2 mm vor deren Ende, zwischen
+  // beiden bleibt ein ebenso schmaler Streifen blanker Wand. Keine Eigenschaft der Rippen, er entsteht an jeder Rippe, die so steht (2027-01-01)
+  "Rund: Innenkante, verbunden": { ...ROUND, wallRibCrossTo: 76, wandstaerke: 26, openingAngle: 147, wallRibFlankLongOn: true, wallRibConnectOn: true, wallRibLongOn: false },
   "Rund: Innenkante, gekippt": { ...ROUND, wandstaerke: 26, openingAngle: 147, wallRibNormal: true },
   "senkrecht, Längs- und Querrippen, beide Seiten": {},
   "senkrecht, Teilung": { wallRibSplitOn: true },
@@ -71,7 +72,8 @@ export const CASES = {
   "Ring: Stoß auf der Knicklinie, 110°, Rippen 6 mm": { openingAngle: 110, wallRibThickness: 6, wallRibLongOn: true, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 24, wallRibCrossTo: 94 },
   // gekippt ist die durchgehende Rippe so hoch wie die Seitenlängsrippe: ihre Außenseiten lagen aufeinander (wandrippen-rundung.js, meetSections)
   "Ring: gekippt, Seitenlängsrippe, ab z 50": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 50, wallRibCrossTo: 120 },
-  "Ring: gekippt, Seitenlängsrippe, an deren Faltung": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 100 },
+  // bis 92: die Querrippe steht mitten auf der Faltung der Außenwand (bei 100 seit dem geraden Weg 0,3 mm dahinter, mit einem Streifen Wand dazwischen)
+  "Ring: gekippt, Seitenlängsrippe, an deren Faltung": { wallRibNormal: true, wallRibLongOn: false, wallRibCrossOn: true, wallRibConnectOn: true, wallRibFlankLongOn: true, wallRibCrossFrom: 30, wallRibCrossTo: 92 },
   // Längsrippen auf der Rundung: dort angeglichen, die Längsrippe endet an den gekrümmten Seiten der Querrippe (wandrippen-rundung.js, levelEnds)
   "Rund: gekippt verbunden, drei Seitenlängsrippen, Wand 20": { ...TILTED, wallRibFlankLongCount: 3, wandstaerke: 20 },
   "Rund: gekippt verbunden, drei Seitenlängsrippen, Wand 10": { ...TILTED, wallRibFlankLongCount: 3, wandstaerke: 10 },
@@ -187,10 +189,17 @@ export const CASES = {
 
 /** Werkstoff der Rippen über der Schale: Körper mit minus ohne Rippen gegen das unabhängig gebaute Netz der App (wall-ribs.js). */
 async function ribVolumeError(p, built) {
-  const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, ...RIBS, ...p }, d = exportDesign(q, engine(q).values), kit = createKit(await initOC());
-  const net = buildShell(d.s, d.rt, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet), d.fillet, d.wall, d.flange, d.edgeR, d.morph, undefined, d.vanes, d.wallRibs);
-  return (built.r.volume - kit.volumeOf(kit.readStep(built.parts.plain))) / net.wallRibs.volume - 1;
+  const kit = createKit(await initOC()), net = q => {
+    const d = exportDesign(q, engine(q).values);
+    return buildShell(d.s, d.rt, makeProfile(d.s, d.rt, d.hMouth, d.curve, d.hypexT, d.fillet), d.fillet, d.wall, d.flange, d.edgeR, d.morph, undefined, d.vanes, d.wallRibs).wallRibs.volume;
+  };
+  const q = { ...DESIGN_DEFAULTS, showRaumecke: false, showWandstaerke: true, ...RIBS, ...p }, all = net(q), only = { ...p, wallRibLongOn: false, wallRibFlankLongOn: false }, rings = design(only);
+  // Über die Seiten verbundene Querrippen zählt das Netz zu niedrig (ringVolume): ihren Anteil aus der Formel nehmen
+  const want = all + (formulaRings(rings.wallRibs) ? ringVolume(rings) - net({ ...q, ...only }) : 0);
+  return (built.r.volume - kit.volumeOf(kit.readStep(built.parts.plain))) / want - 1;
 }
+/** Sind alle Rippen über die Seiten verbundene, senkrechte Querrippen ohne Längsrippen, gilt ringVolume. */
+const formulaRings = w => !!w && w.ribs.length > 0 && w.ribs.every(r => r.ring && !r.sharp) && !w.flank?.long && !w.normal;
 
 /**
  * Werkstoff der über die Seiten verbundenen Rippen aus der Formel, wenn nichts sie kreuzt: Enden (Fußfläche × Höhe, mit der Drehung der
@@ -267,6 +276,9 @@ export function itCases(names) {
       done = built;
       const f = await check(built, d, true);
       expect(built.log.schaleGenaeht).toBeDefined();   // Radialhorn scharf: die genähte Schale (export.js, sewnShellCovered)
+      // kein eingeschlossener Hohlraum (kern.js, fillCavities); hier lehnt sich die Querrippe an den Flansch und schlösse je Seite 51 mm³ ein
+      expect(built.step).not.toContain("BREP_WITH_VOIDS");
+      if (name === "Ring: Throat-Flansch mit Stützrippen, ab z 30") expect(built.log.wandrippen.hohlraumGefuellt).toBeGreaterThan(50);
       // gemeinsame Oberseiten an Kreuzungen (oberseiten.js): ungeteilt bleibt nur, was über einer Faltung liegt oder über mehrere Längsrippen reicht
       for (const why of [...(built.log.wandrippen?.oberseiten?.getrennt ?? []), ...(built.log.wandrippen?.seitenrippen?.oberseitenGetrennt ?? [])]) expect(why).toMatch(/Faltung unter|über mehrere/);
       expect(f.over, f.r?.wandrippeSeitenOrt ? `größte Seitenabweichung: ${f.r.wandrippeSeitenOrt}` : undefined).toEqual([]);
@@ -287,7 +299,7 @@ export function itCases(names) {
       // allein 1,23 % (aus der Formel gerechnet, 2026-12-24; ohne Absenkung 0,17 % neben dem Netz)
       const flush = d.wallRibs.ramps?.cross?.flush || d.wallRibs.flank?.ramps?.cross?.flush;
       // Regressionsgrenze: gemessen höchstens 0,7 % (das Netz zählt Kreuzungen über ein Raster); mit Flansch und gekippt zählt es anders
-      const alone = d.wallRibs.ribs.length > 0 && d.wallRibs.ribs.every(r => r.ring && !r.sharp) && !d.wallRibs.flank.long && !d.wallRibs.normal;
+      const alone = formulaRings(d.wallRibs);
       if (alone) {   // Regressionsgrenze: gemessen 0,001 %
         const plain = createKit(await initOC()), want = ringVolume(d);
         expect(Math.abs((built.r.volume - plain.volumeOf(plain.readStep(built.parts.plain))) / want - 1)).toBeLessThan(5e-4);

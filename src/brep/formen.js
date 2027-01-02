@@ -2,7 +2,7 @@
  * Formeln der Wandkurven für den STEP-Export aus den Formeln („Formel statt Netz“, Review 2026-12) – reine Rechnung ohne OpenCascade.
  * Eine Kurvenformel ist { P(u), D(u), D2(u) } mit u ∈ [0, 1] in Laufrichtung, P = [x, z] (x: Abstand von der Achse bzw. Breite, z: Hornachse).
  */
-import { xN, zN, hasClothoid, SOLVE_TOL } from "../horn-math.js";
+import { xN, zN, hasClothoid } from "../horn-math.js";
 import { rimEnd, rimDelta } from "../rim.js";
 
 /** Genauigkeitsziel (Nutzer 2026-12-11): größte Abweichung jeder angenäherten Kurve gegen ihre Formel, in mm. */
@@ -50,18 +50,15 @@ export function transitionForm(c) {
 }
 
 /**
- * Gekrümmte Stücke der Innenwand ab dem Throat [rt, 0] mit ihrer Länge: Traktrix, dann der Übergangsbogen. Passt der Übergangsbogen gerade so,
- * beginnt er am Throat, und von der Traktrix bleibt nur der Rest der Suche (SOLVE_TOL; Lₜ 60, Klothoide 150: 5·10⁻⁷ mm). Als eigenes Stück gäbe
- * das eine Fläche ohne Breite (drei Flächen an einer Kante, 2026-12-23): dann entfällt es, und der Bogen beginnt genau am Throat (Anfang
- * gerade auf den Throat gezogen, das Ende bleibt).
+ * Gekrümmte Stücke der Innenwand ab dem Throat [rt, 0] mit ihrer Länge: Traktrix, dann der Übergangsbogen. Beginnt der Übergangsbogen
+ * am Throat (kürzeste Traktrix-Länge, s.atThroat aus solveHorn), gibt es keine Traktrix. Das sagt der Löser: eine Schwelle auf ihre Restlänge
+ * ließ beim Kreisbogen ein 1,5·10⁻⁶ mm langes Stück stehen, der Körper hatte 16 Netzfehler (2027-01-01).
  */
-export function entrancePieces(s, rt) {
-  const lenOf = t => s.r0 * Math.log(Math.cosh(s.tTh) / Math.cosh(t)), trak = lenOf(s.tEnd), empty = hasClothoid(s) && trak < SOLVE_TOL;
-  const pieces = empty ? [] : [{ name: "traktrix", ...traktrixForm(s), length: trak, lengthTo: u => lenOf(s.tTh + (s.tEnd - s.tTh) * u) }];
+export function entrancePieces(s) {
+  const lenOf = t => s.r0 * Math.log(Math.cosh(s.tTh) / Math.cosh(t)), pieces = s.atThroat ? [] : [{ name: "traktrix", ...traktrixForm(s), length: lenOf(s.tEnd), lengthTo: u => lenOf(s.tTh + (s.tEnd - s.tTh) * u) }];
   if (hasClothoid(s)) {
-    const c = s.clothoid, f = transitionForm(c), dx = empty ? rt - c.start[0] : 0, dz = empty ? -c.start[1] : 0;
-    pieces.push({ name: "übergang", ...f, length: c.length, lengthTo: u => c.length * u,
-      ...(empty && { P: u => { const [x, z] = f.P(u); return [x + (1 - u) * dx, z + (1 - u) * dz]; }, D: u => { const [x, z] = f.D(u); return [x - dx, z - dz]; } }) });
+    const c = s.clothoid;
+    pieces.push({ name: "übergang", ...transitionForm(c), length: c.length, lengthTo: u => c.length * u });
   }
   return pieces;
 }

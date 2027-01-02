@@ -1,6 +1,7 @@
 /**
  * Testvorbereitung der Stufe "occ": mit RH_FORTSCHRITT=<Datei> hängt jede Etappe (brep/fortschritt.js) eine Zeile an die Datei an –
- * { t, test, text, rss } als JSON, test = Datei > Testname. Ohne die Variable ohne Wirkung.
+ * { t, test, text, rss, pid, limit } als JSON, test = Datei > Testname, limit = Zeitgrenze des Tests [ms] (damit beendet
+ * ein Wächter außerhalb von Vitest hängende Tests). Ohne die Variable ohne Wirkung.
  * Außerdem: Fehler eines Tests sofort ausgeben, nicht erst am Ende des Laufs.
  */
 import { appendFileSync } from "node:fs";
@@ -12,11 +13,12 @@ beforeEach(({ onTestFailed }) => onTestFailed(({ task }) => {
 
 const file = process.env.RH_FORTSCHRITT;
 if (file) {
+  let limit = null;
   globalThis.__radialhornFortschritt = text => {
     const s = expect.getState(), test = `${(s.testPath ?? "").split(/[\\/]/).pop()} > ${s.currentTestName ?? "?"}`;
-    appendFileSync(file, JSON.stringify({ t: Date.now(), test, text, rss: Math.round(process.memoryUsage().rss / 1e6) }) + "\n");
+    appendFileSync(file, JSON.stringify({ t: Date.now(), test, text, rss: Math.round(process.memoryUsage().rss / 1e6), pid: process.pid, limit }) + "\n");
   };
   // Beginn und Ende: wer eine Weile nichts meldet, hängt oder ist fertig
-  beforeEach(() => globalThis.__radialhornFortschritt("Beginn"));
+  beforeEach(({ task }) => { limit = task.timeout; globalThis.__radialhornFortschritt("Beginn"); });
   afterEach(() => globalThis.__radialhornFortschritt("Ende"));
 }

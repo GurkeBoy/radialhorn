@@ -13,7 +13,7 @@ import { buildRadial } from "./radial.js";
 import { buildRadialEdges, kehleOf, edgePlan } from "./kanten.js";
 import { buildRadialMorph, morphPlan, buildRadialSewnShell, shellPlan } from "./morph.js";
 import { rimDelta } from "../rim.js";
-import { hasRounding, hasClothoid } from "../horn-math.js";
+import { hasRounding } from "../horn-math.js";
 import { withThroatFlange } from "./flansch.js";
 import { ribPlan, withFlangeRibs } from "./stuetzrippen.js";
 import { checkParts, formCheck } from "./pruefung.js";
@@ -21,6 +21,7 @@ import { createSurfaces } from "./flaeche.js";
 import { buildHull, buildHullAir } from "./huelle.js";
 import { ovalSection, boxSection } from "./quer.js";
 import { wallRibsCovered, withWallRibs } from "./wandrippen.js";
+import { mantleRibsCovered, mouthOpen, withMantleRibs } from "./mantelrippen.js";
 import { deckStart, joinEnd } from "./schalennaht.js";
 import { ringsOnRounding } from "./wandrippen-rundung.js";
 import { meshDefects } from "../mesh-check.js";
@@ -31,15 +32,15 @@ import { meshVolume } from "../volume.js";
 /**
  * Was am Entwurf nicht aus den Formeln gebaut wird (Schlüssel export.brepWhy.*); leer: der Entwurf wird aus den Formeln gebaut. Bauformen:
  * rund, oval, rechteckig, Radialhorn (nicht Radial-Ellipse), mit Throat-Flansch und seinen Stützrippen, beim Radialhorn mit Lamellen und
- * Wandrippen auf Deckel/Boden (wallRibsCovered), mit rundem Throat (morphCovered). Die Netze (bodies.js) nehmen außerdem
- * Stützrippen mit gerundeten Kanten, die übrigen Wandrippen und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
+ * Wandrippen (wallRibsCovered), mit rundem Throat (morphCovered), rund mit Mantelrippen (mantleRibsCovered). Die Netze (bodies.js) nehmen außerdem
+ * Stützrippen mit gerundeten Kanten, die übrigen Wand- und Mantelrippen, beim Radialhorn auch gerundete Mundecken und gerundete
  * Kanten in den Fällen, die edgesCovered nicht abdeckt – die fehlen hier noch.
  */
 export function brepUncovered(d) {
   const why = [];
   if (!d.s || d.s.ellipse) why.push("form");
   if (d.flange?.ribs?.edges) why.push("flangeRibs");   // Stützrippen mit gerundeten Kanten (Kopf, Kehlen) nur über das Netz
-  if (d.wallRibs && !wallRibsCovered(d)) why.push("ribs");   // wandrippen.js: Deckel/Boden scharfkantig, ohne Rampen, ohne gerundete Kanten
+  if (d.wallRibs && !(d.wallRibs.mantle ? mantleRibsCovered(d) : wallRibsCovered(d))) why.push("ribs");   // wandrippen.js / mantelrippen.js
   if (d.edgeR > 0 && !edgesCovered(d)) why.push("edges");
   // morph trägt den Übergang rund → eckig am Throat und die gerundeten Mundecken (horn-math.js: throatMorph, mouthRounding)
   if (hasRounding(d.morph) && !morphCovered(d)) why.push("morph");   // throatMorph: r = rt; nur Mundecken: r = 0
@@ -70,14 +71,14 @@ function sewnShellCovered(d) {
 }
 
 /**
- * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn, ohne Übergangsbogen
- * (Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
+ * Gerundete Längskanten aus den Formeln (kanten.js): Radialhorn mit Rechteckquerschnitt und Wand, senkrechte Stirn (auch mit Übergangsbogen
+ * Klothoide/Kreisbogen zwischen Traktrix und Gerade), Kehle am Aufweitungsbeginn ausrundbar (edge-limit.js). Was kanten.js darüber hinaus
  * nicht baut (z. B. dicke Wände: Deckel hinter dem Fokus nicht flach), wirft dort; der Export nimmt dann das Netz.
  */
 function edgesCovered(d) {
   const s = d.s;
   if (s.round || s.oval || s.ellipse || !(d.wall > 0)) return false;
-  if (hasClothoid(s) || Math.abs(rimDelta(s.rim, s.alpha2) - s.alpha2) > 1e-12) return false;
+  if (Math.abs(rimDelta(s.rim, s.alpha2) - s.alpha2) > 1e-12) return false;
   try { kehleOf(d); return true; } catch { return false; }
 }
 
@@ -92,7 +93,7 @@ function edgesCovered(d) {
 export function buildBody(kit, d) {
   let b;
   step("Bau: Schale");
-  if (d.s.round) b = buildRound(kit, d);
+  if (d.s.round) b = buildRound(kit, d, !!d.wallRibs?.mantle && mouthOpen(d));
   else if (!d.s.oval) b = d.edgeR > 0 ? buildRadialEdges(kit, d) : hasRounding(d.morph) && !(d.wall > 0) ? buildRadialMorph(kit, d) : hasRounding(d.morph) || sewnShellCovered(d) ? buildRadialSewnShell(kit, d, { joinEnd: joinEnd(d), deckStart: deckStart(d) }) : buildRadial(kit, d);
   else {
     const F = createSurfaces(kit), sec = (d.s.box ? boxSection : ovalSection)(F, d);
@@ -115,13 +116,21 @@ export function buildBody(kit, d) {
     }
   }
   if (d.wallRibs) {
-    if (!b.deck) throw new Error("Wandrippen nur am Radialhorn mit Wand ohne gerundete Kanten");
-    b.plain ??= b.body;
-    const r = withWallRibs(kit, d, b.body, { ...b.deck, shell: shell0 }, b.air());
-    b.body = r.body;
-    b.ribParts = r.ribParts;
-    b.holes = r.holes;
-    b.log.wandrippen = r.log;
+    if (d.wallRibs.mantle) {
+      const { cutMouth } = b.meridian, r = withMantleRibs(kit, d, b.body, b.meridian, b.air());
+      if (cutMouth) for (const k of ["plain", "shell"]) if (b[k]) b[k] = cutMouth(b[k]);
+      b.plain ??= cutMouth ? cutMouth(b.body) : b.body;
+      b.body = r.body;
+      b.log.mantelrippen = r.log;
+    } else {
+      if (!b.deck) throw new Error("Wandrippen nur am Radialhorn mit Wand ohne gerundete Kanten");
+      b.plain ??= b.body;
+      const r = withWallRibs(kit, d, b.body, { ...b.deck, shell: shell0 }, b.air());
+      b.body = r.body;
+      b.ribParts = r.ribParts;
+      b.holes = r.holes;
+      b.log.wandrippen = r.log;
+    }
   }
   return b;
 }
@@ -145,7 +154,7 @@ export function buildStep(kit, d, fileName, b = buildBody(kit, d)) {
   const cad = kit.toCad(b.body), r = kit.report(cad);
   if (!r.valid || r.solids !== 1) throw new Error(`Körper ${r.valid ? "gültig" : "ungültig"}, ${r.solids} Körper`);
   const text = shape => shape && kit.stepText(kit.toCad(shape), "teil.step");
-  return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, faces: r.faces },
+  return { step: kit.stepText(cad, fileName), r: { valid: r.valid, solids: r.solids, volume: r.volume, volumeError: r.volumeError, stepRound: r.stepRound, rimSlack: r.rimSlack, faces: r.faces },
     parts: { plain: text(b.plain), shell: text(b.shell), ribParts: (b.ribParts ?? []).map(text), holes: b.holes }, ribs: b.ribs, log: b.log };
 }
 

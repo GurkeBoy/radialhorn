@@ -16,7 +16,7 @@
  * Zylinder (zylinder.js): Achse senkrecht oder entlang der Wandnormalen, Bohrung von oben; Bauhöhe: Rippen mit h ≤ cap geschnitten. Mit der Schale vereint,
  * die Luft danach abgezogen. Seitenrippen: seitenrippen.js (Längs- und Querrippen auf den Seitenwänden, rechts gebaut, links gespiegelt).
  * Nicht abgedeckt (wallRibsCovered): gerundete Längskanten und Ring über die Kante, Seitenrippen mit Verbinden, Zylindern, Rampen oder
- * Radien (flankRibsCovered), Mantelrippen, Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
+ * Radien (flankRibsCovered), Mantelrippen (eigenes Modul, mantelrippen.js), Rampen durch Zylinder und die übrigen Fälle in wandrippen-rampen.js, Kopf- und Kehlradien.
  * Koordinaten der App (x Breite, h Höhe, z Achse; OpenCascade X = x, Y = h, Z = z); Grundriss in der Ebene Y = 0 als (x, z).
  */
 import { hasRounding, flareStart } from "../horn-math.js";
@@ -29,9 +29,10 @@ import { createSurfaces, freeing } from "./flaeche.js";
 import { flankRibsCovered, flankGeometry, flankRibSolids } from "./seitenrippen.js";
 import { withDeckRamps } from "./wandrippen-rampen.js";
 import { joinTops } from "./oberseiten.js";
+import { sewRibs } from "./rippennetz.js";
 import { bossShapes, ribsAtBosses } from "./zylinder.js";
 import { capForm, cornerOf, onRule } from "./rippenseiten.js";
-import { roundEnds, roundSides } from "./wandrippen-rundung.js";
+import { roundEnds, roundSides, SPLIT_MIN } from "./wandrippen-rundung.js";
 import { step } from "./fortschritt.js";
 import { shellPlan, roundingTouched } from "./morph.js";
 
@@ -683,33 +684,49 @@ export function withWallRibs(kit, d0, body, deck, air) {
     if (b.r > 0) bores.push(cylinder(b, b.r, b.boreBottom, Math.max(b.top, H / b.A[1]) + 5));
   });
   const sides = w.side === "both" ? [1, -1] : w.side === "top" ? [1] : [-1];
-  if (ribs) for (const sg of sides) body = fuse(body, sg > 0 ? ribs : mirrorY(ribs));
+  let deckRibs = ribs ? sides.map(sg => sg > 0 ? ribs : mirrorY(ribs)) : [];
+  const rounded = w.flank ? roundSides(d, G, rounds) : null;
   // Seitenrippen: rechts gebaut, links an x = 0 gespiegelt; vor dem Abziehen der Luft (ihre Einbettung bleibt in der Wand)
-  let flankBores = [], flankParts = [], holes = [], tops = [], flank = null;
+  let flankBores = [], flankParts = [], holes = [], tops = [], flank = null, joints = [];
   if (w.flank) {
     step("Wandrippen: Seitenrippen");
-    const fr = flankRibSolids(kit, d, roundSides(d, G, rounds)), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
+    const fr = flankRibSolids(kit, d, rounded), mirrorX = shape => apply(shape, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0)))));
     // Erst das Netz einer Seite für sich: Körper, die sich gegenseitig durchdringen, dürfen nicht gemeinsam Werkzeuge sein (kern.js, fuseMany)
     // (leer, wenn Deckelrippen oder Ringe alle Seitenrippen mitbauen)
-    const nets = kit.fuseConnected(fr.solids).flatMap(n => [n, mirrorX(n)]);
+    let nets = kit.fuseConnected(fr.solids).flatMap(n => [n, mirrorX(n)]);
     // Ob alle Rippen und Zylinder ganz im fertigen Körper stecken, prüft keepCheck (pruefung.js) – an den einzelnen Körpern: das vereinte Netz
     // kann eine entartete Fläche in der Wand haben, die im Horn verschwindet, aber Vernetzen und STEP nicht übersteht (gemessen 2026-12-24)
     flankParts = fr.solids.flatMap(so => [so, mirrorX(so)]);
+    // Enden Längsrippen an den Seitenflächen der Querrippen, werden beide vernäht: dort liegen Kanten aufeinander
+    if (rounded.joined.some(x => x.cut)) {
+      step("Wandrippen: Längs- und Querrippen vernähen");
+      const r = sewRibs(kit, deckRibs, nets);
+      deckRibs = r.bodies; nets = r.rest; joints = r.corners.flat(); fr.log.vernaeht = r.corners.length;
+    }
+    for (const r of deckRibs) body = fuse(body, r);
+    deckRibs = [];
     body = kit.fuseMany(body, nets);
     log.seitenrippen = fr.log;
     flankBores = fr.bores;
     holes = fr.holes;
     tops = fr.tops; flank = fr.G;
   }
+  for (const r of deckRibs) body = fuse(body, r);
   body = cut(body, air);
   for (const sg of sides) for (const bo of bores) body = cut(body, sg > 0 ? bo : mirrorY(bo));
   for (const bo of flankBores) body = cut(cut(body, bo), apply(bo, trsf(tr => tr.SetMirror(new oc.gp_Ax2(new oc.gp_Pnt(0, 0, 0), new oc.gp_Dir(1, 0, 0))))));
+  // Eine gerade Querrippe am Throat-Flansch lehnt sich außen an ihn und schließt dahinter einen Hohlraum ein: gefüllt
+  const filled = kit.fillCavities(body);
+  if (filled.volume > 0) { body = filled.body; log.hohlraumGefuellt = filled.volume; }
   body = oneMouth(kit, S, oneThroat(kit, body), d.s);
   if (tops.length) {   // zuletzt, am fertigen Körper: jedes weitere Vereinen könnte die Fläche wieder teilen
     step("Wandrippen: Oberseiten an Kreuzungen");
     const r = joinTops(kit, S, body, flank, tops);
     body = r.body; log.oberseiten = r.log;
   }
+  // An den vernähten Stellen hat das Vereinen mit der Schale keine Ecke verschoben (kern.js, looseCorner)
+  const loose = kit.looseCorner(body, joints, w.thickness);
+  if (loose.tol > SPLIT_MIN / 2) throw new Error(`Wandrippen: Ecke beim Vereinen verschoben, Toleranz ${loose.tol.toFixed(3)} mm bei ${loose.at}`);
   log.speicher.ende = memMB();
   step("Wandrippen: fertig");
   return { body, ribParts: flankParts, holes, log };

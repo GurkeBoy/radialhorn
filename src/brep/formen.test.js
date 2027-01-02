@@ -16,7 +16,7 @@ describe("Stücke des Eingangs", () => {
     ["Klothoide 150 (ohne Traktrix)", { clothoidOn: true, clothoidLength: 150 }, ["übergang"]],
     ["Klothoide 300 (ohne Traktrix)", { clothoidOn: true, clothoidLength: 300 }, ["übergang"]],
   ])("%s", (_, p, names) => {
-    const { s, rt } = solve(p), pieces = entrancePieces(s, rt);
+    const { s, rt } = solve(p), pieces = entrancePieces(s);
     expect(pieces.map(x => x.name)).toEqual(names);
     expect(Math.hypot(pieces[0].P(0)[0] - rt, pieces[0].P(0)[1])).toBeLessThan(1e-12);
     for (let i = 1; i < pieces.length; i++) expect(Math.hypot(...pieces[i].P(0).map((x, k) => x - pieces[i - 1].P(1)[k]))).toBeLessThan(1e-9);

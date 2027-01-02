@@ -145,15 +145,20 @@ const turnPoint = (g, sg) => {
  *          (s.zApex; der STEP verlängert Rippen über den Rand)
  *   branch { fp, zA, zJ, zs, g, Q }: Ast der Teilung – t < 0 auf dem Stamm (z = zs + t), 0 … L Bogen (σ = t), danach gerade in Richtung des
  *          Strahls ab dem Bogenende Q; L = 0 (Teilung im Fokus auf dem Strahl): bei t = 0 ein Knick vom Stamm auf den Strahl
- *   arc    { R, zc }: Querrippe auf der Wellenfront, t = Winkel ψ: (R sin ψ, zc + R cos ψ)
+ *   arc    { R, zc, th? }: Querrippe auf der Wellenfront, t = Winkel ψ: (R sin ψ, zc + R cos ψ). Mit th (Winkel an der Innenwand; „Über die Seiten
+ *          verbinden“) hinter ±th gerade weiter: die Wellenfront trifft die Wand senkrecht, also auf der Wandnormalen, auf der die Seitenrippe steht
  *   line   { P0, d }: Abzweig, t = Weglänge
  */
 export function ribCurve(s, form) {
   const num = P => ({ P, D: t => { const h = 1e-3, a = P(t - h), b = P(t + h); return [(b[0] - a[0]) / (2 * h), (b[1] - a[1]) / (2 * h)]; },
     D2: t => { const h = 1e-2, a = P(t - h), m = P(t), b = P(t + h); return [(a[0] - 2 * m[0] + b[0]) / (h * h), (a[1] - 2 * m[1] + b[1]) / (h * h)]; } });
   if (form.type === "arc") {
-    const { R, zc } = form;
-    return { P: p => [R * Math.sin(p), zc + R * Math.cos(p)], D: p => [R * Math.cos(p), -R * Math.sin(p)], D2: p => [-R * Math.sin(p), -R * Math.cos(p)] };
+    const { R, zc, th = Infinity } = form, on = p => Math.min(th, Math.max(-th, p));   // on: Stelle auf dem Bogen, p − on(p) das gerade Stück dahinter
+    const D = p => [R * Math.cos(on(p)), -R * Math.sin(on(p))];
+    return {
+      P: p => { const q = on(p), d = D(p); return [R * Math.sin(q) + (p - q) * d[0], zc + R * Math.cos(q) + (p - q) * d[1]]; }, D,
+      D2: p => Math.abs(p) > th ? [0, 0] : [-R * Math.sin(p), -R * Math.cos(p)],
+    };
   }
   if (form.type === "line") return { P: u => [form.P0[0] + u * form.d[0], form.P0[1] + u * form.d[1]], D: () => form.d, D2: () => [0, 0] };
   const lp = longPointOf(s, form.zA, form.zJ);
@@ -488,6 +493,10 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
     crossZs = crossAxes(cross, s);
     crossZs.forEach((z, i) => {
       const w = wave(z);
+      // über die Seite verbunden: hinter der Innenwand gerade auf der Wandnormalen weiter (ribCurve). Auf dem Bogen träfe die Rippe die Außenkante
+      // neben der Seitenrippe (5 mm bei Wand 26 mm) und schräg
+      const joins = spec.flank?.connect && cross.span === "wall";
+      const form = { type: "arc", R: w.radius, zc: w.zCenter, ...(joins ? { th: w.halfAngle } : {}) }, curve = ribCurve(s, form);
       let psi;
       if (cross.span === "ribs" && ribFrac.length >= 2) {
         // bis zur Mittellinie der äußeren Längsrippen: Winkel, unter dem ihr Weg den Bogen kreuzt (im Eingang geglättet, nicht f·θ)
@@ -506,23 +515,25 @@ export function resolveWallRibs(s, spec, outline, zShell = 0) {
       }
       else {
         // bis zur Außenkontur: ψ über θ hinaus, bis der Punkt die Grundfläche verlässt
-        let lo = w.halfAngle * 0.5, hi = Math.min(Math.PI * 0.95, w.halfAngle + Math.PI / 2);
-        const pt = psi_ => [w.radius * Math.sin(psi_), w.zCenter + w.radius * Math.cos(psi_)];
-        if (!onDeck(pt(lo))) lo = 0;
-        for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; onDeck(pt(mid)) ? (lo = mid) : (hi = mid); }
+        // obere Grenze sicher außerhalb: auf dem Bogen eine Vierteldrehung weiter, auf der Geraden neben der breitesten Stelle der Grundfläche
+        const beside = () => { const [x] = curve.P(w.halfAngle), [dx] = curve.D(w.halfAngle); return Math.max(0, Math.max(...footprint.map(p => p[0])) - x) / dx; };
+        let lo = w.halfAngle * 0.5, hi = joins ? w.halfAngle + beside() : Math.min(Math.PI * 0.95, w.halfAngle + Math.PI / 2);
+        if (!onDeck(curve.P(lo))) lo = 0;
+        for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; onDeck(curve.P(mid)) ? (lo = mid) : (hi = mid); }
         psi = hi + 1e-3;   // knapp darüber: der Rand wird beim Beschneiden genau gesucht
       }
       const steps = Math.max(4, Math.ceil(2 * psi * w.radius / ARC_STEP));
-      const angles = Array.from({ length: steps + 1 }, (_, q) => -psi + 2 * psi * q / steps);
-      const path = angles.map(p => [w.radius * Math.sin(p), w.zCenter + w.radius * Math.cos(p)]);
-      const form = { type: "arc", R: w.radius, zc: w.zCenter };
+      const even = Array.from({ length: steps + 1 }, (_, q) => -psi + 2 * psi * q / steps);
+      // der Beginn des geraden Stücks ist ein Punkt des Wegs (statt eines gleichmäßigen, der auf ihn fällt)
+      const angles = joins && psi > w.halfAngle ? [...even.filter(p => Math.abs(Math.abs(p) - w.halfAngle) > 1e-6), -w.halfAngle, w.halfAngle].sort((p, q) => p - q) : even;
+      const path = angles.map(curve.P);
       // zwischen den Längsrippen bzw. über die Seite verbunden: an beiden Enden angebunden (keine Rampe)
-      const tied = (cross.span === "ribs" && ribFrac.length >= 2) || (spec.flank?.connect && cross.span === "wall");
-      const runs = splitRuns(path, onDeck, tied ? [false, false] : [true, true], !tied, ribCurve(s, form), angles);
+      const tied = (cross.span === "ribs" && ribFrac.length >= 2) || joins;
+      const runs = splitRuns(path, onDeck, tied ? [false, false] : [true, true], !tied, curve, angles);
       const host = runs.sort((x, y) => y.path.length - x.path.length)[0];
       if (host) hosts[`Q${i + 1}`] = host.path;
       // über die Seite verbunden: die Rippe läuft als Ring über die Kante die Seite hinunter (ringOf)
-      const connected = spec.flank?.connect && cross.span === "wall" && spec.flank.height > 0;
+      const connected = joins && spec.flank.height > 0;
       const corner = connected ? { side: spec.flank.height, r: Math.max(0, spec.flank.corner ?? 0) } : null;
       for (const r of runs) ribs.push({ id: `Q${i + 1}`, kind: "cross", ...r, form, ...(corner ? { corner, z } : tied ? {} : { rimZ: z }) });
     });
@@ -733,7 +744,7 @@ export function wallRibBodies(resolved, outerTris, wall, edgeRound = null, corne
   ];
 
   // Über die Seite verbundene Querrippe (Ring um das Horn): EIN Körper je Seite (oben/unten) mit einer Außenkontur. Die
-  // Wellenfront trifft die Wand senkrecht, die Rippe läuft deshalb auf ihrem Weg geradeaus um Hs über die Wand hinaus. Dort
+  // Wellenfront trifft die Wand senkrecht, die Rippe läuft deshalb ab der Innenwand gerade und um Hs über die Außenwand hinaus. Dort
   // reicht sie senkrecht bis zur Achshöhe (der Körper der anderen Seite schließt an, OV Überlapp) bzw. bei „nur oben“ bis
   // knapp über die andere Kante. Ihre Oberkante ist die Kantenrundung der Schale (Radius re), um Hs nach außen versetzt und
   // um H − Hs nach oben verschoben: ein Bogen mit Ro = re + Eckradius, oben waagerecht auf Deckel + H, außen senkrecht bei Hs.

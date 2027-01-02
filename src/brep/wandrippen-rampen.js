@@ -28,7 +28,7 @@
 import { bossShapes } from "./zylinder.js";
 import { rampShape } from "../plate-body.js";
 import { EPS_FORM } from "./formen.js";
-import { deckSection, endFoot } from "./wandrippen-rundung.js";
+import { deckSection, endFoot, SPLIT_MIN } from "./wandrippen-rundung.js";
 import { step } from "./fortschritt.js";
 
 /** Die Rampe reicht so weit in die Wand über ein Ende mit Höhe 0 hinaus [mm]. */
@@ -82,6 +82,18 @@ export function knickLines(G) {
   const O = G.tilt ? null : G.outer(), wOf = G.tilt ? G.wOf : O.wOf, zT = (O ?? G).zTurn;
   const ws = G.tilt ? G.fillets.flatMap(f => [f.a, f.b]) : O.creases, flat = Math.min(...ws, (O ?? G).bend?.wq ?? Infinity);   // ohne Höhenlinien: überall eben
   return [...ws.map(k => ({ f: (x, z) => wOf(x, z) - k, live: () => true })), { f: (x, z) => z - zT, live: (x, z) => wOf(x, z) > flat }];
+}
+
+/**
+ * Linien quer über eine verbundene Querrippe, an denen ihr Weg vom Bogen in die Gerade übergeht (ribCurve, th): dort springt ihre Krümmung. Eine Fläche
+ * darüber brauchte endlos Stützstellen (gemessen 2027-01-01). Gekippt hängt die Rippe an ihrer Mittellinie, dort bleibt die Anpassung klein.
+ * @returns wie knickLines; leer ohne geraden Teil und gekippt
+ */
+export function turnLines(G, rib) {
+  const { th } = rib.form;
+  if (!th || G.tilt) return [];
+  const c = G.formOf(rib);
+  return [-th, th].map(t => { const P = c.P(t), D = unit(c.D(t)); return { f: (x, z) => (x - P[0]) * D[0] + (z - P[1]) * D[1], live: x => x * t > 0 }; });
 }
 
 /**
@@ -412,7 +424,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     // Knicklinien: wo der Fuß quer bei vq eine Knicklinie der Fläche kreuzt (gekippt: Enden einer Rundung der Bezugsfläche, senkrecht:
     // Kehl- und Begrenzungslinie der Außenfläche; beide: die Fokuslinie), knickt die Oberseite; jede Fläche wird dort geteilt – die Grenze
     // s = c(vq) hängt von der Querlage ab (die Linie läuft schräg über die Rippe). Gesucht als Nullstellen von w − w_Knick und z − zF.
-    const lines = knickLines(G);
+    const lines = knickLines(G), splits = [...lines, ...turnLines(G, X.R.rib)];
     const crossMemo = new Map();
     // gekippt knickt die Richtung der Rippe, wo ihre Mitte die Linie kreuzt: dort über die ganze Dicke geteilt (die Oberseite selbst ist glatt)
     // – mit schrägem Beginn liegt diese Stelle des Wegs je Querlage bei einer anderen Stelle der Regel
@@ -423,7 +435,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       if (round?.roughDeck) return [];   // schräg abgeschnittene Ecke: nicht geteilt (ROUGH_EPS)
       if (crossMemo.has(key)) return crossMemo.get(key);
       const N = 400, out = [], val = (sv, f) => { const [x, z] = foot(sv, vq); return f(x, z); };
-      for (const { f, live } of lines) {
+      for (const { f, live } of splits) {
         const sF = from(vq);
         let prev = val(sF, f);
         for (let i = 1; i <= N; i++) {
@@ -543,8 +555,10 @@ export function withDeckRamps(kit, S, d, G, ctx) {
       }, between = [-half / 2, half / 2].map(vq => [measure(vq), at(vq)]);
       const even = m => between.every(([a, b]) => [0, 1].every(k => [0, 1].every(end => size(a[m][k][end].map((v, j) => v - b[m][k][end][j])) < 1e-3 * size(b[m][k][end]))));
       const rim = m => !!secs[m].wall && !secs[m + 1].wall, qs = [-half, 0, half];
-      // Verhältnis der Ableitungen am Stoß m | m + 1, eines für die ganze Dicke; null: Knick (Rampe, stumpfes Ende), dort gehört die Teilung zur Form
+      // Verhältnis der Ableitungen am Stoß m | m + 1, eines für die ganze Dicke; null: dort gehört die Teilung zur Form – Knick (Rampe, stumpfes Ende) oder
+      // Ende des Bands an einer Längsrippe (flush): dessen Oberseite gehört zu ihrer und wird mit ihr eine Fläche (oberseiten.js)
       const ratios = Array.from({ length: n - 1 }, (_, m) => {
+        if (!secs[m].flush !== !secs[m + 1].flush) return null;
         const [T, t] = [at(0)[m][0][1], at(0)[m + 1][0][0]], r = size(T) / size(t);
         if (!(r > 0.01 && r < 100) || !even(m) || !even(m + 1)) return null;
         const fits = qs.every(vq => { const A = at(vq)[m], B = at(vq)[m + 1]; return [0, 1].every(k => {
@@ -568,16 +582,19 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const ms = Array.from({ length: nSec }, (_, m) => m);
     // Seiten: gerade von unten nach oben (gekippt entlang der Normalen, senkrecht lotrecht – beides linear in λ bzw. h)
     // Knicklinien durch die Stirn (jointOf: split): Ober- und Unterseite entlang der Linie geteilt, auf der Rundung bei der Querlage am Deckelrand.
-    // Die Linie ist ein Knick (Standardhorn 5°): eine Fläche darüber träfe die geteilte Kante der Stirn nicht
+    // Die Linie ist ein Knick (Standardhorn 5°): eine Fläche darüber träfe die geteilte Kante der Stirn nicht. Verlässt sie die Rippe vor dem Rand
+    // (die verbundene Querrippe läuft über der Wand gerade, die Linie als Kreis um den Fokus), bleibt die Teilung SPLIT_MIN vor der Seite; der
+    // schräg abgeschnittene Zwickel daneben ist wie bei jeder schrägen Linie im Endstück eine glatte Fläche (roughDeck, ROUGH_EPS)
     const cutLines = (edge, name) => edge?.cuts.map(q1 => {
-      const at = (m, w) => {
-        const g = f => q => f(...foot(sOf(m, w, q), q)), line = lines.map(l => ({ g: g(l.f), l })).filter(({ g }) => g(half) * g(-half) < 0).map(({ g }) => { let lo = -half, hi = half; for (let i = 0; i < 60; i++) { const q = (lo + hi) / 2; g(q) * g(-half) > 0 ? (lo = q) : (hi = q); } return (lo + hi) / 2; });
-        if (!line.length) throw new Error(`Wandrippen: Rampe von ${X.R.rib.id}: Knicklinie am Stoß verlässt das Endstück (nicht abgedeckt)`);
-        return line.reduce((a, q) => Math.abs(q - near) < Math.abs(a - near) ? q : a);
+      const reach = half - SPLIT_MIN, quer = ({ f }, m, w) => {
+        const g = q => f(...foot(sOf(m, w, q), q)), a = g(-half), b = g(half);
+        if (a * b > 0) return Math.abs(b) < Math.abs(a) ? half : -half;
+        let lo = -half, hi = half; for (let i = 0; i < 60; i++) { const q = (lo + hi) / 2; g(q) * a > 0 ? (lo = q) : (hi = q); } return (lo + hi) / 2;
       };
-      let near = q1; const q0 = at(nSec - 1, 1), off = q1 - q0, memo = new Map();   // am Stoß genau die Ecke der Stirn
+      const line = lines.reduce((a, l) => Math.abs(quer(l, nSec - 1, 1) - q1) < Math.abs(quer(a, nSec - 1, 1) - q1) ? l : a), at = (m, w) => Math.min(reach, Math.max(-reach, quer(line, m, w)));
+      const q0 = quer(line, nSec - 1, 1), off = q1 - q0, memo = new Map();   // am Stoß genau die Ecke der Stirn
       if (Math.abs(off) > 1e-3) throw new Error(`Wandrippen: Rampe von ${X.R.rib.id}: Knicklinie ${Math.abs(off).toExponential(1)} mm neben der Ecke der Stirn (${name})`);
-      near = q0; const start = at(nR, 0);
+      const start = at(nR, 0);
       return (m, w) => { if (m < nR) return start; const key = m + w; if (!memo.has(key)) memo.set(key, at(m, w) + (m === nSec - 1 ? w * off : 0)); return memo.get(key); };
     }) ?? [];
     const side = q => () => q, spans = (edge, name) => { const l = [side(half), ...(ridge ? [side(0)] : cutLines(edge, name)), side(-half)]; return l.slice(1).map((b, i) => [l[i], b]); };
@@ -623,7 +640,7 @@ export function withDeckRamps(kit, S, d, G, ctx) {
     const iB = tops.length + 1;   // erste Unterseite (nach den Oberseiten und Seite −)
     const edgeOf = c => new oc.BRepBuilderAPI_MakeEdge(c).Edge();
     // Oberseite an der Bauhöhe: alle Abschnitte dort zusammen eine echte Ebene, begrenzt von ihren Rändern
-    const mFlat = !capped?.flat ? nSec : capped.seam ? nR : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - 1;
+    const mFlat = !capped?.flat ? nSec : capped.seam ? nR : capped.deck ? nR + kM.indexOf(capped.deck(0)) : nR - secs.filter(sc => sc.flat || sc.plane).length;
     if (mFlat < nSec && tops.length > 1) throw new Error(`Wandrippen: Bauhöhe an ${X.R.rib.id} auf der Achse (nicht abgedeckt)`);
     const flatTop = r.surfaces[0].slice(mFlat);
     const joinRuns = row => { const out = [...row]; for (const X1 of [...(nahtlos?.runs ?? [])].reverse()) if (X1[1] < row.length) out.splice(X1[0], X1[1] - X1[0] + 1, S.joinU(row.slice(X1[0], X1[1] + 1), nahtlos.lens(X1))); return out; };
